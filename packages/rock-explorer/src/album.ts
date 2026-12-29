@@ -175,6 +175,7 @@ export function printedNumber(problem: Item | undefined, parent: string, image: 
 export function markedView(item: Item, image: Slide) {
   const holder = item.kind === 'BOULDER' || item.kind === 'CLIFF'
   const depicts = (ids: string[]) => holder ? ids.length > 0 : ids.includes(item.id)
+  if (image.layer) return depicts(image.layer.map(l=>l.climbId))
   if (image.publication) return depicts(image.publication.routes.map(r => r.climbId))
   if (image.kind === 'GUIDE_DRAWING') {
     const link = item.view?.media?.find(m => m.id === image.id && m.sha256 === image.sha256)
@@ -376,7 +377,27 @@ function standardPhotos(item: Item, failed: Set<string>): Slide[] {
     return !(binding?.sha256 === m.sha256 && binding.problemIds?.length && binding.problemIds.every(id=>covered.has(id)))
   })
     .sort((a,b) => priority(a) - priority(b) || rank(a) - rank(b))
-  return guideViews(item,visible,failed)
+  // Replace only the matching printed slide. Missing offline assets, stale
+  // associations and failed backgrounds leave the original and its legend.
+  return guideViews(item,visible,failed).map(slide=>{
+    if(!printedPhoto(slide))return slide
+    const trace=item.details.ownerTraces?.find(t=>t.contract==='rockexplorer.trace.v2'&&
+      t.origin===slide.id&&t.original===slide.sha256&&t.clean!==slide.sha256&&hash(t.clean))
+    if(!trace||failed.has(trace.clean))return slide
+    const background=item.media.find(m=>m.id==='guide-frame:'+trace.clean&&m.provider==='CATALOG'&&m.status==='READY'&&
+      m.kind==='PHOTO'&&m.sha256===trace.clean&&m.revisionId===trace.version&&!m.documentaryPhoto)
+    // Child formation summaries in a sector omit view.media. The owner
+    // supplies the exact source membership with its validated proof.
+    const members=!item.view&&trace.memberIds?trace.memberIds:printedMembers(item,slide)
+    const ids=new Set(trace.lines.map(l=>l.climbId))
+    const shared=trace.lines.every(l=>l.members?.length)
+    const bound=shared?members.every(id=>ids.has(id)):
+      members.length===trace.lines.length&&trace.lines.every((l,i)=>l.climbId===members[i])
+    if(!background||!members.length||!bound||ids.size!==trace.lines.length||
+      trace.lines.some(l=>l.points.length<2))return slide
+    return {...slide,kind:'TOPO',revisionId:trace.version,background,originalPhoto:slide,inspect:false,reviewed:true,
+      layer:trace.lines,crop:{x:0,y:0,width:1,height:1},size:trace.size}
+  })
 }
 
 // Scanned photo tables have broad, light gutters and repeated textured cells.

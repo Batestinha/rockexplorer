@@ -1,6 +1,27 @@
-# Original photos and checked drawings
+# Autonomous guide digitization
 
-RockExplorer owns traced revisions. Inputs are exact photo bytes and their authorized climb bindings. The reader does not supply paths. The trace worker does not need the reader, publication credentials, or catalog database access.
+RockExplorer owns visual decisions and publishes reviewed revisions. Rockingest supplies record provenance. The viewer can always show the marked original. The prepared background is an input to an overlay and has no separate gallery entry. Camera uploads, documentary photos, maps and unrelated assets are outside this workflow.
+
+## Operation
+
+Install this directory as a root-owned immutable release below `/var/lib/topomare/rockexplorer-climbing/digitize`, point `current` to it, and create `state` mode 0700. Install the three systemd units. The private environment file `/etc/topomare/rockexplorer-climbing/digitize.env` pins VISION to a local, approved image with the Codex review runtime, OpenCV and NumPy. Owner and Catalog follow the admitted image digests under resident authority. The model uses a disposable home and receives only visual inputs and binding metadata. It has no database, command, web search, plugin, image generation or publication tool.
+
+Start with the `review-only` file in the digitize directory while qualifying the consumers. Use `systemctl enable --now topomare-rockexplorer-digitize.timer`. A timer invocation advances one decision or one publication. The 45 second interval starts after the previous invocation exits. The worker respects pressure, publication locks and maintenance holds. Place `hold` in the same directory to pause between actions. Let any in-flight call finish. Remove only your own hold. Remove `review-only` after both the owner and viewer have shipped and their pins match. Use the same switch to suspend publication without losing reviews. A new approved runtime digest is picked up at a quiet boundary.
+
+From the release directory run `python3 -B workflow.py --status` for current counts and change cursor. `--scan` only refreshes the queue. `--review-only` processes a private decision on one invocation. With `--photo SHA256` this can request a private retry ahead of its delay. Timed runs need no photo selection or source manifest. Use `journalctl -u topomare-rockexplorer-digitize.service` for service health. Queue rows hold the next attempt and reason. Model unavailability has a shared cooldown. Per-image failures back off without dropping the item. Missing or changing source claims are reconciled on the owner changefeed.
+
+## Evidence and recovery
+
+* The initial public inventory and each bounded change page are checkpointed with the bindings in SQLite. A job addresses the original hash, asset, parent, exact member claims, labels and revisions. Changes supersede work without overwriting its evidence.
+* The visual model identifies routes and controls cleanup, paths, gaps, leaders and badges. A fresh call sees the source, cleaned image and overlay. It can replace the whole drawing, defer with evidence or approve. Ambiguous plates are assessed together across formations. A reported binding conflict requires better evidence. The workflow never manufactures missing owner records.
+* The approved frame is stored and read back through Catalog. The owner checks the live records, resolves the expected change, rehearses the sealed transaction with rollback, and verifies the Explorer projection before commit. The actor is `service:rockexplorer:guide-trace`. A deterministic mutation ID makes lost responses recoverable. An edit or rollback invalidating a member, version or source prevents display of its old lines.
+* Only a committed mutation and successful public owner readback for every holder and climb count as verified. Private drafts, staged bytes and synthetic browser fixtures are separate. Do not edit the database, plan files or an overlay by hand. Keep each job directory and commit receipt with the owner audit history.
+
+Run `python3 -B -m unittest test_workflow` for controller tests. The owner projection, album and browser suites exercise the matched pair, a stale asset version, broken-image fallback, printed numbers, split strokes and the original switch.
+
+## Legacy private drafts
+
+The older one-shot tools remain for reproducibility. Their drafts are evidence only and are never promoted by the timer.
 
 1. Export current owners with snapshot.sql and group them using enroll.py. Keep the change cursor, input JSON and original hashes together. Reject incomplete or conflicting references. Download originals through the ordinary member media route with the machine cohort.
 2. Run queue_worker.py with the CPU-limited OpenCV and NumPy runtime. Work is keyed by original hash, exact climb membership and revisions. The queue retains older drafts. A candidate and its pixel checks do not authorize a publication.

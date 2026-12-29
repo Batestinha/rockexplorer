@@ -1,0 +1,15 @@
+[Unit]
+Description=RockExplorer private trace runtime (%i)
+Requires=docker.service
+After=docker.service
+StartLimitIntervalSec=3600
+StartLimitBurst=3
+[Service]
+EnvironmentFile=/etc/topomare/rockexplorer-climbing/digitize.env
+ExecStart=/bin/bash /var/lib/topomare/rockexplorer-climbing/digitize/current/containers %i
+ExecStop=-/usr/bin/docker stop -t 45 rockexplorer-trace-%i
+TimeoutStopSec=75
+Restart=on-failure
+RestartSec=180
+[Install]
+WantedBy=multi-user.target

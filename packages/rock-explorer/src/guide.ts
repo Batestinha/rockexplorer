@@ -26,6 +26,7 @@ export async function readSector(path:string, read:(url:string)=>Promise<PageDat
 }
 
 export function depicted(item:Item, image:Slide):string[] {
+  if(image.layer)return image.layer.map(l=>l.climbId)
   if(image.publication)return image.publication.routes.map(r=>r.climbId)
   if(printedPhoto(image))return printedMembers(item,image)
   // Never infer membership or numbering from filenames, ordering, or nearby climbs.

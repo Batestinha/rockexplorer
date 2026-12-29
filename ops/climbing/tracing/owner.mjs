@@ -1,0 +1,167 @@
+// RockExplorer private adapter. No reader, model or provider can issue an edit through this interface.
+import {readFileSync as read} from 'node:fs'
+import assert from 'node:assert/strict'
+import pg from 'pg'
+import {ClimbingStore} from '../services/climbing-api/dist/store.js'
+import {canonicalHash as hash} from '../services/climbing-api/dist/canonical-hash.js'
+import {editRecord,RecordStateSchema} from '../dist/climbing/record-state.js'
+
+const actor='service:rockexplorer:guide-trace'
+const pool=new pg.Pool({connectionString:read('/run/secrets/api-database-url','utf8').trim(),max:2,
+  options:'-c statement_timeout=32000 -c lock_timeout=3000 -c jit=off'})
+const store=new ClimbingStore(pool)
+const c=await pool.connect()
+const {action,cursor,source,edition,expected}=JSON.parse(read(0,'utf8'))
+const writable=new Set(['apply','rehearse']).has(action)
+const snapshot=async ids=>(await c.query('SELECT id,state FROM climbing.records WHERE id=ANY($1::text[])',[ids])).rows
+const publicRecord=s=>s.record.visibility==='PUBLIC'&&s.record.stage!=='ARCHIVED'&&s.record.review!=='PENDING'&&
+  !s.record.obsolete&&!s.reviewHold&&!s.pendingUpdate&&!s.pendingCorrections&&!s.pendingCompletion&&!s.routeHistory
+const original=m=>m.provider==='CATALOG'&&m.kind==='PHOTO'&&m.status==='READY'&&!m.documentaryPhoto&&!m.preparation&&
+  !m.publication&&!m.imageView&&(!m.visibility||m.visibility==='PUBLIC')&&m.problemIds.length&&
+  ['guide-photo:'+m.sha256,'guide-plate:'+m.sha256].includes(m.id)
+const published=(r,sha)=>r.media.some(m=>m.status==='READY'&&m.publication?.originalSha256===sha)
+
+async function inventory(){
+  // Initial bootstrap only. Later polls are bounded by the ordered owner log.
+  const changes=cursor==null?[]:(await c.query('SELECT sequence,record_id FROM climbing.changes WHERE sequence>$1 ORDER BY sequence LIMIT 1500',[cursor])).rows
+  const through=cursor==null?Number((await c.query('SELECT coalesce(max(sequence),0) n FROM climbing.changes')).rows[0].n):
+    Number(changes.at(-1)?.sequence??cursor)
+  const ids=[...new Set(changes.map(r=>r.record_id))]
+  if(cursor!=null&&!ids.length)return {through,ids,rows:[]}
+  const rows=(await c.query(`SELECT id,state->'record' r FROM climbing.records
+    WHERE ${cursor==null?'':'id=ANY($1::text[]) AND '}state#>>'{record,visibility}'='PUBLIC'
+      AND state#>>'{record,stage}'<>'ARCHIVED' AND state#>>'{record,review}' IS DISTINCT FROM 'PENDING'
+      AND NOT state ?| array['reviewHold','pendingCorrections','pendingUpdate','pendingCompletion','routeHistory']
+      AND state#>>'{record,obsolete,reason}' IS NULL AND state#>>'{record,kind}' IN ('PROBLEM','ROUTE','PITCH')
+      AND EXISTS(SELECT FROM jsonb_array_elements(state#>'{record,media}') m
+       WHERE m->>'id' IN ('guide-photo:'||(m->>'sha256'),'guide-plate:'||(m->>'sha256')))`,cursor==null?[]:[ids])).rows
+  return {through,ids,rows:rows.flatMap(({r})=>r.media.filter(original).filter(m=>!published(r,m.sha256)).map(m=>({
+    id:r.id,parent:r.parentId,kind:r.kind,revision:r.revision,name:r.name,label:r.printedLabel,
+    sha:m.sha256,origin:m.id,asset:m.assetId,members:m.problemIds})))}
+}
+
+async function run(){
+  if(action==='scan')return inventory()
+  const {parent,climbs,photo,asset,origin}=source
+  const ids=climbs.map(m=>m.id)
+  assert.ok(ids.length&&ids.length<=256&&new Set(ids).size===ids.length&&!ids.includes(parent))
+  const parents=[...new Set([parent,...climbs.map(m=>m.parent??parent)])]
+  const keys=[...parents,...ids]
+  const states=new Map((await snapshot(keys)).map(({id,state})=>[id,RecordStateSchema.parse(state)]))
+  for(const key of parents){
+    const holder=states.get(key)
+    if(!holder||!publicRecord(holder)||!['CLIFF','BOULDER','SECTOR'].includes(holder.record.kind))throw Error('inactive formation')
+    if(holder.createdByHuman||holder.suppressedMediaIds?.length)throw Error('protected holder')
+    if(published(holder.record,photo))throw Error('source already published')
+  }
+  for(const claim of climbs){
+    const state=states.get(claim.id),r=state?.record
+    if(!state||!publicRecord(state)||r.parentId!==(claim.parent??parent)||r.kind!==claim.kind||r.revision!==claim.revision||
+      r.name!==claim.name||r.printedLabel!==claim.label||!claim.label||published(r,photo))
+      throw Error('stale climb binding')
+    const m=r.media.find(m=>original(m)&&m.id===origin&&m.sha256===photo&&m.assetId===asset)
+    if(!m||hash(m.problemIds)!==hash(claim.members??ids))throw Error('stale photograph binding')
+    if(state.createdByHuman||state.suppressedMediaIds?.includes(origin))throw Error('protected source')
+  }
+  if(action==='current')return {current:true}
+  const {receipt,trace,inspection}=edition
+  const {receiptSha256,...fields}=receipt
+  assert.equal(receiptSha256,hash(fields))
+  assert.equal(receipt.contract,'rocksuite.photo-asset.receipt.v1')
+  assert.equal(receipt.mimeType,'image/jpeg')
+  assert.equal(trace.parent,parent)
+  assert.equal(trace.original,photo)
+  assert.equal(trace.origin,origin)
+  assert.equal(trace.asset,asset)
+  assert.equal(trace.clean,receipt.sha256)
+  assert.notEqual(trace.clean,photo)
+  assert.deepEqual(trace.size,[receipt.width,receipt.height])
+  assert.equal(inspection.decision,'approve')
+  assert.equal(inspection.clean,trace.clean)
+  assert.equal(inspection.original,photo)
+  assert.equal(inspection.render,trace.render)
+  assert.equal(trace.contract,'rockexplorer.trace.v2')
+  assert.deepEqual(trace.lines.map(l=>[l.climbId,l.revision,l.label]),climbs.map(l=>[l.id,l.revision,l.label]))
+  for(const [i,l] of trace.lines.entries()){
+    assert.equal(l.parent,climbs[i].parent)
+    assert.deepEqual(l.members,climbs[i].members)
+  }
+  const mutation=trace.version
+  const existing=(await c.query('SELECT request,response FROM climbing.mutations WHERE actor=$1 AND mutation_id=$2',[actor,mutation])).rows[0]
+  if(existing){
+    assert.deepEqual(existing.request.edition,edition)
+    for(const key of parents)assert.ok(states.get(key).record.media.some(m=>m.id==='guide-frame:'+trace.clean&&m.versionId===mutation&&m.status==='READY'))
+    return {committed:true,...existing.response}
+  }
+  if(action==='lookup')return {committed:false}
+  assert.ok(['preview','rehearse','apply'].includes(action))
+  const before=[],after=[],changed=new Map()
+  for(const parent of parents){
+    const holder=states.get(parent),rock=holder.record
+    const id='guide-frame:'+trace.clean
+    const media={id,assetId:receipt.assetId,versionId:mutation,kind:'PHOTO',status:'READY',provider:'CATALOG',
+      problemIds:ids,revision:1,sha256:trace.clean,byteSize:receipt.byteSize,mimeType:receipt.mimeType,
+      attribution:states.get(ids[0]).record.media.find(m=>m.id===origin).attribution??''}
+    const previous=rock.media.find(m=>m.id===id)
+    if(previous){
+      // Reuse only an earlier version of this owner's exact same binding.
+      const prior=(await c.query('SELECT request FROM climbing.mutations WHERE actor=$1 AND mutation_id=$2',[actor,previous.versionId])).rows[0]?.request?.edition?.trace
+      assert.ok(prior?.original===photo&&(prior.parent===parent||prior.lines.some(l=>l.parent===parent))&&prior.clean===trace.clean&&previous.status==='READY'&&!previous.visibility)
+      media.revision=previous.revision+1
+    }
+    const patch={media:previous?rock.media.map(m=>m===previous?media:m):[...rock.media,media]}
+    const next=editRecord(holder,{expectedRevision:rock.revision,mutationId:mutation,patch,reset:[]},[media])
+    assert.deepEqual(next.record,{...rock,...patch,revision:rock.revision+1})
+    assert.deepEqual(next.contributions,holder.contributions)
+    assert.deepEqual(next.confirmations,holder.confirmations)
+    changed.set(parent,next)
+    before.push(hash(holder))
+    after.push(hash(next))
+  }
+  const request={operation:'PUBLISH_OWNER_TRACE',edition,parents,before,after}
+  const seal=hash(request)
+  const response={mutation,seal,parents,revisions:[...changed.values()].map(s=>s.record.revision)}
+  if(!writable)return response
+  assert.equal(expected,seal)
+  const graph=await store.loadGraph(c)
+  for(const [i,key] of parents.entries())assert.equal(hash(graph.get(key)),before[i])
+  await store.persistGraph(c,{id:actor,decisionId:'guide-trace:'+seal,scope:['PUBLIC']},mutation,graph,changed,new Map(),'MEDIA')
+  assert.deepEqual([...changed.keys()],parents)
+  graph.clear()
+  await c.query('INSERT INTO climbing.mutations(actor,mutation_id,request_sha256,response,request) VALUES($1,$2,$3,$4,$5)',
+    [actor,mutation,seal,JSON.stringify(response),JSON.stringify(request)])
+  const saved=new Map((await snapshot(parents)).map(r=>[r.id,r.state]))
+  for(const [i,key] of parents.entries())assert.equal(hash(RecordStateSchema.parse(saved.get(key))),after[i])
+  const changes=(await c.query('SELECT record_id FROM climbing.changes WHERE mutation_id=$1',[mutation])).rows
+  assert.deepEqual(changes.map(r=>r.record_id).sort(),[...parents].sort())
+  // Rehearsal must prove the actual Explorer projection before COMMIT.
+  const index=await store.explorerSnapshot(c,['PUBLIC'],false,'trace')
+  for(const key of keys){
+    const page=index.item(key)
+    assert.ok(page?.details?.ownerTraces?.some(t=>t.version===mutation),'trace absent in Explorer: '+key)
+  }
+  return response
+}
+
+try{
+  if(action==='verify'||action==='view'){
+    const index=await store.explorer(['PUBLIC'])
+    const pages=[...new Set([source.parent,...source.climbs.map(l=>l.parent??source.parent),...source.climbs.map(l=>l.id)])].map(k=>{
+      const item=index.item(k),trace=edition.trace
+      assert.ok(item?.details?.ownerTraces?.some(t=>t.version===trace.version&&t.clean===trace.clean&&t.original===trace.original))
+      assert.ok([trace.clean,trace.original].every(h=>item.media.some(m=>m.sha256===h&&m.status==='READY')))
+      return action==='view'?item:{id:k,revision:item.revision}
+    })
+    console.log(JSON.stringify({version:edition.trace.version,pages}))
+  }else{
+    await c.query(writable?'BEGIN':'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY')
+    if(writable)await c.query("SELECT pg_advisory_xact_lock(hashtextextended('climbing:write',0))")
+    const result=await run()
+    await c.query(action==='apply'?'COMMIT':'ROLLBACK')
+    console.log(JSON.stringify(result))
+  }
+}catch(e){
+  await c.query('ROLLBACK').catch(()=>{})
+  console.error(String(e).slice(0,320),e.stack?.split('\n').filter(l=>l.includes(' at ')).slice(0,3))
+  process.exitCode=1
+}finally{c.release();await pool.end()}

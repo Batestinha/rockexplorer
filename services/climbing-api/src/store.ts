@@ -547,7 +547,7 @@ export class ClimbingStore{
         return new Map<string,string>();
       }):new Map<string,string>();
       const revision=canonicalHash({sequence,originalPhotos:[...originals],visibilities:[...visibilities].sort(),includeArchived,
-        panels:'signed-gallery-v3',projection:'source-attribution-v1',access:'getting-there-v1',browse:'finding-a-place-v1',names:recordViewNameProjection()});
+        panels:'signed-gallery-v4',projection:'source-attribution-v1',access:'getting-there-v1',browse:'finding-a-place-v1',names:recordViewNameProjection()});
       // The service's immutable AMEND and its matching owner change are the
       // receipt. Never promote provider or client-supplied presentation JSON.
       const holders=projected.filter(r=>['BOULDER','CLIFF'].includes(r.kind)&&
@@ -574,7 +574,25 @@ export class ClimbingStore{
           ORDER BY c.record_id,m.request#>>'{p,edits,0,field}',coalesce(m.request#>>'{p,edits,0,value,legacyId}',m.request#>>'{p,edits,0,value,sheetId}'),c.revision DESC`,[holders]);
         for(const row of decisions.rows)panels.set(row.record_id,[...panels.get(row.record_id)??[],row.decision]);
       }
-      return new ClimbingExplorerIndex(projected.map((record,i)=>({record,routeHistory:rows[i]!.route_history??undefined,topoPanels:panels.get(record.id)??[],updatedAt:new Date(rows[i]!.updated_at).toISOString(),
+      // A frame is never proof of a trace. Resolve only exact, committed
+      // owner mutations. UUID lookups keep older views independent of log age.
+      const ownerTraces=new Map<string,unknown[]>();
+      const versions=[...new Set(projected.flatMap(r=>r.media.flatMap(m=>
+        m.id==='guide-frame:'+m.sha256&&m.versionId&&/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(m.versionId)?[m.versionId]:[])))];
+      if(versions.length){
+        const traces=await client.query(`SELECT mutation_id,request,request_sha256 FROM climbing.mutations
+          WHERE actor='service:rockexplorer:guide-trace' AND mutation_id=ANY($1::uuid[])
+          AND request->>'operation'='PUBLISH_OWNER_TRACE'`,[versions]);
+        for(const row of traces.rows){
+          const {trace,inspection,receipt}=row.request.edition;
+          if(trace.version!==row.mutation_id||inspection.decision!=='approve'||inspection.original!==trace.original||
+            inspection.clean!==trace.clean||trace.clean!==receipt.sha256||trace.render!==inspection.render||
+            canonicalHash(row.request)!==row.request_sha256)continue;
+          for(const id of row.request.parents)
+            ownerTraces.set(id,[...ownerTraces.get(id)??[],{...trace,backgroundId:receipt.assetId}]);
+        }
+      }
+      return new ClimbingExplorerIndex(projected.map((record,i)=>({record,routeHistory:rows[i]!.route_history??undefined,topoPanels:panels.get(record.id)??[],ownerTraces:ownerTraces.get(record.id)??[],updatedAt:new Date(rows[i]!.updated_at).toISOString(),
         createdByHuman:rows[i]!.created_by_human,humanEdited:rows[i]!.human_edited,
         // Withdrawal stops a claim from supplying facts; it does not erase a
         // retained record's guidebook origin or the editor's contribution.

@@ -124,8 +124,8 @@ export function mediaForRecord(record:ClimbingRecord,records:ReadonlyMap<string,
   return publishedMedia([...unique.values()],records);
 }
 
-export function remainingClimbProcessing(record:ClimbingRecord,media:ClimbingRecord['media']=record.media){
-  const drawn=media.some(m=>m.publication?.routes.some(route=>route.climbId===record.id));
+export function remainingClimbProcessing(record:ClimbingRecord,media:ClimbingRecord['media']=record.media,traced=false){
+  const drawn=traced||media.some(m=>m.publication?.routes.some(route=>route.climbId===record.id));
   return (record.climb?.processing??[]).filter(work=>work.source||work.sourceAssessment||!(drawn&&['line','topo_render'].includes(work.element)));
 }
 
@@ -155,6 +155,42 @@ const panelDecision=z.object({
     imageSha256:z.string(),revisionId:z.string(),backgroundSha256:z.string(),markedSha256:z.string(),legacyRevision:z.string(),legacySha256:z.string()}),
   lines:z.array(z.object({climbId:z.string(),revision:pixel,label:z.string().min(1),placement:GuidePlacement.optional()})).min(1).max(128)
 });
+const ownerTrace=z.object({
+  contract:z.literal('rockexplorer.trace.v2'),version:z.string().uuid(),parent:z.string(),
+  original:z.string().regex(/^[a-f0-9]{64}$/),origin:z.string(),asset:z.string(),backgroundId:z.string(),
+  clean:z.string().regex(/^[a-f0-9]{64}$/),size:z.tuple([pixel.positive(),pixel.positive()]),
+  lines:z.array(z.object({climbId:z.string(),revision:pixel,label:z.string().min(1),
+    parent:z.string().optional(),members:z.array(z.string()).min(1).max(256).optional(),
+    points:z.array(panelPoint).min(2).max(4096),gaps:z.array(pixel).max(4096).optional(),placement:GuidePlacement})).min(1).max(256)
+});
+export function ownerTraces(item:ClimbingRecord,media:ClimbingRecord['media'],records:ReadonlyMap<string,ClimbingRecord>,decisions:unknown[]=[]){
+  const holder=item.climb?item.parentId:item.id;
+  return decisions.flatMap(raw=>{
+    const verdict=ownerTrace.safeParse(raw);
+    if(!verdict.success)return [];
+    const t=verdict.data,ids=t.lines.map(l=>l.climbId);
+    const parents=new Set(t.lines.map(l=>l.parent??t.parent));
+    if(!holder||!parents.has(holder)||t.original===t.clean||new Set(ids).size!==ids.length||
+      (item.climb&&!ids.includes(item.id))||!['guide-plate:'+t.original,'guide-photo:'+t.original].includes(t.origin))return [];
+    const exact=(m:Asset)=>m.provider==='CATALOG'&&m.status==='READY'&&m.kind==='PHOTO'&&!m.documentaryPhoto&&
+      !m.preparation&&!m.publication&&!m.imageView&&(!m.visibility||m.visibility==='PUBLIC');
+    const matches=(m:Asset,keys:string[])=>m.problemIds.length===keys.length&&m.problemIds.every((id,i)=>id===keys[i]);
+    const source=(m:Asset)=>exact(m)&&m.id===t.origin&&m.sha256===t.original&&m.assetId===t.asset;
+    const frame=(m:Asset)=>exact(m)&&matches(m,ids)&&m.id==='guide-frame:'+t.clean&&m.sha256===t.clean&&
+      m.assetId===t.backgroundId&&m.versionId===t.version;
+    if(!media.some(source)||!media.some(frame))return [];
+    for(const id of parents)if(id!==holder&&!records.get(id)?.media.some(frame))return [];
+    for(const l of t.lines){
+      const r=records.get(l.climbId);
+      if(!r||!r.climb||r.parentId!==(l.parent??t.parent)||r.stage==='ARCHIVED'||r.revision!==l.revision||r.printedLabel!==l.label||
+        !r.media.some(m=>source(m)&&matches(m,l.members??ids))||fieldVerification(r,'printedLabel')||fieldVerification(r,'climb','drawings')||
+        pendingSourceLine(r,{sha256:t.original,imageView:{id:t.origin,role:'ORIGINAL',originalSha256:t.original,processing:'READY'}})||
+        (l.gaps?.some(i=>i>=l.points.length-1))||(l.placement.point!==undefined&&l.placement.point>=l.points.length))return [];
+    }
+    return [{...t,memberIds:media.find(source)!.problemIds}];
+  });
+}
+
 export function guideLayers(item:ClimbingRecord,media:ClimbingRecord['media'],records:ReadonlyMap<string,ClimbingRecord>,decisions:unknown[]=[]){
   const index=publicationIndex(records);
   const photos=new Set(media.filter(m=>m.kind==='PHOTO'&&m.status==='READY'&&!m.documentaryPhoto).map(m=>m.sha256));

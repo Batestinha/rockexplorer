@@ -11,11 +11,18 @@ export function GuideOverlay({lines,crop,size,active}:{
   return <svg className="rx-guide-overlay" aria-hidden="true" viewBox={`0 0 ${width} ${height}`}>
     {ordered.map(line=>{
       const selected=line.climbId===active
-      const points=line.points.map(p=>p.join(',')).join(' ')
+      const gaps=new Set(line.gaps)
+      const parts:string[][]=[[]]
+      line.points.forEach((point,i)=>{
+        if(gaps.has(i-1))parts.push([])
+        parts[parts.length-1]!.push(point.join(','))
+      })
       return <g key={line.climbId} data-selected={selected} opacity={focus && !selected ? .58 : 1}
         fill="none" strokeLinecap="round" strokeLinejoin="round" strokeDasharray={selected?undefined:`${unit*2.7} ${unit*2}`}>
-        <polyline points={points} stroke={selected?'#18120e':'white'} strokeWidth={(selected?2:1.55)*unit}/>
-        <polyline points={points} stroke={selected?'#fff46b':'#dc00bd'} strokeWidth={(selected?1.25:.95)*unit}/>
+        {parts.filter(part=>part.length>1).map((part,i)=><g key={i}>
+        <polyline points={part.join(' ')} stroke={selected?'#18120e':'white'} strokeWidth={(selected?2:1.55)*unit}/>
+        <polyline points={part.join(' ')} stroke={selected?'#fff46b':'#dc00bd'} strokeWidth={(selected?1.25:.95)*unit}/>
+        </g>)}
       </g>
     })}
     {ordered.map(({climbId})=>{

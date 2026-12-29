@@ -293,3 +293,27 @@ describe('pending public marks honor verified context and manual edits',()=>{
     expect(ClimbingRecordSchema.parse(visible.record).review).toBe('MARKED_PENDING');
   });
 });
+
+it('binds an owner trace to its visible source, exact members, revisions and clean asset',async()=>{
+  const {ownerTraces}=await import('../src/climbing/published-media.js');
+  const original='a'.repeat(64),clean='b'.repeat(64),version=randomUUID(),origin='guide-photo:'+original;
+  const source={kind:'PHOTO',status:'READY',provider:'CATALOG',id:origin,sha256:original,assetId:'asset',problemIds:['p']};
+  const frame={...source,id:'guide-frame:'+clean,sha256:clean,assetId:'background',versionId:version};
+  const media=[source,frame] as any;
+  const record={climb:{},id:'p',parentId:'rock',revision:4,media:[source],printedLabel:'12'} as any;
+  const records=new Map([['p',record]]);
+  const line={climbId:'p',label:'12',revision:4,points:[{x:.1,y:.3},{x:.2,y:.1}],placement:{x:.5,y:.6,point:1}};
+  const proof={contract:'rockexplorer.trace.v2',original,clean,version,origin,asset:'asset',backgroundId:'background',
+    parent:'rock',lines:[line],size:[1024,768]};
+  const check=()=>ownerTraces(record,media,records,[proof]);
+  expect(check()).toHaveLength(1);
+  expect(ownerTraces(record,media,records)).toHaveLength(0);
+  record.revision++;
+  expect(check()).toHaveLength(0);
+  record.revision--;
+  frame.versionId=randomUUID();
+  expect(check()).toHaveLength(0);
+  frame.versionId=version;
+  source.problemIds.push('another');
+  expect(check()).toHaveLength(0);
+});

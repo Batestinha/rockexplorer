@@ -1,0 +1,22 @@
+#!/bin/bash
+set -euo pipefail
+code=$(cd "$(dirname "$0")" && pwd)
+common=(docker run --init --rm --pull never --read-only --name "rockexplorer-trace-$1" --cgroup-parent topomare-work-light.slice --cpu-shares 96 --cpus=1 --pids-limit 120 --cap-drop ALL --security-opt no-new-privileges --tmpfs /tmp:rw,noexec,size=160m,mode=1777 -v "$code:/trace:ro")
+# Only follow pins already admitted by the release operator. A runtime
+# cannot choose an image from a plan, model response or catalogue row.
+if [[ "$1" == owner || "$1" == catalog ]];then
+  proof=/var/lib/topomare/rockingest/resident/authority
+  (cd "$proof"; sha256sum --quiet -c proof/inputs.sha256)
+  OWNER=$(cat "$proof/proof/owner.image")
+  CATALOG=$(cat "$proof/proof/api.image")
+  [[ "$OWNER" =~ @sha256:[0-9a-f]{64}$ && "$CATALOG" =~ @sha256:[0-9a-f]{64}$ ]]
+fi
+case "$1" in
+  vision)
+    exec "${common[@]}" --network topomare-rockingest-codex-subscription-egress-v1 --user 0:0 --cap-add CHOWN --cap-add SETUID --cap-add SETGID --cap-add KILL --memory 820m --memory-swap 820m -e OPENBLAS_NUM_THREADS=1 -e OMP_NUM_THREADS=1 -e OPENCV_IO_MAX_IMAGE_PIXELS=12000000 -v /etc/topomare/rockingest/secrets/reader-intake:/login:ro -w /trace --entrypoint /usr/local/bin/python "$VISION" -IBu -c 'import signal;signal.pause()';;
+  catalog)
+    exec "${common[@]}" --network topomare-rockdb-database-v1 --user 62006:62006 --memory 420m --memory-swap 420m -v /etc/topomare/rockdb/secrets/api-database-url:/run/read:ro -v /etc/topomare/rockdb/secrets/publisher-database-url:/run/stage:ro -v "$code/assets.mjs:/app/services/api/trace-assets.mjs:ro" -w /app/services/api --entrypoint sleep "$CATALOG" infinity;;
+  owner)
+    exec "${common[@]}" --network rockexplorer-climbing-database --user 62014:62014 --memory 1600m --memory-swap 1600m -v /etc/topomare/rockexplorer-climbing/secrets/api-database-url:/run/secrets/api-database-url:ro -v "$code/owner.mjs:/workspace/ops/trace-owner.mjs:ro" -w /workspace --entrypoint sleep "$OWNER" infinity;;
+  *) exit 2;;
+esac

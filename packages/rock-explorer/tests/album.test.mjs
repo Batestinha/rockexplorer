@@ -471,3 +471,23 @@ test('separate printed ink on one photograph is selectable on the holder and exa
   assert.equal(photos(member)[0].layer.length,2)
   assert.equal(photos({...holder,media:member.media.slice(0,-1)})[0].background.sha256,output)
 })
+
+test('owner trace pairs only its current frame and never shows the clean frame alone',()=>{
+  const marked={...original,id:'guide-photo:'+raw,problemIds:['other']}
+  const frame={...original,id:'guide-frame:'+output,sha256:output,revisionId:'trace'}
+  const lines=[{climbId:'other',label:'25',points:[{x:0,y:0},{x:1,y:1}]}]
+  const trace={contract:'rockexplorer.trace.v2',version:'trace',origin:marked.id,original:raw,clean:output,size:[400,300],lines}
+  const page={...item,media:[marked,frame],view:{media:[marked]},details:{ownerTraces:[trace]}}
+  assert.deepEqual(photos(page).map(m=>m.kind),['TOPO'])
+  assert.deepEqual(photos(page)[0].layer,lines)
+  const summary={...page,kind:'BOULDER',id:'wall',parentId:'sector',view:undefined,
+    details:{ownerTraces:[{...trace,memberIds:['other']}]}}
+  const sector={id:'sector',kind:'SECTOR',media:[],details:{}}
+  assert.deepEqual(guideAlbum(sector,[summary])[0].layer,lines)
+  assert.equal(pairedOriginal(photos(page)[0]).sha256,raw)
+  assert.deepEqual(photos(page,new Set([output])).map(m=>m.kind),['PHOTO'])
+  frame.revisionId='old'
+  assert.deepEqual(photos(page).map(m=>m.kind),['PHOTO'])
+  page.media=[frame]
+  assert.deepEqual(photos(page),[])
+})

@@ -1,0 +1,8 @@
+[Unit]
+Description=Continuous RockExplorer guide digitization
+[Timer]
+OnBootSec=120s
+OnUnitInactiveSec=45s
+AccuracySec=5s
+[Install]
+WantedBy=timers.target

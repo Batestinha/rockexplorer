@@ -1,0 +1,17 @@
+[Unit]
+Description=Advance RockExplorer guide digitization
+Wants=topomare-rockexplorer-digitize@owner.service topomare-rockexplorer-digitize@catalog.service topomare-rockexplorer-digitize@vision.service
+After=topomare-rockexplorer-digitize@owner.service topomare-rockexplorer-digitize@catalog.service topomare-rockexplorer-digitize@vision.service
+[Service]
+Type=oneshot
+WorkingDirectory=/var/lib/topomare/rockexplorer-climbing/digitize/current
+ExecStart=/usr/bin/python3 -Bu workflow.py
+UMask=0077
+TimeoutStartSec=infinity
+Nice=15
+IOSchedulingClass=idle
+MemoryMax=600M
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/topomare/rockexplorer-climbing/digitize/state

@@ -1,0 +1,426 @@
+"""Resumable RockExplorer enrolment, visual review and verified owner publication."""
+import argparse
+import base64
+import fcntl
+import contextlib
+import hashlib
+import json
+import os
+from pathlib import Path
+import sqlite3
+import subprocess
+import time
+import uuid
+
+from admission import allowed
+from prompts import prompt
+
+ROOT=Path('/var/lib/topomare/rockexplorer-climbing/digitize')
+RESIDENT=Path('/var/lib/topomare/rockingest/resident')
+STATE=ROOT/'state'
+RUNNERS={
+    'owner':['node','--max-old-space-size=1200','ops/trace-owner.mjs'],
+    'catalog':['node','trace-assets.mjs'],
+    'vision':['python','-IB','vision.py'],
+    'artwork':['python','-B','artwork.py']
+}
+
+
+class Pause(Exception):
+    pass
+
+
+def sha(raw):
+    return hashlib.sha256(raw).hexdigest()
+
+
+def encode(value):
+    return json.dumps(value,ensure_ascii=False,allow_nan=False,sort_keys=True,separators=(',',':'))
+
+
+def digest(value):
+    return sha(encode(value).encode())
+
+
+def write(path,value):
+    temp=path.with_suffix('.next')
+    with temp.open('wb') as f:
+        f.write(value if isinstance(value,bytes) else encode(value).encode())
+        f.flush()
+        os.fsync(f.fileno())
+    temp.replace(path)
+
+
+def check():
+    if (RESIDENT/'hold').exists() or (RESIDENT/'maintenance').exists() or (ROOT/'hold').exists() or (RESIDENT/'switch/pause').exists() or (RESIDENT/'authority/hold').exists():
+        raise Pause('operator hold')
+    if any(Path(p).exists() for p in (RESIDENT/'authority/proof/stops').read_text().splitlines() if p):
+        raise Pause('release or hold')
+    if not allowed() or json.loads(Path('/run/topomare/pressure-state.json').read_text()).get('stoppedLightWork'):
+        raise Pause('pressure')
+
+
+def ensure_runtimes():
+    check()
+    proof=RESIDENT/'authority/proof'
+    targets={'owner':('rockexplorer-climbing-api-1','owner.image'),'catalog':('rockdb-api-1','api.image')}
+    names=[v[0] for v in targets.values()]+['rockexplorer-trace-'+k for k in targets]
+    current=subprocess.check_output(['docker','inspect','--format','{{.Config.Image}}',*names],text=True).splitlines()
+    for i,(role,(_,file)) in enumerate(targets.items()):
+        pin=(proof/file).read_text().strip()
+        if current[i]!=pin:
+            raise Pause('deployment in progress')
+        if current[i+len(targets)]!=pin:
+            if (ROOT/'review-only').exists():
+                raise Pause('private review waits for release')
+            with release_lock():
+                check()
+                subprocess.run(['systemctl','restart','topomare-rockexplorer-digitize@'+role+'.service'],check=True)
+            raise Pause('following new '+role+' release')
+
+
+def invoke(role,**data):
+    check()
+    if data.get('action') in ('apply','stage','rehearse') and (ROOT/'review-only').exists():
+        raise Pause('private review')
+    name='vision' if role=='artwork' else role
+    command=['docker','exec','-i','rockexplorer-trace-'+name,*RUNNERS[role]]
+    # Never terminate a paid call or an in-flight owner transaction on a poll deadline.
+    result=subprocess.run(command,input=encode(data).encode(),capture_output=True)
+    if result.returncode:
+        reason=result.stderr.decode(errors='replace')[-680:]
+        if role=='vision' and 'model unavailable' in reason:
+            write(STATE/'resume.json',dict(after=time.time()+1800,reason=reason.splitlines()[-1]))
+            raise Pause(reason.splitlines()[-1])
+        raise RuntimeError(role+': '+reason)
+    return json.loads(result.stdout)
+
+
+def connect(file):
+    db=sqlite3.connect(file)
+    db.row_factory=sqlite3.Row
+    db.executescript("""
+      CREATE TABLE IF NOT EXISTS cursor(seq integer);
+      CREATE TABLE IF NOT EXISTS bindings(id text,sha text,row text,primary key(id,sha));
+      CREATE INDEX IF NOT EXISTS by_photo ON bindings(sha);
+      CREATE TABLE IF NOT EXISTS job(key text primary key,photo text,source text,stage text,
+        attempts integer default 0,due integer default 0,updated integer,reason text,live integer default 1);
+      CREATE INDEX IF NOT EXISTS by_sha ON job(photo,live);
+      CREATE TABLE IF NOT EXISTS event(key text,stage text,reason text,at integer);
+    """)
+    return db
+
+
+def binding(rows):
+    first=rows[0]
+    by_id={r['id']:r for r in rows}
+    # A plate can span several formations and each copy can list a
+    # different subset. Preserve every individual claim for visual review.
+    keys=list(dict.fromkeys(i for row in rows for i in row['members']))
+    if not keys or set(keys)!=set(by_id) or any(
+            row[k]!=first[k] for k in ('asset','origin') for row in rows):
+        return None
+    shared=any(row['parent']!=first['parent'] or row['members']!=keys for row in rows)
+    fields=('id','name','label','kind','revision')+(('parent','members') if shared else ())
+    climbs=[{k:by_id[i].get(k) for k in fields} for i in keys]
+    return dict(photo=first['sha'],parent=first['parent'],origin=first['origin'],asset=first['asset'],climbs=climbs)
+
+
+def sync(db,page,refresh=()):
+    with db:
+        affected=set(refresh)
+        for i in page['ids']:
+            affected.update(r[0] for r in db.execute('select sha from bindings where id=?',(i,)))
+            db.execute('delete from bindings where id=?',(i,))
+        for row in page['rows']:
+            db.execute('insert into bindings values(?,?,?)',(row['id'],row['sha'],encode(row)))
+            affected.add(row['sha'])
+        for photo in sorted(affected):
+            rows=[json.loads(r[0]) for r in db.execute('select row from bindings where sha=? order by id',(photo,))]
+            source=binding(rows) if rows else None
+            key=digest(source or rows)
+            db.execute('update job set live=0 where photo=? and live=1 and key!=?',(photo,key))
+            if not rows:
+                continue
+            stage='pending' if source else 'binding-review'
+            db.execute("""insert into job(key,photo,source,stage,updated) values(?,?,?,?,unixepoch())
+                 on conflict(key) do update set live=1 where live=0""",(key,photo,encode(source or rows),stage))
+        db.execute('delete from cursor')
+        db.execute('insert into cursor values(?)',(page['through'],))
+
+
+def advance(db,key,stage,reason='',delay=0):
+    with db:
+        db.execute('update job set stage=?,reason=?,updated=unixepoch(),due=unixepoch()+? where key=?',
+                   (stage,reason,delay,key))
+        db.execute('insert into event values(?,?,?,unixepoch())',(key,stage,reason))
+
+
+def scan(db):
+    last=db.execute('select seq from cursor').fetchone()
+    page=invoke('owner',action='scan',cursor=last[0] if last else None)
+    if not last or last[0]!=page['through']:
+        sync(db,page)
+        changed=set(page['ids'])
+        if changed:
+            with db:
+                for key,raw in db.execute("select key,source from job where live=1 and stage='waiting-owner'").fetchall():
+                    source=json.loads(raw)
+                    if source['parent'] in changed or any(c.get('parent') in changed for c in source['climbs']):
+                        db.execute('update job set due=0,attempts=0 where key=?',(key,))
+    # Reconsider retained partial copies as soon as the worker understands
+    # their bindings, without re-reading or editing any records.
+    for row in db.execute("select source from job where live=1 and stage='binding-review'").fetchall():
+        rows=json.loads(row[0])
+        if binding(rows):
+            sync(db,dict(through=page['through'],ids=[],rows=[]),{rows[0]['sha']})
+
+
+def summary(db):
+    cursor=db.execute('select seq from cursor').fetchone()
+    return dict(through=cursor[0] if cursor else None,counts=dict(db.execute(
+        'select stage,count(*) from job where live=1 group by stage')))
+
+
+def validate(plan,source):
+    labels=[c['label'] for c in source['climbs']]
+    rows=plan['lines']
+    if len(rows)!=len(labels) or not all(labels):
+        raise ValueError('each climb needs its printed label')
+    for climb in source['climbs']:
+        matching=[line for line in rows if line['label']==climb['label'] and
+                  line.get('climbId',climb['id'] if labels.count(climb['label'])==1 else None)==climb['id']]
+        if len(matching)!=1:
+            raise ValueError('bind each printed label to its exact climbId once')
+    for line in rows:
+        points=line['points']
+        gaps=line.get('gaps',[])
+        if any(type(i) is not int or not 0<=i<len(points)-1 for i in gaps) or not any(
+                a!=b and i not in gaps for i,(a,b) in enumerate(zip(points,points[1:]))):
+            raise ValueError('invalid gaps or no visible path')
+        if type(line['anchor']) is not int:
+            raise ValueError('anchor must be a vertex index')
+
+
+def edition(source,plan,art,approval):
+    w,h=art['width'],art['height']
+    def norm(pt):
+        return dict(x=pt[0]/w,y=pt[1]/h)
+    lines=[]
+    for climb in source['climbs']:
+        row=next(l for l in plan['lines'] if l['label']==climb['label'] and l.get('climbId',climb['id'])==climb['id'])
+        lines.append(dict(climbId=climb['id'],revision=climb['revision'],label=row['label'],
+                          points=list(map(norm,row['points'])),gaps=row.get('gaps',[]),placement=dict(**norm(row['badge']),point=row['anchor'])))
+        if 'members' in climb:
+            lines[-1].update(parent=climb['parent'],members=climb['members'])
+    clean=sha(base64.b64decode(art['clean'],validate=True))
+    render=sha(base64.b64decode(art['overlay'],validate=True))
+    if clean==source['photo']:
+        raise ValueError('cleanup did not change original')
+    inspection=dict(decision=approval['decision'],reason=approval['reason'],original=source['photo'],
+                    plan=digest(plan),mask=art['mask'],clean=clean,render=render)
+    version=str(uuid.uuid5(uuid.NAMESPACE_URL,'rockexplorer/trace/v2/'+digest([source,lines,inspection])))
+    trace=dict(contract='rockexplorer.trace.v2',version=version,parent=source['parent'],origin=source['origin'],
+               asset=source['asset'],original=source['photo'],clean=clean,size=[w,h],lines=lines,render=render)
+    assetId='-'.join((clean[:8],clean[8:12],'5'+clean[13:16],'a'+clean[17:20],clean[20:32]))
+    return dict(trace=trace,inspection=inspection,asset=dict(assetId=assetId,sha256=clean,width=w,height=h))
+
+
+def review(db,job,source,root):
+    key=job['key']
+    invoke('owner',action='current',source=source)
+    original=root/'original.jpg'
+    if not original.exists():
+        data=invoke('catalog',action='read',source=source)
+        raw=base64.b64decode(data['image'],validate=True)
+        if sha(raw)!=job['photo']:
+            raise ValueError('wrong source bytes')
+        write(original,raw)
+    image=base64.b64encode(original.read_bytes()).decode()
+    source_args=dict(image=image,photo=job['photo'])
+    info=invoke('artwork',**source_args)
+    size=[info['width'],info['height']]
+    state=root/'review.json'
+    memo=json.loads(state.read_bytes()) if state.exists() else {}
+    plan=memo.get('plan')
+    issue=memo.get('issue')
+    art=None
+    if plan:
+        try:
+            validate(plan,source)
+            art=invoke('artwork',plan=plan,**source_args)
+            write(root/'clean.jpg',base64.b64decode(art['clean']))
+            write(root/'overlay.jpg',base64.b64decode(art['overlay']))
+        except (ValueError,TypeError,KeyError,RuntimeError) as err:
+            issue=dict(rejected=plan,error=str(err)[-320:])
+            plan=None
+    images=[image,art['clean'],art['overlay']] if art else [image]
+    seeds=info['seeds'] if not plan and len(encode(info['seeds']))<16000 else []
+    content=prompt(source,size,seeds,plan,issue)
+    if job['attempts'] and job['reason'] and job['reason'].startswith('expected '):
+        content+='\nLast response could not be used. '+job['reason']
+    answer=invoke('vision',prompt=content,images=images)
+    roundno=memo.get('round',0)+1
+    write(root/f'decision-{roundno}.json',dict(answer=answer,input=digest([content,[sha(base64.b64decode(i)) for i in images]])))
+    reason=answer['reason']
+    if not isinstance(reason,str) or not reason.strip():
+        raise ValueError('missing review evidence')
+    decision=answer['decision']
+    if decision=='approve' and art:
+        ticket=edition(source,plan,art,answer)
+        write(root/'approved.json',ticket)
+        advance(db,key,'approved',reason)
+    elif decision=='draw':
+        write(state,dict(plan=answer,round=roundno))
+        # Yield to other images during prolonged or difficult repairs.
+        advance(db,key,'review',reason,0 if roundno%4 else 3600)
+    elif decision=='defer':
+        write(state,dict(issue=reason,round=roundno))
+        advance(db,key,'deferred',reason,min(7*86400,86400*roundno))
+    else:
+        raise ValueError('expected draw, defer or a reviewed approval')
+
+
+@contextlib.contextmanager
+def release_lock():
+    # Keep graph-wide rehearsal out of a competing build or live switch.
+    with open('/run/topomare/heavy-work.lock','r') as heavy:
+        fd=os.open('/var/lib/topomare/release-receipts',os.O_RDONLY|os.O_DIRECTORY)
+        try:
+            try:
+                for lock in (heavy,fd):
+                    fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise Pause('release or heavy work active') from None
+            yield
+        finally:
+            os.close(fd)
+
+
+def publish(db,job,source,root):
+    key=job['key']
+    if (ROOT/'review-only').exists():
+        raise Pause('private review')
+    ticket=json.loads((root/'approved.json').read_bytes())
+    asset=ticket['asset']
+    proof=root/'edition.json'
+    if not proof.exists():
+        invoke('owner',action='current',source=source)
+        raw=(root/'clean.jpg').read_bytes()
+        if sha(raw)!=asset['sha256']:
+            raise ValueError('background drift')
+        receipt=invoke('catalog',action='stage',source=source,asset=asset,image=base64.b64encode(raw).decode())
+        write(proof,dict(trace=ticket['trace'],inspection=ticket['inspection'],receipt=receipt))
+    packet=json.loads(proof.read_bytes())
+    if packet['receipt']!=invoke('catalog',action='check',source=source,asset=asset):
+        raise ValueError('catalogue receipt drift')
+    args=dict(source=source,edition=packet)
+    receipt=invoke('owner',action='lookup',**args)
+    if not receipt['committed']:
+        with release_lock():
+            ensure_runtimes()
+            preview=invoke('owner',action='preview',**args)
+            write(root/'preview.json',preview)
+            args['expected']=preview['seal']
+            if invoke('owner',action='rehearse',**args)!=preview:
+                raise ValueError('rehearsal mismatch')
+            write(root/'rehearsal.json',preview)
+            invoke('owner',action='apply',**args)
+        receipt=invoke('owner',action='lookup',**args)
+    if not receipt['committed']:
+        raise ValueError('publication has no owner receipt')
+    write(root/'commit.json',receipt)
+    if job['stage']!='committed':
+        advance(db,key,'committed')
+    with release_lock():
+        result=invoke('owner',action='verify',**args)
+    write(root/'verified.json',result)
+    advance(db,key,'verified')
+
+
+def tick(db,photo=None,private=False):
+    resume=STATE/'resume.json'
+    if resume.exists() and json.loads(resume.read_bytes())['after']>time.time():
+        raise Pause('model cooldown')
+    scan(db)
+    job=db.execute("""select * from job where live=1 and (due<=unixepoch() or (?=1 and ? is not null))
+        and stage in ('pending','review','approved','committed','deferred','waiting-owner')
+        and (? is null or photo=?) and (?=0 or stage not in ('approved','committed'))
+        order by case stage when 'committed' then 0 when 'approved' then 1 when 'review' then 2 else 3 end,
+          attempts, updated, key limit 1""",(int(private),photo,photo,photo,int(private))).fetchone()
+    if not job:
+        return
+    key=job['key']
+    source=json.loads(job['source'])
+    if digest(source)!=key:
+        raise ValueError('source drift')
+    root=STATE/key
+    root.mkdir(exist_ok=True)
+    if not (root/'source.json').exists():
+        write(root/'source.json',source)
+    try:
+        if (root/'approved.json').exists():
+            if not private:
+                try:
+                    publish(db,job,source,root)
+                except Pause as pause:
+                    if str(pause)=='release or heavy work active':
+                        # Keep visual work moving during sustained release traffic.
+                        advance(db,key,db.execute('select stage from job where key=?',(key,)).fetchone()[0],str(pause),240)
+                    raise
+        else:
+            review(db,job,source,root)
+    except Pause:
+        raise
+    except Exception as error:
+        with db:
+            db.execute('update job set attempts=attempts+1 where key=?',(key,))
+        delay=min(86400,120*2**min(10,job['attempts']))
+        if str(error).startswith(('owner: Error: inactive formation','owner: Error: protected ',
+                                  'owner: Error: stale ','owner: Error: source already published')):
+            # An authority change must be observed before this can be used.
+            advance(db,key,'waiting-owner',str(error).splitlines()[0],3600)
+            return
+        stage=db.execute('select stage from job where key=?',(key,)).fetchone()[0]
+        advance(db,key,stage,str(error)[:600],delay)
+        raise
+    print(key,db.execute('select stage from job where key=?',(key,)).fetchone()[0],flush=True)
+
+
+def main():
+    parser=argparse.ArgumentParser()
+    parser.add_argument('--photo')
+    parser.add_argument('--review-only',action='store_true')
+    parser.add_argument('--scan',action='store_true')
+    parser.add_argument('--status',action='store_true')
+    args=parser.parse_args()
+    os.umask(0o077)
+    if args.status:
+        db=sqlite3.connect(f'file:{STATE}/queue.sqlite?mode=ro',uri=True)
+        try:
+            print(encode(summary(db)))
+        finally:
+            db.close()
+        return
+    with (STATE/'lock').open('a') as lock:
+        try:
+            fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        except BlockingIOError:
+            print('waiting: another digitization is running')
+            return
+        db=connect(STATE/'queue.sqlite')
+        try:
+            ensure_runtimes()
+            if args.scan:
+                scan(db)
+            else:
+                tick(db,args.photo,args.review_only or (ROOT/'review-only').exists())
+            print(encode(summary(db)))
+        except Pause as e:
+            print('waiting:',e)
+        finally:
+            db.close()
+
+
+if __name__=='__main__':
+    main()

@@ -275,7 +275,9 @@ function Photo({ctx,item,rows,guide,album,current,index,stack,setPosition,siblin
   </>
   const measuring = image.inspect && !sheets.has(image.sha256!)
   const lineLabel=(id:string)=>image.layer?.find(l=>l.climbId===id)?.label
-  const legend = measuring ? undefined : image.publication?.routes.filter(r=>
+  const legend: Route[] | undefined = measuring ? undefined : image.layer&&!image.publication
+    ? image.layer.map(l=>({climbId:l.climbId,color:'#dc00bd'}))
+    : image.publication?.routes.filter(r=>
     !original||!variant||variant.climbIds.includes(r.climbId)).sort((a,b) =>
     image.reviewed ? 0 : image.layer ? lineLabel(a.climbId)!.localeCompare(lineLabel(b.climbId)!,undefined,{numeric:true}) : a.number-b.number)
   const active=focused??item.id

@@ -12,7 +12,7 @@ import {z} from 'zod';
 import {facilitySearchText,FacilityClimbingFilterSchema,FacilityBoardSchema,FacilityDetailsSchema,matchesFacilityFilters} from './facility.js';
 import {isVeryRough,spatialCertainty} from './very-rough.js';
 import {climbingRecordName,ClimbingRecordSchema,MediaReferenceSchema,RecordIdSchema,PointSchema,LineSchema,FootprintSchema,DevelopmentStageSchema,type ClimbingRecord} from './model.js';
-import {guideLayers,mediaForRecord,publicationIndex,publishedMedia,remainingClimbProcessing} from './published-media.js';
+import {guideLayers,ownerTraces,mediaForRecord,publicationIndex,publishedMedia,remainingClimbProcessing} from './published-media.js';
 import {EXPLORER_RECORD_LIMIT,RecordViewV2Schema,type RecordViewV2} from './record-view.js';
 import {recordUnlocated} from './unlocated.js';
 import {identityMatches} from './identity-policy.js';
@@ -99,7 +99,7 @@ export const ClimbingExplorerExportPageSchema=z.object({schemaVersion:z.literal(
 export const ClimbingExplorerResolutionSchema=z.object({revision:z.string(),items:z.array(z.object({
   id:RecordIdSchema,record:ClimbingExplorerItemSchema.nullable()}).strict()).max(40)}).strict();
 import type {RecordState} from './record-state.js';
-export type ClimbingExplorerEntry={routeHistory?:RecordState['routeHistory'];topoPanels?:unknown[];record:ClimbingRecord;updatedAt:string;createdByHuman?:boolean;humanEdited?:boolean;sourceReferences?:ClimbingRecord['sources']};
+export type ClimbingExplorerEntry={routeHistory?:RecordState['routeHistory'];topoPanels?:unknown[];ownerTraces?:unknown[];record:ClimbingRecord;updatedAt:string;createdByHuman?:boolean;humanEdited?:boolean;sourceReferences?:ClimbingRecord['sources']};
 export class ClimbingExplorerBoundError extends Error{}
 
 /** Saved application projections carried producer-local references. New owner
@@ -169,7 +169,11 @@ export type AccessNotice={placeId:string;placeKind:string;placeName:string;text:
 const PAGE_ONLY_DETAILS=['accessPlaces','accessNotices','childFacts','guideLayers','historicalRoutes'] as const;
 const nodeOf=({id,kind,name}:ClimbingExplorerItem)=>({id,kind,name});
 function listDetails(details:Record<string,unknown>){
-  const listed={...details};for(const key of PAGE_ONLY_DETAILS)delete listed[key];return listed;
+  const listed={...details};for(const key of PAGE_ONLY_DETAILS)delete listed[key];
+  // Sector galleries consume formation summaries. Avoid repeating full
+  // drawing geometry on every sibling in the climb list.
+  if(listed.climb)delete listed.ownerTraces;
+  return listed;
 }
 export class ClimbingExplorerIndex{
   readonly records:ReadonlyMap<string,ClimbingRecord>;
@@ -369,7 +373,9 @@ export class ClimbingExplorerIndex{
     const originalPhotoTopos=resolvedMedia.flatMap(m=>m.provider==='ROCKDEV'&&m.publication?.preparationEvidenceId===null&&
       !m.preparation?[{documentId:m.id,photoId:m.publication.viewId,revisionId:m.publication.revisionId,
         photoSha256:m.publication.photoSha256,imageSha256:m.publication.imageSha256}]:[]);
-    const layers=guideLayers(r,resolvedMedia,this.records,this.entries.get(r.climb?r.parentId??'':r.id)?.topoPanels);
+    const holder=this.entries.get(r.climb?r.parentId??'':r.id);
+    const layers=guideLayers(r,resolvedMedia,this.records,holder?.topoPanels);
+    const traces=ownerTraces(r,resolvedMedia,this.records,holder?.ownerTraces);
     const topo=resolvedMedia.flatMap(media=>media.publication?media.presentation?.routes.filter(route=>route.problemId===r.id).map(route=>({media,route}))??[]:[])[0];
     if(!this.duplicates){const duplicates=new Map<string,RecordViewV2['possibleDuplicates']>();
       for(const match of identityMatches([...this.records.values()]))for(const [id,other] of [[match.leftId,match.rightId],[match.rightId,match.leftId]] as const){
@@ -455,8 +461,8 @@ export class ClimbingExplorerIndex{
         officialGradeValue:r.ratings.grade.baseline?.value??null}:{}),
       ...(r.facility?{facility:r.facility}:{}),
       ...(r.information?{information:r.information}:{}),
-      ...(r.climb?{climb:{...r.climb,processing:remainingClimbProcessing(r,resolvedMedia)},nameKnown:Boolean(r.name)}:{}),
-      ...(layers.length?{guideLayers:layers}:{}),
+      ...(r.climb?{climb:{...r.climb,processing:remainingClimbProcessing(r,resolvedMedia,traces.length>0)},nameKnown:Boolean(r.name)}:{}),
+      ...(layers.length?{guideLayers:layers}:{}),...(traces.length?{ownerTraces:traces}:{}),
       ...(uploads.length&&this.originalPhotos?{uploadedPhotos:uploads.flatMap(m=>
         m.sha256&&this.originalPhotos!.get(m.id)===m.sha256?[{id:m.id,sha256:m.sha256}]:[])}:{}),
       ...(originalPhotoTopos.length?{originalPhotoTopos}:{}),
@@ -498,7 +504,7 @@ export class ClimbingExplorerIndex{
     for(const a of [...access,...(r.kind==='APPROACH'?[r]:[])])if(a.kind==='APPROACH'){
       const route=approachPresentation(a,this.records);if(route)walks[a.id]=guideWalk(route);
     }
-    const view:RecordViewV2={contract:'rocksuite.record-view.v2',record:{...r,media:publishedMedia(r.media,this.records),...(r.climb?{climb:{...r.climb,processing:remainingClimbProcessing(r,resolvedMedia)}}:{})},
+    const view:RecordViewV2={contract:'rocksuite.record-view.v2',record:{...r,media:publishedMedia(r.media,this.records),...(r.climb?{climb:{...r.climb,processing:remainingClimbProcessing(r,resolvedMedia,traces.length>0)}}:{})},
       credits:sourceCredits({source,provenance:{owner:'ROCKEXPLORER',sources:sourceReferences??r.sources,createdByHuman,humanEdited}}),
       media:resolvedMedia.map(m=>({...m,...(m.presentation?{presentation:currentPresentation(m.presentation)}:{})})),
       ancestors:path.filter(p=>p.id!==r.id).map(p=>({...p,kind:this.records.get(p.id)!.kind})),counts:this.counts.get(r.id)??{climbs:0,problems:0,routes:0,pitches:0},
