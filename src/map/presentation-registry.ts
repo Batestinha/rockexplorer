@@ -184,6 +184,6 @@ export const mapOverlayPresentation = {
 
 /** Navigation markers share one key with the legend. They have no independent visibility switch. */
 export const geographicMarkers = [
-  {level:0, label:'Country', icon:'flag'},
-  {level:1, label:'Subdivision', icon:'map'},
+  {level:0, label:'Country', flag:true, example:'Portugal'},
+  {level:1, label:'Subdivision', flag:false, example:'Grande Lisboa'},
 ] as const;

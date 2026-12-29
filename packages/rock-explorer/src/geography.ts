@@ -1,3 +1,4 @@
+import type { DisciplineMix, Discipline } from '@topomare/rockexplorer/map/discipline-mix'
 import type { SearchArea } from './exploration'
 import type { AdministrativeAreaRef, AdministrativeAssignment } from '@topomare/rockexplorer/map/administrative-areas'
 import type { Item, PageData } from './records'
@@ -39,6 +40,7 @@ export interface AreaBranch {
   areas:SearchArea[]
   id:string
   name:string | null
+  outdoor:Record<Discipline,number>
   matches:number
   items:Item[]
   children:AreaBranch[]
@@ -67,7 +69,7 @@ export function geographicPins(groups:AreaBranch[],zoom:number,countryFit:(area:
 // The geographic levels belong to navigation only. A climbing region stays
 // intact, even when its children extend across a boundary.
 export function groupPlaces(items:Item[], locations:ReadonlyMap<string,AdministrativeAssignment>, language:string,
-  areas:readonly SearchArea[]=[], leads:readonly LeadGroup[]=[]) {
+  areas:readonly SearchArea[]=[], leads:readonly LeadGroup[]=[], mixes:ReadonlyMap<string,DisciplineMix>=new Map()) {
   const countries:AreaBranch[] = []
   const byId = new Map<string,AreaBranch>()
   function branch(rows:AreaBranch[],area:AdministrativeAreaRef|null, parent?:AreaBranch) {
@@ -75,7 +77,7 @@ export function groupPlaces(items:Item[], locations:ReadonlyMap<string,Administr
     let entry = byId.get(id)
     if (!entry) {
       entry = {id,name:area?.name??null,area,country:parent?.id??id,matches:0,items:[],children:[],
-        total:0,places:0,gyms:0,searches:0,leads:0,areas:[]}
+        outdoor:{BOULDERING:0,SPORT:0,TRAD:0,UNKNOWN:0},total:0,places:0,gyms:0,searches:0,leads:0,areas:[]}
       rows.push(entry)
       byId.set(id,entry)
     }
@@ -85,18 +87,22 @@ export function groupPlaces(items:Item[], locations:ReadonlyMap<string,Administr
     const at = locations.get(key)
     const country = branch(countries,at?.country??null)
     const leaf = at ? branch(country.children,at.region,country) : country
+    const mix=kind==='places'?mixes.get(key):undefined
     for (const row of leaf===country?[country]:[country,leaf]) {
+      if(mix)for(const d of Object.keys(row.outdoor) as Discipline[])row.outdoor[d]+=mix[d]
       row.matches+=matches
       row.total+=count
       row[kind]+=count
     }
     return leaf
   }
+  const seen=new Set<string>()
   for (const row of items) {
+    if(seen.has(row.id))continue
+    seen.add(row.id)
     const category=row.kind==='CLIMBING_FACILITY'?'gyms':row.kind==='SEARCH_AREA'?'searches':'places'
     include(row.id,category,1,row.details.matches??0).items.push(row)
   }
-  const seen=new Set(items.filter(row=>row.kind==='SEARCH_AREA').map(row=>row.id))
   for (const area of areas) if (!seen.has(area.id)) {
     seen.add(area.id)
     include('area:'+area.id,'searches').areas.push(area)

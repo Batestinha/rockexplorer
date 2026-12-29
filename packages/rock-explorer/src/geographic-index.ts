@@ -1,3 +1,4 @@
+import {DisciplineMixSchema,type DisciplineMix} from '@topomare/rockexplorer/map/discipline-mix'
 import {useEffect, useMemo, useState} from 'react'
 import type {Context} from '@rock/contract'
 import {resolveAdministrativeAreas, locateAdministrativeAreas, type AdministrativeAssignment} from '@topomare/rockexplorer/map/administrative-areas'
@@ -18,13 +19,6 @@ export function useSearchAreas(ctx:Context,enabled:boolean) {
   const areas=useMemo(()=>want ? (read.data?.areas??none).filter(area=>area.state==='BUSTED'?settings.bustedSearchAreas:settings.searchAreas):none,
     [want,read.data,settings.bustedSearchAreas,settings.searchAreas])
   return {...read,areas}
-}
-
-export function breakdown(group:AreaBranch,ctx:Context) {
-  const {t}=ctx
-  const parts:[number,string][]=[[group.places,t('Places','Locais')],[group.gyms,t('Gyms','Ginásios')],
-    [group.leads,t('Leads','Pistas')],[group.searches,t('Search areas','Zonas de pesquisa')]]
-  return parts.filter(([count])=>count).map(([count,label])=>label+' '+count.toLocaleString(ctx.lang)).join(' · ')
 }
 
 // The map and list read the same authorized outline. Only the lead service sees all matching lead coordinates.
@@ -48,6 +42,12 @@ export function useGeographicIndex(ctx:Context,page:PageData|undefined,query:str
       const stage=row.lifecycle&&row.lifecycle!=='SCOUTED'?row.lifecycle:'DEVELOPMENT_STARTED'
       return !hiddenStages?.includes(stage)
     }):[]
+    // A root already includes its unlocated descendants. Never infer climbing from a rock kind.
+    const mixes=new Map<string,DisciplineMix>()
+    for(const row of items){
+      const mix=DisciplineMixSchema.safeParse(row.details.disciplineMix).data
+      if(mix)mixes.set(row.id,mix)
+    }
     const points=new Map(items.flatMap(row=>row.geometry?.type==='Point'?[[row.id,row.geometry.coordinates] as const]:[]))
     const areas=discovery?search.areas.filter(area=>{
       const at=anchor(area)
@@ -60,18 +60,18 @@ export function useGeographicIndex(ctx:Context,page:PageData|undefined,query:str
     }):none
     const identities=new Map<string,{country:string|null;region:string|null}>(guideRegions(items))
     leads.forEach((g,i)=>identities.set('leads:'+i,g))
-    return {items,points,identities,areas,leads,lang:ctx.lang}
+    return {items,mixes,points,identities,areas,leads,lang:ctx.lang}
   },[page,showPlaces,hiddenKinds,hiddenStages,discovery,search.areas,bounds,leads,ctx.lang])
   const [snapshot,setSnapshot]=useState<{input:typeof input;groups:AreaBranch[];failed:boolean}>()
   useEffect(()=>{
     if(!input)return
     let current=true
-    const {points,identities,lang,items,areas,leads}=input
+    const {points,identities,lang,items,areas,leads,mixes}=input
     Promise.allSettled([points.size?locateAdministrativeAreas(points,lang):[],identities.size?resolveAdministrativeAreas(identities,lang):[]]).then(parts=>{
       if(!current)return
       const locations=new Map<string,AdministrativeAssignment>()
       for(const part of parts)if(part.status==='fulfilled')for(const [id,value] of part.value)locations.set(id,value)
-      setSnapshot({input,groups:groupPlaces(items,locations,lang,areas,leads),failed:parts.some(p=>p.status==='rejected')})
+      setSnapshot({input,groups:groupPlaces(items,locations,lang,areas,leads,mixes),failed:parts.some(p=>p.status==='rejected')})
     })
     return ()=>{current=false}
   },[input])

@@ -528,3 +528,19 @@
 .rockexplorer-passages li{margin:2px 0}
 .rockexplorer-passage-committing{font-weight:600;color:#b42318}
 .rockexplorer-passage-badges{margin:4px 0}
+
+/* The legend and the map use the same named geographic symbols. */
+.geo-symbol {
+  box-sizing:border-box; display:flex; flex-direction:column; width:max-content; min-width:48px; min-height:46px;
+  padding:5px 9px; gap:3px; border:1px solid var(--ui-divider,#7b8998); border-radius:11px;
+  background:var(--ui-card-bg,white); color:var(--ui-window-fg,#172c36); box-shadow:0 1px 2px #0002,0 3px 7px #0002;
+  font:600 12px/1.2 system-ui,sans-serif; font-variant-numeric:tabular-nums; white-space:nowrap;
+}
+.geo-symbol .geo-name,.geo-metrics,.geo-metrics [data-metric] { display:flex; align-items:center; gap:4px }
+.geo-symbol .geo-name b { font-size:13px; max-width:176px; overflow:hidden; text-overflow:ellipsis }
+.geo-symbol[data-compact=true] .geo-name b { max-width:104px }
+.geo-symbol .geo-flag { font:16px/1 "Twemoji Country Flags","Apple Color Emoji","Noto Color Emoji",sans-serif }
+.geo-metrics { gap:9px }
+.geo-symbol .geo-metrics + .geo-metrics { padding-top:3px; border-top:1px solid var(--ui-divider,#c9d2d7) }
+.geo-metrics [data-metric] { gap:2px; white-space:nowrap }
+[data-legend-geography] .geo-symbol { margin-block:3px; box-shadow:none }

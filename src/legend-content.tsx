@@ -1,4 +1,4 @@
-import {GeographicSymbol} from './GeographicSymbol.js';
+import {GeographicSymbol,geographicSummary} from './GeographicSymbol.js';
 import {visibilityGroup,type VisibilityGroup} from './legend-visibility.js';
 import {PlaceArtworkSymbol} from './PlaceArtworkSymbol.js';
 import {LegendHelp} from './LegendHelp.js';
@@ -69,11 +69,12 @@ export interface ExplorerLegendInput extends Omit<ExplorerLegendContent,'groups'
 const toggleOf=(value:boolean|LegendToggle|undefined):LegendToggle|undefined=>typeof value==='object'?value:undefined;
 
 function PlacesLegendBody(options:PlacesLegendOptions) {
-  const {t}=useExplorerLanguage();
+  const {t,locale}=useExplorerLanguage();
   const kinds=options.kinds??LEGEND_PLACE_KINDS,colors=options.containerColors??{};
+  const example=geographicSummary({outdoor:{BOULDERING:12,SPORT:6,TRAD:0,UNKNOWN:0},places:1,matches:0,gyms:kinds.includes('CLIMBING_FACILITY')?2:0,leads:0,searches:0},false,locale);
   const row=(symbol:ReactNode,label:string,toggle?:LegendToggle)=>toggle?<LegendToggleRow symbol={symbol} label={label} {...toggle}/>:<span className="legend-row">{symbol}<span>{label}</span></span>;
   return <>
-    {geographicMarkers.map(m=><div key={m.level} data-legend-geography={m.level}>{row(<GeographicSymbol level={m.level} flag="🇵🇹"/>,t(m.label))}</div>)}
+    {geographicMarkers.map(m=><div key={m.level} data-legend-geography={m.level}>{row(<GeographicSymbol level={m.level} name={m.example} rows={example.rows} flag="🇵🇹"/>,t(m.label))}</div>)}
     {kinds.map(kind=>{
       const color=kind==='BOULDER'||kind==='CLIMBING_FACILITY'?undefined:colors[kind];
       return <div key={kind} data-legend-kind={kind}>

@@ -9,7 +9,8 @@ import { openingGroup, OPENING_GROUPS, type OpeningGroup } from '@topomare/rocke
 import { ObjectIcon } from '@topomare/rockexplorer/ObjectIcon'
 import type {LeadSummary} from './exploration'
 import {leadTitle} from './leads'
-import {breakdown, type useGeographicIndex} from './geographic-index'
+import {GeographicMetrics,geographicSummary} from '@topomare/rockexplorer/GeographicSymbol'
+import type {useGeographicIndex} from './geographic-index'
 import { countryFlag, type GeoTarget, type AreaBranch } from './geography'
 import { browsePath } from './visibility'
 
@@ -50,7 +51,7 @@ function LeadRows({ctx,path}:{ctx:Context;path:string}) {
   </>
 }
 
-export type GeoNavigation={reveal:GeoTarget|undefined;locateArea:(target:GeoTarget)=>void;selectedPath:string[]}
+export type GeoNavigation={reveal:GeoTarget|undefined;clearReveal:()=>void;locateArea:(target:GeoTarget)=>void;selectedPath:string[]}
 export function GeographicTree({index,nav,...props}:Props & {index:ReturnType<typeof useGeographicIndex>;nav:GeoNavigation}) {
   const {ctx,state,setState} = props
   const {t} = ctx
@@ -64,8 +65,16 @@ export function GeographicTree({index,nav,...props}:Props & {index:ReturnType<ty
     const geography=new Map(state.geography),expanded=new Map(state.expanded)
     if(target&&applied.current!==target){
       applied.current=target
+      const country=countries.find(c=>c.id===target.country)
+      if(!country||country.id!==target.area.id&&!country.children.some(c=>c.id===target.area.id)){
+        nav.clearReveal()
+        return
+      }
       geography.set(target.country,true).set(target.area.id,true)
-      requestAnimationFrame(()=>focused.current?.scrollIntoView({block:'nearest'}))
+      requestAnimationFrame(()=>{
+        focused.current?.scrollIntoView({block:'nearest'})
+        nav.clearReveal()
+      })
     }else if(nav.selectedPath.length && selection.current!==nav.selectedPath.join('/')){
       const path=nav.selectedPath
       const leaf=countries.flatMap(c=>c.children.length?c.children:[c]).find(b=>b.items.some(i=>path.includes(i.id)))
@@ -113,6 +122,8 @@ export function GeographicTree({index,nav,...props}:Props & {index:ReturnType<ty
       const expanded = state.geography.get(key) ?? state.openCountries
       const name = group.name ?? (subdivision ? t('Subdivision unknown','Subdivisão desconhecida') : t('Country unknown','País desconhecido'))
       const label = subdivision ? t('Subdivision','Subdivisão') : t('Country','País')
+      const metrics=geographicSummary(group,props.filtered,ctx.lang).rows.flat().filter(m=>m.key!=='matches')
+      const summary=metrics.map(m=>m.label).join(' · ')
       const flag = subdivision ? null : countryFlag(key)
       const Icon = !group.name ? MapPinOff : subdivision ? MapIcon : Globe2
       const area=group.area
@@ -123,8 +134,13 @@ export function GeographicTree({index,nav,...props}:Props & {index:ReturnType<ty
           <ChevronRight className="rx-direction" size={17} aria-hidden />
           {flag ? <span className="rx-flag" aria-hidden="true">{flag}</span> :
             <span className="rx-icon"><Icon aria-hidden /></span>}
-          <span className="rx-entry"><strong>{name}</strong><small title={breakdown(group,ctx)}>{label} · {group.total.toLocaleString(ctx.lang)} · {breakdown(group,ctx)}</small></span>
-          {group.matches>0 && <span className="rx-count">{countLabel(props,group.matches)}</span>}
+          <span className="rx-entry">
+            <strong>{name}</strong>
+            <small>{label}{group.matches>0 && <> · <span className="rx-count">{countLabel(props,group.matches)}</span></>}</small>
+            {summary&&<span role="img" aria-label={summary} title={summary}>
+              <GeographicMetrics metrics={metrics} locale={ctx.lang}/>
+            </span>}
+          </span>
         </button>
         {area&&<Button flat icon={<MapPinned/>} aria-label={t('Show on map','Mostrar no mapa')+' · '+name}
           onClick={()=>nav.locateArea({area,country:group.country})}/>}

@@ -5,7 +5,7 @@ import {SectorAccessLegend,LegendToggleRow,MapLegend,type ExplorerLegendContent}
 import {MapLayers} from '../src/MapLayers.js';
 import {discoveryLegendGroups,leadLegendGroup,explorerLegendContent,SKETCH_OUTLINE_LABEL,SKETCH_RING_LABEL} from '../src/legend-content.js';
 import {ExplorerProvider} from '../src/ExplorerProvider.js';
-import {indexMarkers,markerRegistry,mapMarkerKinds,markers} from '../src/map/presentation-registry.js';
+import {geographicMarkers,indexMarkers,markerRegistry,mapMarkerKinds,markers} from '../src/map/presentation-registry.js';
 import {leadKeys} from '../src/map/lead-artwork.js';
 import {parkingPinPresentation} from '../src/map/place-artwork.js';
 const content:ExplorerLegendContent={approaches:false,osmTrails:false,rockdevTrails:false,roads:true,viaFerratas:false,officialRoutes:false,outdoor:true,pois:true,rasters:[]};
@@ -35,7 +35,14 @@ describe('map legend',()=>{
   const html=legend(explorerLegendContent({...content,places:{sketch:false},groups:discoveryLegendGroups()}));
   expect(mapMarkerKinds).toEqual(Object.keys(markerRegistry));
   expect(markers.leads).toEqual(leadKeys);
-  const ids=[...html.matchAll(/data-(?:artwork|container)="([^"]+)"/g)].map(match=>match[1]);
+  const examples=[...html.matchAll(/data-legend-geography="(\d+)">(.*?)<\/div>/g)];
+  expect(examples.map(m=>Number(m[1]))).toEqual(geographicMarkers.map(m=>m.level));
+  for(const [i,m] of examples.entries()){
+    expect(m[2]).toContain('class="geo-symbol"');
+    expect(m[2]).toContain(geographicMarkers[i]!.example);
+  }
+  const registered=html.replace(/data-legend-geography="\d+">.*?<\/div>/g,'');
+  const ids=[...registered.matchAll(/data-(?:artwork|container)="([^"]+)"/g)].map(match=>match[1]);
   const listed=mapMarkerKinds.filter(key=>!('legend' in markerRegistry[key] && markerRegistry[key].legend===false));
   expect(ids.sort()).toEqual([...listed].sort());
   for(const key of listed)expect(html).toContain('>'+markerRegistry[key].label+'<');
@@ -66,7 +73,7 @@ describe('map legend',()=>{
  });
  it('keeps badge and ring details separate from the registered place rows',()=>{
   const html=legend(explorerLegendContent({...content,places:{sketch:false,kinds:['CLIFF','BOULDER','CLIMBING_FACILITY']}}));
-  const [places,mix]=html.split('data-legend-rings="true"');
+  const [places,mix]=html.slice(html.indexOf('data-legend-kind=')).split('data-legend-rings="true"');
   expect(places).not.toContain('data-discipline-icon');
   for(const kind of ['CLIFF','BOULDER','CLIMBING_FACILITY'])expect(places?.split('data-artwork="'+kind+'"')).toHaveLength(2);
   for(const discipline of ['BOULDERING','SPORT','TRAD'])expect(mix).toContain('data-discipline-icon="'+discipline+'"');

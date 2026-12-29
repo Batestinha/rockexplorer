@@ -99,3 +99,35 @@ test('neighbouring subdivisions open and close together even when their extents 
     }
   }
 })
+
+import {placeLabel} from '../src/geographic-layout.ts'
+
+test('outdoor counts come from distinct root mixes, including unlocated content but excluding gym capabilities',()=>{
+  const pt=located('PT','Lisbon'),region={...place('coast',7),geometry:null}
+  const gym={...place('gym',0),kind:'CLIMBING_FACILITY'}
+  const mix={BOULDERING:4,SPORT:2,TRAD:1,UNKNOWN:1}
+  const [country]=groupPlaces([region,region,gym],new Map([['coast',pt],['gym',pt]]),'en',[],[],
+    new Map([['coast',mix],['gym',mix]]))
+  for(const branch of [country,country.children[0]]){
+    assert.deepEqual(branch.outdoor,mix)
+    assert.equal(branch.matches,7)
+    assert.equal(branch.places,1)
+    assert.equal(branch.gyms,1)
+  }
+})
+
+test('measured labels use the compact variant before displacement and stay in the viewport',()=>{
+  const screen={width:320,height:480},sizes=[{width:181,height:72},{width:102,height:48}]
+  const used=[{x:0,y:0,width:100,height:140}]
+  const point={x:160,y:120}
+  const first=placeLabel(point,screen,sizes,used)
+  assert.equal(first.index,1)
+  used.push(first.box)
+  for(const anchor of [point,{x:318,y:3},{x:0,y:480},{x:318,y:476}]){
+    const {box}=placeLabel(anchor,screen,sizes,used)
+    assert.ok(box.x>=0&&box.y>=0&&box.x+box.width<=320&&box.y+box.height<=480)
+    for(const b of used)assert.ok(box.x>=b.x+b.width||b.x>=box.x+box.width||box.y>=b.y+b.height||b.y>=box.y+box.height)
+    used.push(box)
+  }
+  assert.equal(placeLabel({x:-10,y:15},screen,sizes,used),undefined)
+})

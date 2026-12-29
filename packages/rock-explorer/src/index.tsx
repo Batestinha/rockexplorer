@@ -26,6 +26,7 @@ const canvasTools: readonly ExploreTool['page'][] = ['add', 'paths', 'area', 'le
 export default function Explorer({ tool, visible=true, ...ctx }: Context & { visible?:boolean; tool?: ExploreTool | undefined }) {
   const { params, navigate, t, page } = ctx
   const list = params.get('view') === 'list'
+  const pendingBranch=useRef<GeoTarget|undefined>(undefined)
   const [reveal,setReveal]=useState<GeoTarget>()
   // A direct jump to a branch applies once. Later visits restore the user's own expansion choices.
   useEffect(()=>{if(!list)setReveal(undefined)},[list])
@@ -59,6 +60,8 @@ export default function Explorer({ tool, visible=true, ...ctx }: Context & { vis
   const [draft, setDraft] = useState(q)
   const searching = params.get('search') === '1'
   const query = filters(params)
+  const branchScope=JSON.stringify([query.toString(),selected,ctx.access.user.id,ctx.access.actions,ctx.access.development,tool?.page,visible])
+  useEffect(()=>{ pendingBranch.current=undefined },[branchScope,list])
   const filtered = Array.from(query.keys()).some(key => key !== 'sort')
   const count = Object.keys(clearFilters).filter(key => query.has(key)).length
   const detail = useRead<Item>(ctx, selected ? '/v1/explorer/detail?' + new URLSearchParams({ id: selected }) : null, { acrossRefresh: true })
@@ -148,7 +151,14 @@ export default function Explorer({ tool, visible=true, ...ctx }: Context & { vis
     <div className="rx-toolbar" data-search={searching || !!draft}>
       <Segmented<'map'|'list'> size="small" aria-label={t('View','Vista')} value={list ? 'list' : 'map'}
         options={[{ value: 'map', label: t('Map','Mapa'), icon: <MapIcon /> },{ value:'list', label:t('List','Lista'), icon:<List /> }]}
-        onChange={view => { setFull(false); navigate('explore',{view},true) }} />
+        onChange={view => {
+          setFull(false)
+          if(view==='list'&&pendingBranch.current){
+            setReveal(pendingBranch.current)
+            pendingBranch.current=undefined
+            navigate('explore',{view,show:'tree',list:null,selected:null,offset:null,search:null},true)
+          }else navigate('explore',{view},true)
+        }} />
       <SearchField ref={search} className="rx-search" value={draft} maxLength={240}
         onChange={e => setDraft(e.target.value)} onSearch={commit}
         onKeyDown={event => {
@@ -188,14 +198,11 @@ export default function Explorer({ tool, visible=true, ...ctx }: Context & { vis
       {(mounted || !list) && <div className="rx-map-wrap" hidden={list}>
         <Suspense fallback={loading}><ExplorerMap ctx={ctx} query={query.toString()} selected={pin} active={active && !list}
           choose={pickMarker} highlight={highlight} locateRevision={locateRevision} focus={focus} onMap={setMap} pointConsumer={drawing.consume}
-          onVisibility={setVisibility} browseArea={target=>{
-            setReveal(target)
-            navigate('explore',{view:'list',show:'tree',list:null,selected:null,offset:null,search:null})
-          }} exploring={exploring} /></Suspense>
+          onVisibility={setVisibility} browseArea={target=>{pendingBranch.current=target}} exploring={exploring} /></Suspense>
         {drawing.overlay}
       </div>}
       {leadList ? <LeadResults ctx={ctx} /> : browse && <Results ctx={ctx} query={query} choose={choose} reset={reset} branches={branches} setBranches={setBranches}
-        visibility={visibility} nav={{reveal,selectedPath:item?[...ancestors(item).map(a=>a.id),item.id]:[],locateArea:target=>{
+        visibility={visibility} nav={{reveal,clearReveal:()=>setReveal(undefined),selectedPath:item?[...ancestors(item).map(a=>a.id),item.id]:[],locateArea:target=>{
           setFrameArea(target)
           setFull(false)
           navigate('explore',{view:'map',selected:null,search:null})
