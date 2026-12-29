@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import {test} from 'node:test'
 import * as core from '../../dist/climbing/record-state.js'
 import {assertClimbingGraph} from '../../dist/climbing/model.js'
-import {packet,revise,projectTree} from './guide-revision.mjs'
+import {packet,revise,projectTree,spatialSQL} from './guide-revision.mjs'
 
 const sha=x=>createHash('sha256').update(x).digest('hex')
 const digest=x=>sha(core.canonicalValue(x))
@@ -145,17 +145,23 @@ test('the owner persists exactly the sealed tree and exposes the new public ance
       const client=await db.connect()
       try{
         await client.query('BEGIN')
-        const before=await store.loadGraph(client),p=make(relocate),changes=apply(before,p)
-        const expected=structuredClone(changes)
+        const before=await store.loadGraph(client),p=make(located),changes=apply(before,p)
+        const expected=structuredClone(changes),grant=uid()
         for(const next of changes.values())assert.deepEqual(await store.normalizeAliases(client,next),next)
-        await store.persistGraph(client,{id:'service:rockingest',decisionId:uid()},p.request,before,changes,new Map(),'EDIT',p.request,true)
+        await store.persistGraph(client,{id:'service:rockingest',decisionId:grant},p.request,before,changes,new Map(),'EDIT',p.request,true)
         assert.deepEqual(changes,expected)
+        const manifest=digest(p)
+        await client.query('INSERT INTO climbing.mutations(actor,mutation_id,request_sha256,response,request) VALUES($1,$2,$3,$4,$5)',
+          ['service:rockingest',p.request,manifest,{},{p,grant:{kind:'SERVICE',id:grant,manifest}}])
+        const location=(await client.query(spatialSQL,[[newArea]])).rows.find(x=>x.field==='spatial')
+        assert.equal(location.machine,true)
         const actual=(await client.query('SELECT record_id,state FROM climbing.changes WHERE mutation_id=$1',[p.request])).rows
         assert.deepEqual(new Map(actual.map(r=>[r.record_id,r.state])),expected)
         await client.query('COMMIT')
       }catch(e){await client.query('ROLLBACK');throw e}finally{client.release()}
-      assert.equal((await store.record(area,['PUBLIC'])).parentId,newRegion)
-      assert.equal((await store.record(route,['PUBLIC'])).climb.regionId,newRegion)
+      assert.equal((await store.record(sectorId,['PUBLIC'])).parentId,newArea)
+      assert.equal((await store.record(route,['PUBLIC'])).climb.areaId,newArea)
+      assert.deepEqual((await store.record(newArea,['PUBLIC'])).spatial.point,geometry.point)
       assert(await store.explorer(['PUBLIC']))
     }finally{
       await db.end()
@@ -163,3 +169,65 @@ test('the owner persists exactly the sealed tree and exposes the new public ance
       await admin.end()
     }
   })
+
+const geometry={basis:'inferred',precision:'APPROXIMATE',horizontalUncertaintyMetres:125,
+  point:{type:'Point',coordinates:[10,20]},footprint:null}
+const located=[create(newArea,'AREA',ref(region)),move(sectorId,'SECTOR',ref(newArea,0))]
+located[0][1].geometry=geometry
+test('a new area can be located with the sector, rock and walk in one signed decision',()=>{
+  const edge=uid(),walk=uid(),parking=uid(),proofSha256=sha('trail'),graphSha256=sha('comparison')
+  const common={mode:'walk',stage:'SCOUTED',name:'Walk',description:'Partial historical track.',
+    sectorRevision:1,basis:'inferred',precision:'APPROXIMATE',horizontalUncertaintyMetres:40}
+  const line={type:'LineString',coordinates:[[10,20],[10,21],[10,22]]}
+  const histories=new Map([[proofSha256,{proof_sha256:proofSha256,source_id:sourceId,coverage:'INSIDE',
+    graph_sha256:graphSha256,request:{trace:line.coordinates},trace:{status:'MATCHED'}}]])
+  const p=make([...located,[rock,{mode:'locate',kind:'BOULDER',geometry}],
+    [edge,{...common,kind:'PATH_SEGMENT',line,proofSha256,graphSha256},0],
+    [walk,{...common,kind:'APPROACH',parking:ref(parking,0),segments:[ref(edge,0)]},0],
+    [parking,{...common,kind:'PARKING',point:geometry.point},0]])
+  assert.throws(()=>projectTree(graph,p,core),/trace proof/)
+  const {tree}=projectTree(graph,p,core,histories)
+  p.plan.context.seal=tree.seal
+  p.review=digest(p.plan)
+  const result=revise(graph,packet(Buffer.from(JSON.stringify(p))),core,histories)
+  assertClimbingGraph([...new Map([...graph,...result]).values()].map(s=>s.record))
+  for(const id of [newArea,rock]){
+    const s=result.get(id)
+    assert.deepEqual(s.record.spatial.point,geometry.point)
+    assert.deepEqual(s.corrections.spatial,s.record.spatial)
+    assert(s.record.spatial.evidenceIds.includes('rockingest:cartography:v1'))
+  }
+  for(const id of [edge,parking,walk,sectorId])assert.equal(result.get(id).record.parentId,newArea)
+  assert.equal(result.get(route).record.climb.areaId,newArea)
+  assert.deepEqual(result.get(edge).record.line,line)
+  assert.equal(result.get(walk).record.parkingId,parking)
+})
+test('unreviewed or explicit unknown, multipolygon, protected and tampered geometry',()=>{
+  const v={mode:'locate',kind:'AREA',geometry}
+  const unknown={...empty,basis:'unknown'}
+  delete unknown.evidenceIds
+  const clear=apply(graph,make([[area,{...v,geometry:unknown}]]))
+  assert.equal(clear.get(area).record.spatial.point,null)
+  assert(clear.get(area).corrections.spatial.evidenceIds.includes('rockingest:cartography:v1'))
+  const footprint={type:'MultiPolygon',coordinates:[[[[9,19],[11,19],[11,21],[9,19]]],[[[1,1],[2,1],[2,2],[1,1]]]]}
+  const mapped=apply(graph,make([[area,{...v,geometry:{...geometry,footprint}}]]))
+  assert.deepEqual(mapped.get(area).record.spatial.footprint,footprint)
+  for(const fields of [{reviewHold:{}},{corrections:{spatial:empty}},{confirmations:[{field:'spatial'}]}]){
+    const g=new Map(graph).set(area,{...graph.get(area),...fields})
+    assert.throws(()=>apply(g,make([[area,v]])))
+  }
+  const p=sign(graph,make(located))
+  p.edits[0].value.geometry.point=null
+  assert.throws(()=>revise(graph,p,core),/Unbound/)
+})
+test('only the secondary comparison ignores administrative revisions',()=>{
+  const p=make(located)
+  const g=structuredClone(graph)
+  const a=projectTree(graph,p,core).tree
+  g.get(lot).record.revision++
+  const b=projectTree(g,p,core).tree
+  assert.notEqual(a.seal,b.seal)
+  assert.equal(a.content,b.content)
+  g.get(lot).record.description='Changed'
+  assert.notEqual(a.content,projectTree(g,p,core).tree.content)
+})

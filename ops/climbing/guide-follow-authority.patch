@@ -1,0 +1,68 @@
+--- a/authorize.py
++++ b/authorize.py
+@@ -235,4 +235,4 @@
+ def walk_proofs(p):
+-    if p['plan']['subject']!='walkingNetwork':return []
+-    proofs=[e['value']['proofSha256'] for e in p['edits'] if e['value']['kind']=='PATH_SEGMENT']
++    if p['plan']['subject'] not in ('walkingNetwork','placeTree'):return []
++    proofs=[e['value']['proofSha256'] for e in p['edits'] if e['value']['kind']=='PATH_SEGMENT' and (p['plan']['subject']=='walkingNetwork' or e['value']['mode']=='walk')]
+     if proofs:
+--- a/project.py
++++ b/project.py
+@@ -84,3 +84,3 @@
+ history={}
+-if any(p.get('plan',{}).get('subject') in ('cartography','walkingNetwork') for p in packets):
++if any(p.get('plan',{}).get('subject') in ('cartography','walkingNetwork','placeTree') for p in packets):
+     check(len(packets)==1 and 1<=len(packets[0]['plan']['actions'])<=128,'One geography amendment at a time')
+@@ -88,3 +88,3 @@
+     ids=[literal(a['recordId']) for a in p['plan']['actions']]
+-    sql="WITH wanted AS (\n SELECT id,revision FROM climbing.records WHERE id=ANY($1::text[]) AND\n (state->'corrections') ?| ARRAY['spatial','line','pathSections','traceComparisons','segmentIds','parkingId','name','description','approachTerminal']\n), audit AS (\n SELECT w.id,w.revision AS head,c.revision,c.actor,c.operation,c.decision_id,c.mutation_id,\n c.state->'corrections' AS fields,c.state->>'createdByHuman' AS human\n FROM wanted w JOIN climbing.changes c ON c.record_id=w.id WHERE c.revision>w.revision-512\n), transitions AS (\n SELECT *,lag(fields) OVER (PARTITION BY id ORDER BY revision) AS prior,\n min(revision) OVER (PARTITION BY id) AS first,count(*) OVER (PARTITION BY id) AS total FROM audit\n)\nSELECT t.id AS record_id,t.head::integer AS head,t.revision,k.field,coalesce(\n (t.revision=t.first AND t.actor='migration:climbing-core' AND t.operation='CREATE'\n  AND t.human='false' AND k.field='spatial' AND EXISTS (SELECT 1 FROM climbing.backfills b\n   WHERE b.snapshot_id=t.mutation_id AND b.snapshot_sha256=t.decision_id))\n OR ((t.revision>t.first OR t.first=1) AND (\n  (t.operation='EDIT' AND t.actor='service:rockingest'\n   AND m.request#>>'{p,contract}'='rockingest.guide-revision.v1'\n   AND m.request#>>'{p,request}'=t.mutation_id::text\n   AND m.request#>>'{grant,id}'=t.decision_id AND m.request#>>'{grant,kind}'='SERVICE'\n   AND m.request#>>'{grant,manifest}'=m.request_sha256)\n  OR (k.field='spatial' AND t.operation='MEDIA' AND t.actor='service:rockexplorer:guide-photos'\n   AND m.request->>'operation' IN ('PUBLISH_VERIFIED_GUIDE_PHOTOS','REVIEW_GUIDE_PLACEMENT_AND_MEDIA')\n   AND t.decision_id ~ '^guide-photos:[a-f0-9]{64}$' AND\n    (t.decision_id='guide-photos:'||(m.request->>'planDigest') OR m.request ?& ARRAY['plan','before','after']\n     OR (t.decision_id='guide-photos:'||m.request_sha256 AND m.request ?& ARRAY['changes','manifest','after'])))\n  OR (k.field='spatial' AND t.operation='SOURCE_WITHDRAWAL' AND t.actor='service:rockexplorer:retire-legacy-inputs'\n   AND m.request->>'operation'='RETIRE_LEGACY_INPUTS' AND t.decision_id ~ '^owner-cutover:[a-f0-9]{64}$'\n   AND m.request ?& ARRAY['plan','before','after'])\n )),false) AS machine\nFROM transitions t CROSS JOIN (VALUES ('spatial'),('line'),('pathSections'),('traceComparisons'),('segmentIds'),\n ('parkingId'),('name'),('description'),('approachTerminal')) k(field)\nLEFT JOIN climbing.mutations m ON m.actor=t.actor AND m.mutation_id=t.mutation_id\nWHERE t.total=t.head-t.first+1 AND t.fields ? k.field AND t.fields->k.field IS DISTINCT FROM t.prior->k.field"
++    sql="WITH wanted AS (\n SELECT id,revision FROM climbing.records WHERE id=ANY($1::text[]) AND\n (state->'corrections') ?| ARRAY['spatial','line','pathSections','traceComparisons','segmentIds','parkingId','name','description','approachTerminal']\n), audit AS (\n SELECT w.id,w.revision AS head,c.revision,c.actor,c.operation,c.decision_id,c.mutation_id,\n c.state->'corrections' AS fields,c.state->>'createdByHuman' AS human\n FROM wanted w JOIN climbing.changes c ON c.record_id=w.id WHERE c.revision>w.revision-512\n), transitions AS (\n SELECT *,lag(fields) OVER (PARTITION BY id ORDER BY revision) AS prior,\n min(revision) OVER (PARTITION BY id) AS first,count(*) OVER (PARTITION BY id) AS total FROM audit\n)\nSELECT t.id AS record_id,t.head::integer AS head,t.revision,k.field,coalesce(\n (t.revision=t.first AND t.actor='migration:climbing-core' AND t.operation='CREATE'\n  AND t.human='false' AND k.field='spatial' AND EXISTS (SELECT 1 FROM climbing.backfills b\n   WHERE b.snapshot_id=t.mutation_id AND b.snapshot_sha256=t.decision_id))\n OR ((t.revision>t.first OR t.first=1) AND (\n  ((t.operation='EDIT' OR (t.operation='CREATE' AND t.revision=1 AND t.human='false'\n     AND k.field='spatial' AND m.request#>>'{p,plan,subject}'='placeTree'\n     AND t.fields#>'{spatial,evidenceIds}' ? 'rockingest:cartography:v1'))\n   AND t.actor='service:rockingest'\n   AND m.request#>>'{p,contract}'='rockingest.guide-revision.v1'\n   AND m.request#>>'{p,request}'=t.mutation_id::text\n   AND m.request#>>'{grant,id}'=t.decision_id AND m.request#>>'{grant,kind}'='SERVICE'\n   AND m.request#>>'{grant,manifest}'=m.request_sha256)\n  OR (k.field='spatial' AND t.operation='MEDIA' AND t.actor='service:rockexplorer:guide-photos'\n   AND m.request->>'operation' IN ('PUBLISH_VERIFIED_GUIDE_PHOTOS','REVIEW_GUIDE_PLACEMENT_AND_MEDIA')\n   AND t.decision_id ~ '^guide-photos:[a-f0-9]{64}$' AND\n    (t.decision_id='guide-photos:'||(m.request->>'planDigest') OR m.request ?& ARRAY['plan','before','after']\n     OR (t.decision_id='guide-photos:'||m.request_sha256 AND m.request ?& ARRAY['changes','manifest','after'])))\n  OR (k.field='spatial' AND t.operation='SOURCE_WITHDRAWAL' AND t.actor='service:rockexplorer:retire-legacy-inputs'\n   AND m.request->>'operation'='RETIRE_LEGACY_INPUTS' AND t.decision_id ~ '^owner-cutover:[a-f0-9]{64}$'\n   AND m.request ?& ARRAY['plan','before','after'])\n )),false) AS machine\nFROM transitions t CROSS JOIN (VALUES ('spatial'),('line'),('pathSections'),('traceComparisons'),('segmentIds'),\n ('parkingId'),('name'),('description'),('approachTerminal')) k(field)\nLEFT JOIN climbing.mutations m ON m.actor=t.actor AND m.mutation_id=t.mutation_id\nWHERE t.total=t.head-t.first+1 AND t.fields ? k.field AND t.fields->k.field IS DISTINCT FROM t.prior->k.field"
+     for row in query("SELECT coalesce(json_agg(h),'[]') FROM ("+sql.replace('$1','ARRAY['+','.join(ids)+']')+") h"):
+--- a/ops/transport
++++ b/ops/transport
+@@ -7,9 +7,13 @@
+ flock -n 8 || exit 75
++phase(){ printf '%s' "$1" >phase; }
++phase starting
+ gate(){
+- for ((n=0;n<24;n++)); do
+-  test ! -f hold
+-  if bash ops/pressure >/dev/null 2>&1;then bash ops/admit;return;fi
+-  sleep 20
+- done
+- return 75
++ test ! -f hold
++ # Yield the release lock and retire scopes through the EXIT trap. Never
++ # leave a signer waiting for the host to recover with an expiring grant.
++ if ! bash ops/pressure >/dev/null 2>&1;then
++   if [[ ! -e publish-attempted ]];then touch capacity-wait;fi
++   return 75
++ fi
++ bash ops/admit
+ }
+@@ -44,2 +48,3 @@
+    if [[ $1 != lookup ]];then wait_writer;fi
++   if [[ $1 = publish-machine ]];then touch publish-attempted; fi
+    if docker exec -e GUIDE_ACTION="$1" -e GUIDE_REHEARSAL_SHA256="${seal:-}" "$(cat "$session/owner.id")" node --max-old-space-size=1450 ops/guide-revision.mjs >"$d/$2.json" 2>"$d/$2-$delay.log";then return 0;fi
+@@ -129,2 +134,3 @@
+  gate
++phase preparing
+  key=$(python3 -B authorize.py)
+@@ -182,2 +188,3 @@
+ gate
++phase rehearsing
+ owner rehearse-machine rehearsed
+@@ -186,3 +193,5 @@
+ gate
++phase publishing
+ owner publish-machine published
++phase readback
+ owner lookup lookup
+@@ -191,4 +200,6 @@
+ date -u
++phase retiring
+  finish_scope || { touch hold;exit 1; }
+  d=
++ if python3 -IB -c 'import json;raise SystemExit(len(json.load(open("plans.json"))["packets"])!=1)';then touch owner-drained;exit 0;fi
+  sleep 5

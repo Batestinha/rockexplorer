@@ -1228,7 +1228,10 @@ SELECT t.id AS record_id,t.head::integer AS head,t.revision,k.field,coalesce(
   AND t.human='false' AND k.field IN (${migration.map(quote).join(',')}) AND EXISTS (SELECT 1 FROM climbing.backfills b
    WHERE b.snapshot_id=t.mutation_id AND b.snapshot_sha256=t.decision_id))
  OR ((t.revision>t.first OR t.first=1) AND (
-  (t.operation='EDIT' AND t.actor='service:rockingest'
+  ((t.operation='EDIT' OR (t.operation='CREATE' AND t.revision=1 AND t.human='false'
+     AND k.field='spatial' AND m.request#>>'{p,plan,subject}'='placeTree'
+     AND t.fields#>'{spatial,evidenceIds}' ? 'rockingest:cartography:v1'))
+   AND t.actor='service:rockingest'
    AND m.request#>>'{p,contract}'='rockingest.guide-revision.v1'
    AND m.request#>>'{p,request}'=t.mutation_id::text
    AND m.request#>>'{grant,id}'=t.decision_id AND m.request#>>'{grant,kind}'='SERVICE'
@@ -1307,22 +1310,45 @@ export function projectTree(graph,p,core,histories=new Map()){
   }
   const nameOK=n=>typeof n==='string'&&n.length>0&&n.trim()===n
   const grouping={membership:'EXPLICIT',nameComponents:[]}
-  const create=[]
+  const create=[],walks=[],located=new Set()
   for(const [i,a] of actions.entries()){
     const id=a.recordId,e=p.edits[i],{value,assessment}=e
     assert.deepEqual(e,{field:'placeTree',assessment,value,finding:a.finding})
     assert(hex(assessment)&&a.finding===sha(JSON.stringify(sorted([assessment,value]))),'Unbound tree decision')
-    const {mode,kind,name,description,stage,to}=value
+    const {mode,kind,name,description,stage,to,geometry}=value
+    if(mode==='walk'){
+      const {mode:_,...walk}=value
+      assert(['PARKING','PATH_SEGMENT','APPROACH'].includes(kind)&&walk.sectorRevision===revision)
+      const finding=sha(JSON.stringify(sorted([assessment,walk])))
+      walks.push([{...a,finding},{field:'walkingNetwork',value:walk,assessment,finding}])
+      continue
+    }
+    const position=geometry===undefined?{}:{geometry}
+    let spatial
+    if(geometry!==undefined){
+      assert(placeKinds.includes(kind)||['BOULDER','CLIFF'].includes(kind))
+      assert(['create','move','rename','locate'].includes(mode),'Unsupported geography target')
+      const {point,footprint,basis,precision,horizontalUncertaintyMetres}=geometry
+      assert.deepEqual(geometry,{point,footprint,basis,precision,horizontalUncertaintyMetres})
+      assert(['documented','inferred','field-verified','unknown'].includes(basis))
+      assert((precision==='UNKNOWN')===(!point&&!footprint)&&(basis==='unknown')===(precision==='UNKNOWN')&&
+        (precision!=='UNKNOWN'||horizontalUncertaintyMetres===null),'Inconsistent uncertainty')
+      if(!placeKinds.includes(kind))assert(point,'Physical rock needs its own position')
+      assert(!original(id)?.spatial.measurement,'Preserve measured geometry')
+      spatial={point,footprint,precision,horizontalUncertaintyMetres,
+        evidenceIds:['rockingest:cartography:v1','basis:'+basis,assessment,p.original]}
+      located.add(id)
+    }
     if(mode==='create'){
-      assert.deepEqual(value,{mode,kind,name,description,stage,to})
+      assert.deepEqual(value,{mode,kind,name,description,stage,to,...position})
       assert(!graph.has(id)&&a.revision===0&&a.decision==='enrich'&&placeKinds.includes(kind),'Invalid new place '+id)
       assert(nameOK(name)&&typeof description==='string'&&['SCOUTED','DEVELOPMENT_STARTED','DEVELOPMENT_ADVANCED'].includes(stage))
       assert(kind==='REGION'?to===null:uuid(to?.id),'Missing parent')
       const fields={kind,name,description,stage,parentId:to?.id??null,visibility:'PUBLIC',generated:false,grouping,
-        spatial:{precision:'UNKNOWN',horizontalUncertaintyMetres:null,point:null,footprint:null,evidenceIds:[]},
+        spatial:spatial??{precision:'UNKNOWN',horizontalUncertaintyMetres:null,point:null,footprint:null,evidenceIds:[]},
         sources:[{sourceId:p.sourceId,subjectId:id,guide:p.guide}],characteristics:[],media:[],establishment:[],
         grade:null,sectorIds:[],sectorId:null,parkingId:null,segmentIds:[],line:null}
-      const next=core.RecordStateSchema.parse({record:{id,revision:1,...fields},createdByHuman:false,corrections:{},
+      const next=core.RecordStateSchema.parse({record:{id,revision:1,...fields},createdByHuman:false,corrections:spatial?{spatial}:{},
         contributions:[{key:'rockingest:tree:'+id,revision:1,withdrawn:false,fields,claimIds:[assessment,p.original]}]})
       next.record={...core.resolveRecordState(next),revision:1}
       changes.set(id,next)
@@ -1336,8 +1362,12 @@ export function projectTree(graph,p,core,histories=new Map()){
     const access=['PARKING','PATH_SEGMENT','APPROACH'].includes(kind)
     assert(branch.has(id)||((physical||direct)&&r.parentId===sectorId)||
       (access&&branch.has(r.parentId)),'Choose a sector within the source branch for '+id)
-    if(mode==='rename'){
-      assert.deepEqual(value,{mode,kind,name})
+    if(spatial)patch(id,{spatial})
+    if(mode==='locate'){
+      assert(spatial,'Specify a location or explicit absence')
+      assert.deepEqual(value,{mode,kind,geometry})
+    }else if(mode==='rename'){
+      assert.deepEqual(value,{mode,kind,name,...position})
       assert(placeKinds.includes(kind)&&nameOK(name)&&r.name!==name)
       patch(id,{name,grouping})
     }else if(mode==='merge'){
@@ -1347,7 +1377,7 @@ export function projectTree(graph,p,core,histories=new Map()){
       merges.set(id,to.id)
       patch(id,{stage:'ARCHIVED'})
     }else{
-      assert.deepEqual(value,{mode,kind,to})
+      assert.deepEqual(value,{mode,kind,to,...position})
       assert(mode==='move'&&to.id!==r.parentId&&(physical||direct||access||['AREA','SECTOR'].includes(kind)))
       patch(id,{parentId:to.id,...(physical||placeKinds.includes(kind)?{grouping}:{})})
     }
@@ -1419,7 +1449,7 @@ export function projectTree(graph,p,core,histories=new Map()){
   }
   for(const [id,sectors] of links){
     const r=original(id)
-    if(!r||r.stage==='ARCHIVED'||actions.some(a=>a.recordId===id))continue
+    if(!r||r.stage==='ARCHIVED'||actions.some((a,i)=>a.recordId===id&&p.edits[i].value.mode!=='walk'))continue
     if(![...sectors].some(s=>patches.has(s)||changes.has(s))&&!patches.has(id))continue
     const areas=new Set([...sectors].map(parent))
     const kind=current(parent(id))?.kind
@@ -1439,18 +1469,35 @@ export function projectTree(graph,p,core,histories=new Map()){
       ...(fields.stage==='ARCHIVED'?{beforeArchiveStage:r.stage}:{})})
     changes.set(id,next)
   }
+  if(walks.length){
+    // Use the amended parents but the original reference revisions. A moved
+    // path and its replacement geometry receive just one owner revision.
+    assert(!merges.has(sectorId),'Select the surviving walking sector')
+    const joined=new Map(graph)
+    for(const [id,next] of changes)joined.set(id,{...next,record:{...next.record,revision:original(id)?.revision??1}})
+    for(const [a] of walks)if(original(a.recordId))assert(!graph.get(a.recordId).createdByHuman,'Human walk')
+    const network=geographyAmendment(joined,{...p,plan:{...p.plan,subject:'walkingNetwork',
+      actions:walks.map(([a])=>a)},edits:walks.map(([,e])=>e)},core,histories)
+    for(const [id,next] of network){changes.set(id,next);located.add(id)}
+  }
   for(const a of actions)assert(changes.has(a.recordId),'Empty tree decision')
   const digest=v=>sha(JSON.stringify(sorted(v)))
   const effects=[...changes.keys()].sort().map(id=>{
     const next=changes.get(id),r=next.record
-    return {id,revision:r.revision,kind:r.kind,afterRecord:digest(r),previousParentId:original(id)?.parentId??null,
+    return {id,revision:r.revision,kind:r.kind,afterRecord:digest(r),
+      ...(located.has(id)?{spatial:r.spatial,line:r.line,parkingId:r.parkingId,segmentIds:r.segmentIds}:{}),
+      previousParentId:original(id)?.parentId??null,
       ...(placeKinds.includes(r.kind)?{name:r.name,stage:r.stage,media:r.media.length}:{}),
       fields:Object.keys(patches.get(id)??{}).sort(),parentId:r.parentId,
       ...(r.climb?{ancestry:[r.climb.sectorId,r.climb.areaId,r.climb.regionId]}:{})}
   })
   const stamp=digest(effects.map(({id})=>[id,digest(graph.get(id)??null),digest(changes.get(id))]))
   assert(seal===null||seal===stamp,'Tree changed since preview. Inspect the new projection.')
-  return {changes,tree:{seal:stamp,effects}}
+  // A second digest lets the signer compare two complete projections across
+  // a proven revision-only bump. The owner still verifies the exact seal.
+  const contentOf=s=>s?digest({...s,record:{...s.record,revision:0}}):null
+  const content=digest(effects.map(({id})=>[id,contentOf(graph.get(id)),contentOf(changes.get(id))]))
+  return {changes,tree:{seal:stamp,content,effects}}
 }
 
 function protect(state,fields,histories){
@@ -1969,11 +2016,13 @@ async function run(){
       }
     }
     const spatial=spatialSubject(p.plan.subject),proofs=[]
-    if(spatial){
+    if(spatial||tree){
       const fresh=new Set(p.plan.actions.filter(a=>a.revision===0).map(a=>a.recordId))
       if(fresh.size)assert(!(await aliases()).some(x=>fresh.has(x.alias)||fresh.has(x.record_id)),'Walking identity is aliased')
       for(const {value} of p.edits){
         if(value.kind==='PATH_SEGMENT'&&hex(value.proofSha256))proofs.push(value.proofSha256)
+        if(tree&&value.geometry?.footprint)assert((await query('SELECT ST_IsValid(ST_GeomFromGeoJSON($1::jsonb)) ok',
+          [JSON.stringify(value.geometry.footprint)])).rows[0].ok,'Invalid tree footprint')
         if(value.footprint)assert((await query('SELECT ST_IsValid(ST_GeomFromGeoJSON($1::jsonb)) ok',
           [JSON.stringify(value.footprint)])).rows[0].ok,'Invalid footprint')
       }
@@ -1981,8 +2030,8 @@ async function run(){
         FROM climbing.approach_evidence_receipts WHERE proof_sha256=ANY($1::text[]) FOR UPDATE`,[proofs])).rows)
         histories.set(row.proof_sha256,row)
     }
-    if(spatial||['placeAccess','routeHistory'].includes(p.plan.subject)){
-      for(const row of (await query(spatial?spatialSQL:p.plan.subject==='routeHistory'?stageSQL:accessSQL,[ids])).rows){
+    if(spatial||tree||['placeAccess','routeHistory'].includes(p.plan.subject)){
+      for(const row of (await query(spatial||tree?spatialSQL:p.plan.subject==='routeHistory'?stageSQL:accessSQL,[ids])).rows){
         if(!histories.has(row.record_id))histories.set(row.record_id,[])
         histories.get(row.record_id).push(row)
       }
