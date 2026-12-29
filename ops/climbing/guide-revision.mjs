@@ -942,7 +942,42 @@ export const panelDeliverySQL=`SELECT h.climb_id AS id,d.payload->>'sourceDocume
  ON (d.revision_id,d.source_id,d.climb_id)=(h.revision_id,h.source_id,h.climb_id)
  WHERE h.source_id=$1 AND h.climb_id=ANY($2::text[]) AND h.operation='UPSERT'`
 
+// Report only the requested public members. A delivery for another document
+// is not evidence for this one, even if both belong to the same guide.
+function panelDocument(graph,p,paths,sourceDocumentId,origins){
+  const members=paths.map(({climbId,revision})=>{
+    const witnesses=graph.get(climbId).contributions
+      .filter(c=>!c.withdrawn&&c.fields.sources?.some(s=>s.sourceId===p.sourceId))
+      .flatMap(c=>c.fields.climb?.omissions??[])
+      .filter(o=>o.sourceDocumentId===sourceDocumentId)
+    const row=origins.get(climbId)
+    const head=!row?'ABSENT':row.document!==sourceDocumentId?'OTHER_DOCUMENT':
+      row.digest!==p.original?'CONFLICT':!hex(row.delivery)?'INCOMPLETE':'MATCH'
+    return {climbId,revision,omissions:witnesses.length,
+      conflictingOmissions:witnesses.filter(o=>o.sourceSha256!==p.original).length,
+      head,...(head==='MATCH'?{delivery:row.delivery}:{})}
+  })
+  const status=members.some(m=>m.conflictingOmissions||m.head==='CONFLICT')?'CONFLICT':
+    members.some(m=>m.omissions)?'OMISSION_WITNESS':
+    members.every(m=>m.head==='MATCH')?'CURRENT_DELIVERIES':'MISSING'
+  return {sourceDocumentId,status,members}
+}
+
 export function inspectTopo(graph,p,id,revision,legacyId,sheetId,mediaCore,origins=new Map()){
+  return resolveTopo(graph,p,id,revision,legacyId,sheetId,mediaCore,origins)
+}
+
+// Only the read-only projector calls this entry point. The signed mutation
+// always takes the strict path and recomputes the binding under the lock.
+export function diagnoseTopo(graph,p,mediaCore,origins){
+  const {id,revision,legacyId,sheetId,inspectionId}=p.inspectTopo
+  assert(uuid(inspectionId)&&typeof sheetId==='string'&&!p.plan&&!p.edits)
+  const result={readOnly:true,inspectionId}
+  const view=resolveTopo(graph,{...p,plan:{sectorId:p.sectorId}},id,revision,legacyId,sheetId,mediaCore,origins,result)
+  return view?{...result,evidence:view}:result
+}
+
+function resolveTopo(graph,p,id,revision,legacyId,sheetId,mediaCore,origins,report){
   const one=(list,what)=>{assert.equal(list.length,1,'Missing or ambiguous '+what);return list[0]}
   const current=id=>{
     const state=graph.get(id),r=available(state)
@@ -1026,12 +1061,14 @@ export function inspectTopo(graph,p,id,revision,legacyId,sheetId,mediaCore,origi
   })
   // The preparation names the source document, while the grant names
   // its file digest. Require their joint witness on a live guide claim.
-  const witnesses=paths.flatMap(({climbId})=>graph.get(climbId).contributions
-    .filter(c=>!c.withdrawn&&c.fields.sources?.some(s=>s.sourceId===p.sourceId))
-    .flatMap(c=>c.fields.climb?.omissions??[]))
-    .filter(o=>o.sourceDocumentId===proof.sourceDocumentId)
-  assert(witnesses.every(o=>o.sourceSha256===p.original),'Conflicting document digest witness')
-  const deliveries=witnesses.length?undefined:paths.map(({climbId})=>witness(climbId,proof.sourceDocumentId))
+  const document=panelDocument(graph,p,paths,proof.sourceDocumentId,origins)
+  if(report){
+    report.document=document
+    if(['MISSING','CONFLICT'].includes(document.status))return
+  }
+  assert(document.status!=='CONFLICT','Conflicting document digest witness')
+  assert(document.status!=='MISSING','Missing current delivery for this source document')
+  const deliveries=document.status==='CURRENT_DELIVERIES'?document.members.map(m=>m.delivery):undefined
   const evidence={sectorRevision:sector.revision,legacy:asset(old),background:asset(background),render:legacy,
     sheet:asset(sheet),publication:approved.publication,proof,paths,...(deliveries?{deliveries}:{})}
   return {...evidence,basis:sha(JSON.stringify(sorted(evidence)))}

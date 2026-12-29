@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {createHash,randomUUID} from 'node:crypto'
 import * as media from '../../dist/climbing/published-media.js'
-import {inspectTopo,revise} from './guide-revision.mjs'
+import {diagnoseTopo,inspectTopo,revise} from './guide-revision.mjs'
 
 const sorted=v=>Array.isArray(v)?v.map(sorted):v&&typeof v==='object'?
   Object.fromEntries(Object.keys(v).sort().map(k=>[k,sorted(v[k])])):v
@@ -201,4 +201,68 @@ test('completed sheet needs matching delivery witnesses when no omissions remain
   assert.deepEqual(inspect().deliveries,[hash('a'),hash('b')])
   origins.delete('b')
   assert.throws(inspect,/Missing current delivery/)
+})
+
+function inspection(){
+  const {graph,p,value}=fixture(),origins=new Map(),inspectionId=randomUUID()
+  const request={guide:p.guide,sourceId:p.sourceId,original:p.original,sectorId:'s',
+    inspectTopo:{id:'h',revision:4,legacyId:'legacy',sheetId:'sheet',inspectionId}}
+  const inspect=()=>diagnoseTopo(graph,request,media,origins)
+  const strict=()=>inspectTopo(graph,p,'h',4,'legacy','sheet',media,origins)
+  const claim=id=>graph.get(id).contributions[0].fields.climb
+  const head=id=>({document:graph.get(id).record.media[0].preparation.sourceDocumentId,digest:p.original,delivery:hash(id)})
+  return {graph,origins,inspect,strict,claim,head,request,value}
+}
+
+test('document diagnostics preserve the signed basis and associate witnesses with the exact members',()=>{
+  const {origins,inspect,strict,claim,head,request,value}=inspection()
+  const result=inspect()
+  assert.equal(result.readOnly,true)
+  assert.equal(result.inspectionId,request.inspectTopo.inspectionId)
+  assert.equal(result.document.status,'OMISSION_WITNESS')
+  assert.equal(result.evidence.basis,value.basis)
+  for(const id of ['a','b']){delete claim(id).omissions;origins.set(id,head(id))}
+  const {document,evidence}=inspect()
+  assert.equal(document.status,'CURRENT_DELIVERIES')
+  assert.deepEqual(document.members.map(m=>[m.climbId,m.omissions,m.head,m.delivery]),
+    ['a','b'].map(id=>[id,0,'MATCH',hash(id)]))
+  assert.deepEqual(evidence,strict())
+  assert.notEqual(evidence.basis,value.basis)
+})
+
+for(const [reason,alter,status,headStatus] of [
+  ['absent',()=>{},'MISSING','ABSENT'],
+  ['unrelated',f=>f.origins.set('b',{...f.head('b'),document:randomUUID()}),'MISSING','OTHER_DOCUMENT'],
+  ['incomplete',f=>f.origins.set('b',{...f.head('b'),delivery:null}),'MISSING','INCOMPLETE'],
+  ['conflicting',f=>f.origins.set('b',{...f.head('b'),digest:hash('wrong')}),'CONFLICT','CONFLICT']
+])test('no binding or foreign digest for '+reason+' head',()=>{
+  const f=inspection()
+  for(const id of ['a','b'])delete f.claim(id).omissions
+  f.origins.set('a',f.head('a'))
+  alter(f)
+  const result=f.inspect()
+  assert.equal(result.document.status,status)
+  assert.equal(result.document.members[1].head,headStatus)
+  assert(!('evidence' in result)&&!JSON.stringify(result).includes(hash('wrong')))
+  assert.throws(f.strict)
+})
+
+test('an omission cannot mask a conflicting document digest in either direction',()=>{
+  const f=inspection()
+  f.origins.set('a',{...f.head('a'),digest:hash('wrong')})
+  assert.equal(f.inspect().document.status,'CONFLICT')
+  assert.throws(f.strict,/Conflicting/)
+  f.origins.set('a',f.head('a'))
+  f.claim('a').omissions[0].sourceSha256=hash('wrong')
+  assert.equal(f.inspect().document.members[0].conflictingOmissions,1)
+  assert.throws(f.strict,/Conflicting/)
+})
+test('inspection stays read-only and respects exact scope, drafts, holds and before revisions',()=>{
+  for(const change of [f=>f.request.plan={},f=>f.request.inspectTopo.revision++,
+    f=>f.graph.get('b').pendingCorrections={},f=>f.graph.get('h').reviewHold={},
+    f=>f.request.sourceId=randomUUID(),f=>f.request.inspectTopo.sheetId=null]){
+    const f=inspection()
+    change(f)
+    assert.throws(f.inspect)
+  }
 })

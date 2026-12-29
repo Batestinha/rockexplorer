@@ -1,0 +1,97 @@
+--- a/authorize.py
++++ b/authorize.py
+@@ -38,3 +38,9 @@
+         check(set(p)=={'original','sectorId','guide','sourceId','inspectTopo'},'Use dedicated inspection')
+-        check(set(p['inspectTopo'])=={'id','revision','legacyId','sheetId'},'Invalid topo inspection')
++        keys={'id','revision','legacyId','sheetId'}
++        if 'inspectionId' in p['inspectTopo']:
++            v=p['inspectTopo']
++            check(isinstance(v['sheetId'],str) and isinstance(v['inspectionId'],str) and
++                  str(uuid.UUID(v['inspectionId']))==v['inspectionId'],'Use a fresh inspection UUID with a prepared sheet')
++            keys.add('inspectionId')
++        check(set(p['inspectTopo'])==keys,'Invalid topo inspection')
+         sid,hid,v=p['sectorId'],p['inspectTopo']['id'],p['inspectTopo']
+@@ -58,3 +64,3 @@
+
+-def checked_panel(p,chart):
++def checked_panel(p,chart,diagnostic=None):
+     inspecting='inspectTopo' in p
+@@ -75,8 +81,13 @@
+         return "'"+s+"'"
+-    sql='''SELECT coalesce(json_agg(json_build_object('receipt',receipt_sha256,'box',info->'box',
+-      'imageSize',info->'imageSize','links',info->'links')),'[]')
+-      FROM catalog.guide_visuals v JOIN catalog.climb_assets c ON c.asset_id='''+literal(clean['assetId'])+'''
++    sql='''WITH candidates AS (
++      SELECT receipt_sha256,info,info->'duplicates' ? '''+h(legacy['imageSha256'])+''' AS linked
++      FROM catalog.guide_visuals
++      WHERE place_id='''+literal(sid)+''' AND info->>'kind'='panel' AND originals=ARRAY['''+h(sheet['imageSha256'])+''']::text[]
++    ) SELECT json_build_object('sheetPanels',(SELECT count(*) FROM candidates),
++      'renderLinks',(SELECT count(*) FROM candidates WHERE linked),
++      'hits',coalesce(json_agg(json_build_object('receipt',receipt_sha256,'box',info->'box',
++      'imageSize',info->'imageSize','links',info->'links')),'[]'))
++      FROM candidates v JOIN catalog.climb_assets c ON c.asset_id='''+literal(clean['assetId'])+'''
+       JOIN catalog.climb_assets o ON o.asset_id='''+literal(marked['assetId'])+'''
+-      WHERE v.place_id='''+literal(sid)+''' AND info->>'kind'='panel' AND originals=ARRAY['''+h(sheet['imageSha256'])+''']::text[]
+-      AND info->'duplicates' ? '''+h(legacy['imageSha256'])+''' AND info->>'original'=c.sha256
++      WHERE v.linked AND info->>'original'=c.sha256
+       AND c.sha256='''+h(clean['sha256'])+''' AND o.sha256='''+h(marked['sha256'])+'''
+@@ -87,3 +98,12 @@
+         'PGOPTIONS="-c default_transaction_read_only=on -c statement_timeout=6000 -c jit=off" psql -X -qAt -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"'],input=sql.encode(),timeout=18)
+-    hits=json.loads(raw)
++    summary=json.loads(raw)
++    hits=summary.pop('hits')
++    explain=diagnostic is not None
++    if explain:
++        check(inspecting and 'inspectionId' in v and 'plan' not in p,'Dedicated inspection only')
++        diagnostic.update(summary,verifiedAssets=len(hits))
++        if len(hits)!=1:
++            diagnostic['status']=('AMBIGUOUS' if hits else 'NO_SHEET_PANEL' if not summary['sheetPanels']
++                                  else 'NO_RENDER_LINK' if not summary['renderLinks'] else 'ASSET_MISMATCH')
++            return None
+     check(len(hits)==1,'Expected one verified catalogue crop linking this render to this clean sheet')
+@@ -91,4 +111,8 @@
+     links=panel.pop('links')
+-    check(sorted(x['id'] for x in links)==sorted(legacy['expectedClimbIds']) and
+-          all(any(r['climbId']==x['id'] and r['number']==x['number'] for r in sheet['routes']) for x in links),'Wrong panel membership')
++    matches=(sorted(x['id'] for x in links)==sorted(legacy['expectedClimbIds']) and
++             all(any(r['climbId']==x['id'] and r['number']==x['number'] for r in sheet['routes']) for x in links))
++    if explain:
++        diagnostic['status']='VERIFIED' if matches else 'MEMBERSHIP_MISMATCH'
++        if not matches:return None
++    check(matches,'Wrong panel membership')
+     panel.update(imageSha256=sheet['imageSha256'],revisionId=sheet['revisionId'],legacyRevision=legacy['revisionId'],
+--- a/project.py
++++ b/project.py
+@@ -103,3 +103,4 @@
+     chart={v['state']['record']['id']:v for v in panel_graph(p)}
+-    panel=None if p['inspectTopo']['sheetId'] is None else checked_panel(p,chart)
++    crop={} if 'inspectionId' in p['inspectTopo'] else None
++    panel=None if p['inspectTopo']['sheetId'] is None else checked_panel(p,chart,crop)
+     graph={k:v['state'] for k,v in chart.items()}
+@@ -172,3 +173,11 @@
+ result=json.loads(subprocess.check_output(run,input=encode([packets,list(graph.values()),False,[],history,delivery if reviewing else None]),timeout=90))
+-if topo:result['panel']=panel
++if topo:
++    if crop is not None:
++        check(result.get('readOnly') is True and result['inspectionId']==packets[0]['inspectTopo']['inspectionId'],
++              'Wrong inspection response')
++        result['crop']=crop
++        if panel is None or 'evidence' not in result:
++            result.pop('evidence',None)
++            panel=None
++    result['panel']=panel
+ with Path('projection.json').open('xb') as f:f.write(encode(result))
+--- a/ops/project.mjs
++++ b/ops/project.mjs
+@@ -2,3 +2,3 @@
+ import * as mediaCore from '/workspace/dist/climbing/published-media.js'
+-import {inspectTopo,packet,projectTree,revise,evidenceMap,reviewEvidence} from '/proof/guide-revision.mjs'
++import {diagnoseTopo,inspectTopo,packet,projectTree,revise,evidenceMap,reviewEvidence} from '/proof/guide-revision.mjs'
+ import {readFileSync as read} from 'node:fs'
+@@ -9,3 +9,5 @@
+ const origins=delivery?evidenceMap(delivery):new Map(Object.entries(history))
+-if(documents[0].inspectTopo){
++if(documents[0].inspectTopo?.inspectionId){
++  console.log(JSON.stringify(diagnoseTopo(graph,documents[0],mediaCore,origins)))
++}else if(documents[0].inspectTopo){
+   const p=documents[0],{id,revision,legacyId,sheetId}=p.inspectTopo

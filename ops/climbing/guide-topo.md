@@ -14,6 +14,22 @@ Read `projection.evidence`. The legacy image and background have exact asset IDs
 
 The scoped service checks the existing reviewed catalogue panel receipt, duplicate render digest, sheet digest, sheet ordinal links, exact membership, dimensions and both immutable image byte hashes. A current source witness must bind the preparation document to the authorized file digest. Missing or ambiguous provenance, hidden records, held work, drafts, changes to the expected set and unverified or clipped paths block publication. Use a fresh inspection after a revision changes.
 
+## Diagnosing a prepared sheet
+
+For a fresh read-only comparison include a new canonical UUID as `inspectionId` **inside** `inspectTopo`. This form requires a non-null sector sheet ID. Use `rock preview` only. Keep the receipt for each inspection. A repeated request can return its earlier receipt.
+
+```json
+{"packets":[{"original":"<authorized file sha256>","guide":"<exact guide>","sourceId":"<source uuid>","sectorId":"<sector uuid>","inspectTopo":{"inspectionId":"<fresh uuid>","id":"<holder uuid>","revision":1,"legacyId":"<holder topo id>","sheetId":"<sector topo id>"}}],"staged":[]}
+```
+
+Check `projection.readOnly`, the echoed `inspectionId` and both results.
+
+* `document` identifies the preparation's sourceDocumentId. Each member has climbId, revision, counts of matching-document omissions and conflictingOmissions, and current delivery head status. MATCH includes the verified delivery payload hash. ABSENT, OTHER_DOCUMENT, INCOMPLETE and CONFLICT distinguish unverifiable or inconsistent heads. No unrelated digest is returned.
+* `document.status` is OMISSION_WITNESS for a matching live source claim or CURRENT_DELIVERIES when all members have matching current owner UPSERT deliveries in the absence of such claims. MISSING or CONFLICT blocks the binding. A completed contribution needs no invented omission.
+* `crop` counts sheetPanels, renderLinks and verifiedAssets for this exact sector, sheet and legacy render. NO_SHEET_PANEL and NO_RENDER_LINK distinguish absent catalogue panels from panels without the duplicate render digest. ASSET_MISMATCH means no linked row passed the clean and marked asset, byte and dimension checks. AMBIGUOUS means multiple rows passed. MEMBERSHIP_MISMATCH means a row failed the exact climb and sheet ordinal check.
+
+Only a verified document and a VERIFIED crop return `panel` and `evidence.basis` together. They are inputs to review. The signed amendment still rechecks the graph, permissions, bounds, geometry and labels. For a missing crop, independently inspect the direct frame option below. Never substitute a similar image, same-sheet candidate or legend match for a verified crop.
+
 ## Atomic correction
 
 Use the normal rockingest.guide-revision.v1 envelope with fresh request and scope UUIDs, the same original, sourceId and guide, operation AMEND, and importer set to the SHA-256 of /library/guide-revision.mjs. Use one plan with subject topoRevision, sectorId, job and comparison digests, and one action with recordId equal to the physical holder, its before revision, decision correct and finding. Supply one edit with field topoPanel, assessment digest, finding and the following value.
