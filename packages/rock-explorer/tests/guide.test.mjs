@@ -5,6 +5,8 @@ import {photos,linkedSheet} from '../src/album.ts'
 
 const raw={id:'a',kind:'PHOTO',status:'READY',sha256:'a'.repeat(64)}
 const annotated={...raw,provider:'CATALOG',id:'guide-photo:'+'b'.repeat(64),sha256:'b'.repeat(64)}
+const verdict={owner:'ROCKINGEST',schemaVersion:1,recipe:'topo-cleanup-v1',verificationId:'checked',
+  originalSha256:raw.sha256,outputSha256:raw.sha256,outcome:'ALREADY_CLEAN'}
 const side={...raw,id:'c',sha256:'c'.repeat(64)}
 const holder={id:'rock',kind:'BOULDER',media:[raw,side,annotated],
   view:{media:[{...annotated,problemIds:['north','west']},{...side,problemIds:['west']}],children:[]},
@@ -23,11 +25,13 @@ test('a confirmed guide pair is one photo with an alternate, independent angles 
 })
 
 test('a direct publication uses its bound background and keeps the published route identity',()=>{
-  const topo={...annotated,kind:'TOPO',revisionId:'r',publication:{revisionId:'r',imageSha256:annotated.sha256,
+  const topo={...annotated,kind:'TOPO',preparation:verdict,revisionId:'r',publication:{
+    preparationEvidenceId:verdict.verificationId,originalSha256:raw.sha256,revisionId:'r',imageSha256:annotated.sha256,
     photoSha256:raw.sha256,routes:[{climbId:'west',number:4}]}}
-  const slides=photos({...holder,media:[raw,topo],details:{}})
+  const background={...raw,provider:'CATALOG',preparation:verdict}
+  const slides=photos({...holder,media:[background,topo],details:{}})
   assert.equal(slides.length,1)
-  assert.equal(slides[0].barePhoto,raw)
+  assert.equal(slides[0].barePhoto,background)
   assert.deepEqual(depicted(holder,slides[0]),['west'])
 })
 
@@ -46,14 +50,16 @@ test('read every page with the same scope and reject inconsistent pages',async()
 })
 
 test('a missing parent background keeps the drawing that links to a cleaned child sheet',()=>{
-  const sheet={...side,preparation:{outputSha256:side.sha256,originalSha256:raw.sha256,outcome:'CLEANED'}}
-  const drawing={...annotated,kind:'TOPO',revisionId:'r',publication:{revisionId:'r',imageSha256:annotated.sha256,
+  const sheet={...side,provider:'CATALOG',preparation:{...verdict,verificationId:'sheet',outputSha256:side.sha256,outcome:'CLEANED'}}
+  const drawing={...annotated,kind:'TOPO',preparation:verdict,revisionId:'r',publication:{
+    preparationEvidenceId:verdict.verificationId,originalSha256:raw.sha256,revisionId:'r',imageSha256:annotated.sha256,
     photoSha256:raw.sha256,routes:[{climbId:'west',number:1}]}}
   const item={...holder,media:[drawing,sheet],details:{},view:{children:[{id:'west',kind:'PROBLEM'}],
     media:[{...sheet,problemIds:['west']}]}}
   const slides=photos(item)
   assert.equal(slides.length,1)
   assert.deepEqual(linkedSheet(item,slides[0]),{id:'west',sha256:sheet.sha256})
+  assert.deepEqual(photos({...item,media:[{...drawing,preparation:undefined},sheet]}),[])
 })
 
 test('a lone source photo remains available next to a printed guide without merging independent views',()=>{
