@@ -1,4 +1,5 @@
 import {ObjectIcon} from '@topomare/rockexplorer/ObjectIcon'
+import {toneQuery} from './photo-tone'
 import { useState } from 'react'
 import { Button, DialogPanel, Segmented } from '@topomare/ui'
 import { ChevronLeft, ChevronRight, Expand, ImageOff, Pencil, ZoomIn, ZoomOut } from 'lucide-react'
@@ -46,12 +47,19 @@ function useAlbum(item: Item, rows?: Item[], preview?: Context['originalPreview'
     const sheet = m.inspect && sheets.get(m.sha256!)
     return sheet ? splitPhoto(item,m,sheet) : [m]
   })).map(m=>unloaded.has(m.sha256!) ? pairedOriginal(m) ?? m : m)
-  function render(image: Slide, alt: string, thumbnail=false) {
+  const [unavailable,setUnavailable]=useState<Set<string>>(()=>new Set())
+  function tone(image:Slide){
+    // Detect panel boundaries and route positions only on the source pixels.
+    if(unavailable.has(image.sha256!) || (image.inspect && sheets.get(image.sha256!)?.panels.length!==0))return ''
+    return toneQuery(image)
+  }
+  function render(image: Slide, alt: string, thumbnail=false, enhanced=true) {
     const hash=image.sha256!, sheet=sheets.get(hash)
     const pending=image.inspect && !sheet
     const box=image.crop
     const raster=image.frame?.raster
-    const img=<img key={raster ?? hash} src={raster && preview ? preview(raster) : '/api/v1/explorer/media/'+hash} alt={alt}
+    const query=enhanced?tone(image):''
+    const img=<img key={raster ?? hash+query} src={raster && preview ? preview(raster) : '/api/v1/explorer/media/'+hash+query} alt={alt}
       loading={thumbnail?'lazy':'eager'} decoding="async"
       style={box?{position:'absolute',width:(100/box.width)+'%',height:(100/box.height)+'%',
         left:(-100*box.x/box.width)+'%',top:(-100*box.y/box.height)+'%',maxWidth:'none',maxHeight:'none'}
@@ -61,6 +69,7 @@ function useAlbum(item: Item, rows?: Item[], preview?: Context['originalPreview'
         setSheets(current=>new Map(current).set(hash,measured))
       }:undefined}
       onError={()=>{
+        if(query){setUnavailable(current=>new Set(current).add(hash));return}
         const original=image.originalPhoto?.sha256
         if(original && !raster)setUnloaded(current=>new Map(current).set(hash,original))
         else setFailed(current=>new Set(current).add(raster ?? hash))
@@ -69,7 +78,7 @@ function useAlbum(item: Item, rows?: Item[], preview?: Context['originalPreview'
     const ratio=sheet.width*box.width/(sheet.height*box.height)
     return <span className="rx-frame" style={{aspectRatio:ratio,maxWidth:'min(100%,'+(60*ratio)+'dvh)'}}>{img}</span>
   }
-  return {media,render,failed:new Set([...failed,...unloaded.keys()]),sheets,retry:()=>{setFailed(new Set());setUnloaded(new Map())}}
+  return {media,render,tone,failed:new Set([...failed,...unloaded.keys()]),sheets,retry:()=>{setUnavailable(new Set());setFailed(new Set());setUnloaded(new Map())}}
 }
 
 export function Cover({item,fallback}:{item:Item;fallback:React.ReactNode}) {
@@ -221,6 +230,7 @@ function Photo({ctx,item,rows,guide,album,current,index,stack,setPosition,siblin
     : undefined
   const sheet = replacement && sheets.get(replacement.sha256!)
   const [raw,setRaw]=useState<string>()
+  const [natural,setNatural]=useState(false)
   const selected = replacement && sheet
     ? splitPhoto(item,replacement,sheet).find(m=>sameNumbering(m,current)) ?? current
     : replacement ?? current
@@ -239,7 +249,7 @@ function Photo({ctx,item,rows,guide,album,current,index,stack,setPosition,siblin
     onChange={value=>{setRaw(value==='original'?key:undefined);setZoom(false)}} />
   const notes = climbNotes(item, rows.length ? rows : siblings.data?.items ?? [], child.data)
   const rock=image.rock && image.rock!==item.id && notes.get(image.rock)
-  const change = (step: number) => { setRaw(undefined); setPosition((index + step + count) % count); setZoom(false) }
+  const change = (step: number) => { setNatural(false); setRaw(undefined); setPosition((index + step + count) % count); setZoom(false) }
   const pager = !stack && count > 1 && <>
     <Button flat icon={<ChevronLeft />} onClick={() => change(-1)} aria-label={t('Previous image','Imagem anterior')} />
     <span aria-live="polite">{index + 1} / {count}</span>
@@ -257,7 +267,12 @@ function Photo({ctx,item,rows,guide,album,current,index,stack,setPosition,siblin
       onClick={()=>{setLarge(false);if(!guide?.jump.current?.(ref.id))ctx.navigate('explore',{selected:ref.id,search:null,guideMap:item.id+'/'+image.sha256})}}>{ref.number}</Button>)}
   </nav>}
   </>
-  const photo = render(picture,(bare && raw===key ? label(t,'PHOTO') : kind)+' · '+item.name,stack&&!large)
+  const lighting=!(selected.legacyOriginal && raw===key) && album.tone(picture)
+  const adjustment=lighting && <Button flat size="small"
+    onClick={()=>setNatural(value=>!value)}>
+    {natural?t('Auto brightness','Brilho automático'):t('Original lighting','Luz original')}
+  </Button>
+  const photo = render(picture,(bare && raw===key ? label(t,'PHOTO') : kind)+' · '+item.name,stack&&!large,Boolean(lighting)&&!natural)
   const bound=!measuring && !legend && !printed ? depicted(item,image) : []
   return <>
     {rock && <Button flat onClick={()=>ctx.navigate('explore',{selected:rock.id})}>{rock.name}</Button>}
@@ -267,7 +282,7 @@ function Photo({ctx,item,rows,guide,album,current,index,stack,setPosition,siblin
     <figcaption>
       <div className="rx-caption"><strong>{kind}</strong>
         {image.pages ? <span>{t('Pages','Páginas')} {image.pages.join('–')}</span> : image.source && <span>{t('Page','Página')} {image.source.printedPage ?? image.source.page}</span>}
-        {pager}{!large && bare && versions}
+        {pager}{!large && bare && versions}{!large && adjustment}
         <Button flat icon={<Expand />} aria-label={t('Enlarge','Ampliar')} onClick={() => setLarge(true)} />
       </div>
       {(picture.attribution||image.attribution) && <small>{picture.attribution||image.attribution}</small>}
@@ -287,7 +302,7 @@ function Photo({ctx,item,rows,guide,album,current,index,stack,setPosition,siblin
           onClick={() => setZoom(value => !value)} />
         <Button onClick={() => setLarge(false)}>{t('Close','Fechar')}</Button>
       </>}>
-      {versions}
+      {versions}{adjustment}
       <div className="rx-lightbox" data-zoom={zoom} tabIndex={0}>{photo}</div>
       {mapLinks}
       {(picture.attribution||image.attribution) && <small>{picture.attribution||image.attribution}</small>}
