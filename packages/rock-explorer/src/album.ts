@@ -533,12 +533,17 @@ function guideViews(item:Item,slides:Slide[]) {
     if(!pub||!slide.background)return [slide]
     const layer=boundLayer(item,slide)
     if(!layer)return [slide]
-    const signed=layer.reviewed?.filter(p=>p.order.some(id=>id===item.id||item.view?.children?.some(c=>c.id===id)))
-    const panels = signed?.length ? signed.map(p=>({...p,links:p.order.map(id=>({
-      id,number:pub.routes.find(r=>r.climbId===id)?.number
-    }))})) : item.details.guidePanels?.filter(p=>p.imageSha256===slide.sha256)??[]
-    if(!panels.length)return [slide]
     const relevant=new Set([item.id,...(item.view?.children??[]).map(c=>c.id)])
+    const signed=(layer.reviewed??[]).filter(p=>p.order.some(id=>relevant.has(id)))
+    // A holder can have both signed and catalogue-only faces on the same sheet.
+    // Use the signed order for its members and retain independent catalogue panels.
+    const covered=new Set(signed.flatMap(p=>p.order))
+    const catalogue=(item.details.guidePanels??[]).filter(p=>p.imageSha256===slide.sha256&&
+      !p.links.some(l=>covered.has(l.id)))
+    const panels=[...signed.map(p=>({...p,links:p.order.map(id=>({
+      id,number:pub.routes.find(r=>r.climbId===id)?.number
+    }))})),...catalogue]
+    if(!panels.length)return [slide]
     const expected=pub.routes.filter(r=>relevant.has(r.climbId))
     const result:Slide[]=[]
     const replaced=new Set<string>()
@@ -563,10 +568,6 @@ function guideViews(item:Item,slides:Slide[]) {
       const aliases=(panel.duplicates??[]).flatMap(d=>layer.cropSources?.[d]??[])
       aliases.forEach(sha=>replaced.add(sha))
       result.push({...slide,inspect:false,crop,size:[w,h],layer:lines,publication:{...pub,routes}})
-    }
-    if(signed?.length&&result.length===signed.length){
-      replaced.forEach(h=>hidden.add(h))
-      return expected.every(r=>result.some(s=>s.layer!.some(l=>l.climbId===r.climbId)))?result:[...result,slide]
     }
     if(!result.length||!expected.every(r=>result.filter(s=>s.layer!.some(l=>l.climbId===r.climbId)).length===1))return [slide]
     replaced.forEach(h=>hidden.add(h))

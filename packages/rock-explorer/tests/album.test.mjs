@@ -349,6 +349,21 @@ test('guide overlays use exact per-panel identities with no clean-only slide or 
   }
 })
 
+test('a signed face replaces only its matching catalogue panel on a multi-face holder',()=>{
+  const top={imageSha256:published,imageSize:[400,400],box:[0,0,200,200],links:[{id:'one',number:1}]}
+  const bottom={...top,box:[0,200,200,400],links:[{id:'other',number:4}]}
+  const layer={revisionId:'r',imageSha256:published,photoSha256:output,
+    reviewed:[{...bottom,legacy:'unused',order:['other']}],lines:[
+      {climbId:'one',label:'3',points:[{x:.2,y:.25},{x:.3,y:.1}]},
+      {climbId:'other',label:'7',points:[{x:.2,y:.75},{x:.3,y:.6}]}]}
+  const holder={...item,id:'holder',kind:'BOULDER',view:{children:[{id:'one'},{id:'other'}]},
+    details:{guidePanels:[bottom,top],guideLayers:[layer]}}
+  assert.deepEqual(photos(holder).map(s=>[s.crop?.y,s.layer?.[0].label,!!s.reviewed]),
+    [[0,'3',false],[.5,'7',true]])
+  holder.details.guidePanels=[bottom]
+  assert.deepEqual(photos(holder).map(s=>s.id),['render'])
+})
+
 test('legacy sheets use guide labels only with all paths on the displayed panel',()=>{
   const geometry={revisionId:'r',imageSha256:published,photoSha256:output,lines:[
     {climbId:'one',label:'1a',points:[{x:.2,y:.25},{x:.3,y:.1}]},
