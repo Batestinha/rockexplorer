@@ -49,7 +49,7 @@ function Obsolete(){
   </g>;
 }
 
-type Pin={key:string;placeId?:string;displayAnchorId?:string;image:string;point:[number,number];offset:unknown;selected:boolean;group:boolean;
+type Pin={key:string;placeId?:string;displayAnchorId?:string;image:string;point:[number,number];offset:unknown;offsetSize:number|undefined;selected:boolean;group:boolean;
   obsolete:boolean;veryRough:boolean;dimmed:boolean;sketch:boolean};
 const Glyph=memo(function Glyph({image,obsolete,veryRough,sketch,dimmed}:Pick<Pin,'image'|'obsolete'|'veryRough'|'sketch'|'dimmed'>){
   const marker=vectorMarker(image);
@@ -82,7 +82,7 @@ function visiblePins(map:LibreMap){
     if(seen.has(key))continue;
     seen.add(key);
     pins.push({key,image,...(p.nodeKind==='PLACE'&&p.id?{placeId:String(p.id)}:{}),
-      ...(p.displayAnchorId?{displayAnchorId:String(p.displayAnchorId)}:{}),point:markerPoint(f.geometry,p.markerPoint),offset:p.groupOffset??p.offset,
+      ...(p.displayAnchorId?{displayAnchorId:String(p.displayAnchorId)}:{}),point:markerPoint(f.geometry,p.markerPoint),offset:p.groupOffset??p.offset,offsetSize:p.offsetSize,
       group:p.nodeKind==='COUNT_GROUP'||!!p.members,selected:!!p.selected,obsolete:!!p.obsolete,
       veryRough:!!p.veryRough,sketch:!!p.sketch,dimmed:!!p.dimmed});
   }
@@ -92,7 +92,7 @@ function visiblePins(map:LibreMap){
 function position(map:LibreMap,pin:Pin){
   const zoom=map.getZoom();
   const size=pin.group?Math.max(40,markerDisplaySize(zoom)):markerDisplaySize(zoom,pin.selected);
-  const {x,y}=screenAnchor(map.project(pin.point),pin.offset,size);
+  const {x,y}=screenAnchor(map.project(pin.point),pin.offset,pin.offsetSize??size);
   return `translate(${x} ${y}) scale(${size/40}) translate(-20 -20)`;
 }
 

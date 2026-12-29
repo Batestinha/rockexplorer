@@ -92,6 +92,11 @@ test('a tile replacement keeps the exact pin point for drawing and taps',async()
   assert.deepEqual(markerPoint(hit.geometry,hit.properties.markerPoint),[100.25,100.5])
   assert.equal(hitsPin(map,[167.25,100.5],hit,0),true)
   assert.equal(hitsPin(map,[100.25,100.5],hit,0),false)
+  // Zoom has advanced while the previous tile is still on screen. The
+  // face grows from 38.7px to 44px around the same 48px displacement.
+  map.getZoom=()=>15
+  assert.equal(hitsPin(map,[127,100.5],hit,0),true)
+  assert.equal(hitsPin(map,[172,100.5],hit,0),false)
   b.properties.selected=true
   placeLayout(map,{type:'FeatureCollection',features:[a,b]})
   assert.deepEqual(b.properties.groupOffset,[0,0])

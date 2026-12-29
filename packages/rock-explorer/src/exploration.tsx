@@ -281,7 +281,7 @@ function arrangeOverview(map:LibreMap, areas:ReturnType<typeof searchAreaMarkers
       if(f.properties.selected)continue
       const pin=discoveryFootprint(f.properties,zoom)
       const [dx,dy]=layout.reserve(map.project(f.geometry.coordinates),pin,pin.count?78:48,family+':'+key)
-      Object.assign(f.properties,{shifted:!!(dx||dy)})
+      Object.assign(f.properties,{shifted:!!(dx||dy),offsetSize:dx||dy?pin.size:undefined})
       f.properties.offset=[dx*MARKER_IMAGE_CSS_PIXELS/pin.size,dy*MARKER_IMAGE_CSS_PIXELS/pin.size]
     }
   }

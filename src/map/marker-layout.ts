@@ -141,6 +141,7 @@ export function placeLayout(map:Projector,data:GeoJSON.FeatureCollection){
     const scale=MARKER_IMAGE_CSS_PIXELS/pin.size
     p.groupOffset=[dx*scale,dy*scale]
     p.shifted=!!(dx||dy)
+    p.offsetSize=p.shifted?pin.size:undefined
     p.markerPoint=f.geometry.coordinates
   }
   return data
@@ -154,6 +155,8 @@ export function markerPoint(geometry:GeoJSON.Point,raw:unknown){
   return (Array.isArray(point)&&point.length===2&&point.every(Number.isFinite)?point:geometry.coordinates) as [number,number]
 }
 
+// Decode sprite units at the size used to encode them. While the camera
+// moves the face scales immediately, before the next layout reaches the tile.
 // MapLibre returns array properties as JSON strings on rendered hits.
 export function screenAnchor(pos:Position,raw:unknown,size:number){
   let offset=raw
@@ -167,7 +170,7 @@ export function reservePlace(layout:PinLayout,map:Pick<Projector,'project'|'getZ
   if(f.geometry.type!=='Point')return
   const pin=placeFootprint(f.properties??{},map.getZoom())
   const pos=map.project(f.geometry.coordinates as [number,number])
-  layout.reserve(screenAnchor(pos,f.properties?.groupOffset,pin.size),pin,0)
+  layout.reserve(screenAnchor(pos,f.properties?.groupOffset,f.properties?.offsetSize??pin.size),pin,0)
 }
 
 // The same geometry drives collision avoidance and taps on both discovery layers.
@@ -184,7 +187,7 @@ export function hitsPin(map:Pick<Projector,'project'|'getZoom'>,where:Position|[
   if(!f.geometry||f.geometry.type!=='Point')return true
   const p=f.properties??{},zoom=map.getZoom()
   const pin=p.nodeKind?placeFootprint(p,zoom):discoveryFootprint(p,zoom)
-  const anchor=screenAnchor(map.project(markerPoint(f.geometry,p.markerPoint)),p.groupOffset??p.offset,pin.size)
+  const anchor=screenAnchor(map.project(markerPoint(f.geometry,p.markerPoint)),p.groupOffset??p.offset,p.offsetSize??pin.size)
   const [x,y]=Array.isArray(where)?where:[where.x,where.y]
   return footprint(pin).some(s=>(anchor.x+s.x-x)**2+(anchor.y+s.y-y)**2<=(s.radius+padding)**2)
 }
