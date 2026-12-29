@@ -3398,7 +3398,8 @@
                           "type": "string",
                           "enum": [
                             "TABLE",
-                            "PHOTO_CAPTION"
+                            "PHOTO_CAPTION",
+                            "SCHEMATIC"
                           ]
                         }
                       },

@@ -141,6 +141,7 @@ export const portuguese:Record<string,string>={
   "Guide classifications":"Classificações do guia",
   "Grades as printed":"Graduações no guia",
   "Guide table":"Tabela do guia",
+  "Schematic":"Esquema",
   "Photo caption":"Legenda da fotografia",
   "Style":"Estilo",
   "Type":"Tipo",

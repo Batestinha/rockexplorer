@@ -44,7 +44,7 @@ export const SourceClassificationSchema=entry.extend({
 }).strict();
 /** A published grade expression is evidence of what was printed, independent of normalized difficulty. */
 export const SourceGradeReadingSchema=entry.extend({
-  kind:z.enum(['TABLE','PHOTO_CAPTION']),
+  kind:z.enum(['TABLE','PHOTO_CAPTION','SCHEMATIC']),
   text:z.string().trim().min(1).max(2000),
 }).strict();
 export const MAX_SOURCE_GRADE_READINGS=64;

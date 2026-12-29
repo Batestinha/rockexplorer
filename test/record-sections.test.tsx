@@ -108,11 +108,12 @@ describe('record panel rendering',()=>{
       sources:[{sourceId:'guide',subjectId:'route',title:'Publisher Guide',url:'https://guide.test/route'}],
       information:{schemaVersion:1 as const,gradeReadings:[
         {id:'table',kind:'TABLE' as const,text:table,sourceId:'guide',evidenceIds:['table-proof']},
+        {id:'diagram',kind:'SCHEMATIC' as const,text:'V / A1',sourceId:'guide',evidenceIds:['diagram-proof']},
         {id:'caption',kind:'PHOTO_CAPTION' as const,text:caption,sourceId:'guide',evidenceIds:['caption-proof']},
       ]}};
     const index=new ClimbingExplorerIndex([{record:ClimbingRecordSchema.parse(route),updatedAt:'2026-11-20T00:00:00.000Z'}],new Map(),'1');
     const html=pt(<RecordDetails view={index.item(route.id)!.view!} section="details" imageUrl={()=>undefined}/>);
-    for(const text of ['Graduações no guia','Tabela do guia','Legenda da fotografia',table,caption,'https://guide.test/route','Publisher Guide'])
+    for(const text of ['Graduações no guia','Tabela do guia','Esquema','V / A1','Legenda da fotografia',table,caption,'https://guide.test/route','Publisher Guide'])
       expect(html).toContain(text);
   });
   it('a climb\'s Topo shows its description beside the topo, and Details does not repeat it',()=>{

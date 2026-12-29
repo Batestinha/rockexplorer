@@ -59,9 +59,10 @@ it('keeps printed readings from each active source, alongside independently reso
   const {id:_,revision:__,...fields}=record('route','ROUTE','cliff');
   const table={id:'one-table',kind:'TABLE' as const,text:'V+V+, 6c+?/A0, 6a?',sourceId:'one',evidenceIds:['table']};
   const caption={...table,id:'one-caption',kind:'PHOTO_CAPTION' as const,text:'V+, 6c+?/A0, 6a?',evidenceIds:['caption']};
-  const first={key:'guide-one',revision:1,withdrawn:false,publicationDate:'2024',claimIds:['table','caption'],
+  const diagram={...table,id:'one-diagram',kind:'SCHEMATIC' as const,text:'V',evidenceIds:['line-art']};
+  const first={key:'guide-one',revision:1,withdrawn:false,publicationDate:'2024',claimIds:['table','caption','line-art'],
     fields:{...fields,grade:{system:'French',value:'6a'},roped:emptyRopedClimb(),route:emptyRouteStructure(),
-      information:{schemaVersion:1 as const,gradeReadings:[table,caption]}}};
+      information:{schemaVersion:1 as const,gradeReadings:[table,caption,diagram]}}};
   const other={...table,id:'two-table',sourceId:'two',text:'6a or 6a+',evidenceIds:['other-table']};
   const second={...first,key:'guide-two',publicationDate:'2025',claimIds:other.evidenceIds,
     fields:{...first.fields,information:{schemaVersion:1 as const,gradeReadings:[other]}}};
@@ -69,7 +70,7 @@ it('keeps printed readings from each active source, alongside independently reso
   const view=RecordViewV2Schema.parse(new ClimbingExplorerIndex(
     [record('cliff','CLIFF'),state.record].map(record=>({record,updatedAt:'2026-11-17T00:00:00Z'})),
     new Map(),'1').item('route')!.view);
-  expect(view.record.information?.gradeReadings).toEqual([other,table,caption]);
+  expect(view.record.information?.gradeReadings).toEqual([other,table,caption,diagram]);
   expect(view.record.grade).toEqual({system:'French',value:'6a'});
   expect(view.record.route).toMatchObject({pitchIds:[],statedPitchCount:null});
   expect(contribute(state,second)).toEqual(state);

@@ -89,8 +89,10 @@ function Facts({ ctx, item }: { ctx: Context; item: Item }) {
       const rows = d.information?.[key]?.filter(row=>key==='accessRules' ? row.kind==='SITE_PRACTICE' && !['rockingest:directions','rockingest:withheld'].includes(row.id??'') : key!=='classifications'||!choices.includes(row))
       return rows?.length ? <section key={key}><h3>{info[key]}{marked(item,'information',key) && <Mark t={t} />}</h3>
         {rows.map((row,i) => {
-          const origin = problemReadings && key==='gradeReadings' && (
-            row.kind==='TABLE' ? t('Table','Tabela') : row.kind==='PHOTO_CAPTION' && t('Photo caption','Legenda da fotografia'))
+          const origin = key==='gradeReadings' && (
+            row.kind==='TABLE' ? t('Table','Tabela') :
+            row.kind==='SCHEMATIC' ? t('Schematic','Esquema') :
+            row.kind==='PHOTO_CAPTION' && t('Photo caption','Legenda da fotografia'))
           const date = row.sourceDate || row.observedAt?.slice(0,10)
           return <p key={i}>{row.text} <small>{[origin,date].filter(Boolean).join(' · ')}</small></p>
         })}

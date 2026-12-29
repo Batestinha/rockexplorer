@@ -83,7 +83,7 @@ function amend(value,recordId=id,rev=1,field='ropedFacts'){
 // A raw source expression is never handed to the boulder grade converter.
 {
   const problem=randomUUID(),rock=randomUUID()
-  const raw={...reading,text:'IV'}
+  const raw={...reading,kind:'SCHEMATIC',text:'IV'}
   const variants=[{...raw,text:'6A seated',sourceDate:'2001'},
     {...raw,id:'caption',kind:'PHOTO_CAPTION',text:'5 standing',sourceDate:'2002'}]
   add(problem,'PROBLEM','h',null,{information:{schemaVersion:1,gradeReadings:[raw]}})
@@ -146,6 +146,29 @@ function amend(value,recordId=id,rev=1,field='ropedFacts'){
   graph.delete(problem)
   graph.delete(rock)
   console.log('PASS raw problem grades, variants, normalization, retained corrections and community authority')
+}
+{
+  const diagram={...reading,kind:'SCHEMATIC',id:'diagram',text:'V / A1',sourceDate:'1999'}
+  const update={grade:{system:'French',value:'5b'},gradeReadings:[diagram]}
+  const revised=amend(update)
+  assert.deepEqual(revised.record.information,{...information,gradeReadings:[reading,diagram]})
+  assert.equal(revised.record.grade.value,'5b')
+  assert.deepEqual(before.record.information,information)
+  graph.set(id,revised)
+  const corrected={...reading,text:'V+'}
+  const cleared=amend({grade:null,gradeReadings:[corrected]},id,2)
+  assert.deepEqual(cleared.record.information.gradeReadings,[diagram,corrected])
+  assert.equal(cleared.record.grade,null)
+  for(const rows of [[],[diagram,diagram],[{...diagram,kind:'SKETCH'}],[{...diagram,evidenceIds:[original]}]])
+    assert.throws(()=>amend({gradeReadings:rows},id,2))
+  for(const delta of [{reviewHold:{}},{pendingCorrections:{}},{corrections:{grade:null}},{corrections:{sources:[]}},
+    {corrections:{information:{}}},{confirmations:[{}]}]){
+    graph.set(id,{...before,...delta})
+    assert.throws(()=>amend(update))
+  }
+  graph.set(id,before)
+  assert.equal(amend({gradeReadings:[diagram]},last).record.grade.value,'6b')
+  console.log('PASS sourced schematic readings, stable replacements, independent baseline and holds')
 }
 const next=amend({grade:{system:'French',value:'5c'},sequence,roped:{...roped,boltCount:2}})
 assert.equal(next.record.grade.value,'5c')

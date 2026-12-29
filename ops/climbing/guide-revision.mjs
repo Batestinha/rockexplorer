@@ -113,7 +113,7 @@ function climbFacts(graph,p,a,item,core){
   assert.equal(r.id,a.recordId)
   assert.equal(r.revision,a.revision,'Stale climb revision')
   assert.equal(r.climb?.sectorId,p.plan.sectorId,'Wrong sector')
-  if(problem)available(graph.get(p.plan.sectorId))
+  if(problem||Object.hasOwn(item.value,'grade')||Object.hasOwn(item.value,'gradeReadings'))available(graph.get(p.plan.sectorId))
   const parent=available(graph.get(r.parentId))
   assert(r.climb.ownership==='SECTOR'?parent.id===p.plan.sectorId&&!r.climb.rockId:
     (parent.kind==='CLIFF'||problem&&parent.kind==='BOULDER')&&parent.id===r.climb.rockId&&parent.parentId===p.plan.sectorId,'Wrong physical parent')
@@ -129,9 +129,9 @@ function climbFacts(graph,p,a,item,core){
   assert(hex(assessment)&&a.finding===sha(JSON.stringify(sorted([assessment,value]))),'Wrong assessment digest')
   const allowed=problem?['grade','gradeReadings']:['grade','roped','gradeReadings','classifications','sequence']
   assert(value&&Object.keys(value).every(k=>allowed.includes(k)),'Unsupported climb field')
-  if(problem){
-    assert(value.gradeReadings?.length,'Cite at least one problem grade reading')
-    assert(!Object.hasOwn(state.corrections,'grade')&&!Object.hasOwn(state.corrections,'sources'),'Protected grade or source')
+  if(problem)assert(value.gradeReadings?.length,'Cite at least one problem grade reading')
+  if(Object.hasOwn(value,'grade')||Object.hasOwn(value,'gradeReadings')){
+    assert(!['grade','information','sources'].some(k=>Object.hasOwn(state.corrections,k)),'Protected grade, information or source')
   }
   const f=claim.fields,patch={}
   if(Object.hasOwn(value,'grade'))patch.grade=value.grade
@@ -142,7 +142,14 @@ function climbFacts(graph,p,a,item,core){
       row.evidenceIds?.length===1&&row.evidenceIds[0]===assessment),'Bind each observation to the source and assessment')
     // Keep earlier assessments on untouched readings. Reject duplicate incoming IDs
     // in the owner schema, including two replacements of the same previous reading.
-    const retained=problem?(f.information?.gradeReadings??[]).filter(old=>!rows.some(row=>row.id===old.id)):[]
+    const retained=[]
+    if(key==='gradeReadings'){
+      assert(rows.length,'Supply at least one grade reading')
+      for(const old of f.information?.gradeReadings??[]){
+        if(!rows.some(row=>row.id===old.id))retained.push(old)
+        else assert.equal(old.sourceId,p.sourceId,'Cannot replace a reading from another source')
+      }
+    }
     patch.information={schemaVersion:1,...f.information,...patch.information,[key]:[...retained,...rows]}
   }
   if(Object.hasOwn(value,'sequence')){
