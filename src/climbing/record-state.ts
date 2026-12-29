@@ -344,7 +344,9 @@ export function resolveRecordState(state:RecordState):ClimbingRecord{
   // (adopted), follow the authored segments: the extension is always the last. A producer-classified (imported) approach
   // takes the owner's end too (user 2026-11-19: approaches end on the sector's border as it changes); without an owner
   // derivation it keeps whatever end its producer stated.
-  if(fields.kind==='APPROACH'&&state.derivations?.approachTerminal){
+  if(fields.kind==='APPROACH'&&state.corrections.spatial?.evidenceIds.includes('rockingest:walk:v1')){
+    delete fields.approachTerminal;
+  }else if(fields.kind==='APPROACH'&&state.derivations?.approachTerminal){
     const terminal=state.derivations.approachTerminal,owned=new Set([...terminal.adoptedIds??[],...terminal.extensionId?[terminal.extensionId]:[]]);
     const authored=fields.segmentIds.filter(id=>!owned.has(id)),walk=[...authored,...terminal.adoptedIds??[]];
     // A cut computed for other segments (they changed since the owner's last pass) is not shown: the walk is drawn

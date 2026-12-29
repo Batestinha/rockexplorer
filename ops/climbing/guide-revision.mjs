@@ -39,7 +39,7 @@ export function packet(bytes){
   for(const a of actions){
     const {recordId,revision,decision,finding}=a
     assert.deepEqual(a,{recordId,revision,decision,finding})
-    assert(uuid(recordId)&&Number.isSafeInteger(revision)&&revision>=1&&hex(finding)&&(subject==='editorialReview'?decision==='accept':operation==='SUPERSEDE'?decision==='merge':['correct','enrich'].includes(decision)))
+    assert(uuid(recordId)&&Number.isSafeInteger(revision)&&(revision>=1||revision===0&&subject==='walkingNetwork'&&operation==='AMEND'&&decision==='enrich')&&hex(finding)&&(subject==='editorialReview'?decision==='accept':operation==='SUPERSEDE'?decision==='merge':['correct','enrich'].includes(decision)))
   }
   return p
 }
@@ -1011,7 +1011,185 @@ function webGallery(graph,p,core){
   return changes
 }
 
+const spatialSubject=s=>s==='cartography'||s==='walkingNetwork'
+// Some retained machine-generated shapes entered as corrections at backfill,
+// sometimes starting after revision one. Require a contiguous history, the
+// sealed backfill or a recognised owner mutation, and the actual field delta.
+export const spatialSQL=`WITH wanted AS (
+ SELECT id,revision FROM climbing.records WHERE id=ANY($1::text[]) AND
+ (state->'corrections') ?| ARRAY['spatial','line','pathSections','traceComparisons','segmentIds','parkingId','name','description','approachTerminal']
+), audit AS (
+ SELECT w.id,w.revision AS head,c.revision,c.actor,c.operation,c.decision_id,c.mutation_id,
+ c.state->'corrections' AS fields,c.state->>'createdByHuman' AS human
+ FROM wanted w JOIN climbing.changes c ON c.record_id=w.id WHERE c.revision>w.revision-512
+), transitions AS (
+ SELECT *,lag(fields) OVER (PARTITION BY id ORDER BY revision) AS prior,
+ min(revision) OVER (PARTITION BY id) AS first,count(*) OVER (PARTITION BY id) AS total FROM audit
+)
+SELECT t.id AS record_id,t.head::integer AS head,t.revision,k.field,coalesce(
+ (t.revision=t.first AND t.actor='migration:climbing-core' AND t.operation='CREATE'
+  AND t.human='false' AND k.field='spatial' AND EXISTS (SELECT 1 FROM climbing.backfills b
+   WHERE b.snapshot_id=t.mutation_id AND b.snapshot_sha256=t.decision_id))
+ OR ((t.revision>t.first OR t.first=1) AND (
+  (t.operation='EDIT' AND t.actor='service:rockingest'
+   AND m.request#>>'{p,contract}'='rockingest.guide-revision.v1'
+   AND m.request#>>'{p,request}'=t.mutation_id::text
+   AND m.request#>>'{grant,id}'=t.decision_id AND m.request#>>'{grant,kind}'='SERVICE'
+   AND m.request#>>'{grant,manifest}'=m.request_sha256)
+  OR (k.field='spatial' AND t.operation='MEDIA' AND t.actor='service:rockexplorer:guide-photos'
+   AND m.request->>'operation' IN ('PUBLISH_VERIFIED_GUIDE_PHOTOS','REVIEW_GUIDE_PLACEMENT_AND_MEDIA')
+   AND t.decision_id ~ '^guide-photos:[a-f0-9]{64}$' AND
+    (t.decision_id='guide-photos:'||(m.request->>'planDigest') OR m.request ?& ARRAY['plan','before','after']
+     OR (t.decision_id='guide-photos:'||m.request_sha256 AND m.request ?& ARRAY['changes','manifest','after'])))
+  OR (k.field='spatial' AND t.operation='SOURCE_WITHDRAWAL' AND t.actor='service:rockexplorer:retire-legacy-inputs'
+   AND m.request->>'operation'='RETIRE_LEGACY_INPUTS' AND t.decision_id ~ '^owner-cutover:[a-f0-9]{64}$'
+   AND m.request ?& ARRAY['plan','before','after'])
+ )),false) AS machine
+FROM transitions t CROSS JOIN (VALUES ('spatial'),('line'),('pathSections'),('traceComparisons'),('segmentIds'),
+ ('parkingId'),('name'),('description'),('approachTerminal')) k(field)
+LEFT JOIN climbing.mutations m ON m.actor=t.actor AND m.mutation_id=t.mutation_id
+WHERE t.total=t.head-t.first+1 AND t.fields ? k.field AND t.fields->k.field IS DISTINCT FROM t.prior->k.field`
+
+function protect(state,fields,histories){
+  const r=state.record
+  for(const field of fields){
+    assert(!state.confirmations?.some(c=>c.field===field),'Human confirmation')
+    if(!Object.hasOwn(state.corrections,field))continue
+    const history=histories.get(r.id)?.filter(x=>x.field===field)
+    assert(history?.length&&history.every(x=>x.head===r.revision&&x.machine===true),'Human or unresolved '+field+' correction')
+  }
+}
+
+export function checkTrace(value,sourceId,row){
+  assert(hex(value.proofSha256)&&row?.proof_sha256===value.proofSha256&&row.source_id===sourceId,'Missing source-bound trace proof')
+  assert(['MATCHED','NO_MATCH'].includes(row.trace?.status)&&row.graph_sha256===value.graphSha256&&
+    (row.coverage==='INSIDE'&&hex(value.graphSha256)),'Wrong comparison graph')
+  assert.deepEqual(row.request.trace,value.line.coordinates,'Comparison is for another line')
+}
+
+function geographyAmendment(graph,p,core,histories){
+  const {subject,actions,sectorId}=p.plan,walk=subject==='walkingNetwork'
+  const sector=available(graph.get(sectorId)),parent=sector.parentId&&available(graph.get(sector.parentId))
+  assert(p.operation==='AMEND'&&sector.kind==='SECTOR','Expected a sector amendment')
+  const changes=new Map()
+  for(const [i,a] of actions.entries()){
+    const item=p.edits[i],{assessment,value}=item,id=a.recordId,state=graph.get(id)
+    assert.deepEqual(item,{field:subject,assessment,value,finding:a.finding})
+    assert(hex(assessment)&&a.finding===sha(JSON.stringify(sorted([assessment,value]))),'Spatial finding mismatch')
+    const {sectorRevision,kind,basis,precision,horizontalUncertaintyMetres,point,footprint}=value
+    assert(sector.revision===sectorRevision,'Stale sector')
+    assert(['documented','inferred','field-verified','unknown'].includes(basis),'Missing evidence basis')
+    const base={sectorRevision,kind,basis,precision,horizontalUncertaintyMetres}
+    const evidenceIds=[walk?'rockingest:walk:v1':'rockingest:cartography:v1','basis:'+basis,assessment,p.original]
+    const patch={spatial:{precision,horizontalUncertaintyMetres,evidenceIds,point:null,footprint:null}}
+    const spatial=patch.spatial
+    const r=state&&available(state)
+    if(a.revision===0)assert(walk&&a.decision==='enrich'&&!state,'Expected a new walking identity')
+    else assert(r&&r.id===id&&r.revision===a.revision&&r.kind===kind&&a.decision==='correct','Stale or incompatible target')
+    if(!walk){
+      assert.deepEqual(value,{...base,point,footprint})
+      const rock=['BOULDER','CLIFF'].includes(kind)
+      assert(id===sectorId||id===parent?.id||(kind==='REGION'&&parent?.kind==='AREA'&&parent.parentId===id)||
+        (rock&&r.parentId===sectorId),'Outside the verified branch')
+      assert((precision==='UNKNOWN')===(!point&&!footprint)&&(basis==='unknown')===(precision==='UNKNOWN')&&
+        (precision!=='UNKNOWN'||horizontalUncertaintyMetres===null),'Inconsistent uncertainty')
+      if(rock)assert(point,'A physical rock requires evidence for its own position')
+      assert(!r.spatial.measurement,'Preserve measured geometry')
+      Object.assign(spatial,{point,footprint})
+    }else{
+      assert(parent&&['AREA','REGION'].includes(parent.kind)&&basis!=='unknown'&&precision!=='UNKNOWN','Missing walk context')
+      assert(!r||r.parentId===parent.id&&(!r.spatial.measurement&&!r.computedApproach),'Wrong parent or protected walk')
+      const {name,description,stage}=value
+      assert(typeof description==='string'&&description.trim()&&typeof name==='string'&&name===name.trim(),'Describe the walk and its uncertainty')
+      if(r)assert(stage===r.stage,'Unrelated stage change')
+      else assert(['SCOUTED','DEVELOPMENT_STARTED','DEVELOPMENT_ADVANCED'].includes(stage),'Missing active stage')
+      const common={...base,name,description,stage}
+      if(!r||r.name!==name)patch.name=name
+      if(!r||r.description!==description)patch.description=description
+      evidenceIds.push('sector:'+sectorId)
+      if(kind==='PARKING'){
+        assert.deepEqual(value,{...common,point})
+        assert(point&&(!r||r.sectorIds.length===1&&r.sectorIds[0]===sectorId),'Expected one scoped parking')
+        spatial.point=point
+      }else if(kind==='PATH_SEGMENT'){
+        const {line,proofSha256,graphSha256}=value
+        assert.deepEqual(value,{...common,line,proofSha256,graphSha256})
+        assert(!r||r.spatial.evidenceIds.includes('sector:'+sectorId)&&r.spatial.evidenceIds.includes('rockingest:walk:v1'),
+          'Create a new segment to replace shared source geometry')
+        checkTrace(value,p.sourceId,histories.get(proofSha256))
+        patch.line=line
+        evidenceIds.push('valhalla:'+proofSha256,'graph:'+graphSha256)
+      }else{
+        const {parking,segments}=value
+        assert(kind==='APPROACH'&&(!r||r.sectorId===sectorId),'Outside the walking sector')
+        assert.deepEqual(value,{...common,parking,segments})
+        assert(Array.isArray(segments)&&segments.length&&new Set(segments.map(s=>s.id)).size===segments.length,'Expected an ordered walk')
+        patch.parkingId=parking?.id??null
+        patch.segmentIds=segments.map(s=>s.id)
+      }
+    }
+    let next
+    if(!r){
+      const fields={kind,name:value.name,description:value.description,parentId:parent.id,stage:value.stage,visibility:'PUBLIC',
+        generated:false,sources:[{sourceId:p.sourceId,subjectId:id,guide:p.guide}],characteristics:[],media:[],establishment:[],
+        grade:null,sectorIds:kind==='PARKING'?[sectorId]:[],sectorId:kind==='APPROACH'?sectorId:null,
+        parkingId:null,segmentIds:[],line:null,...patch}
+      next=core.RecordStateSchema.parse({record:{id,revision:1,...fields},createdByHuman:false,corrections:{},
+        contributions:[{key:'rockingest:walk:'+id,revision:1,withdrawn:false,fields,claimIds:[assessment,p.original]}]})
+    }else{
+      protect(state,[...Object.keys(patch),...(kind==='PATH_SEGMENT'?['pathSections']:kind==='APPROACH'?['approachTerminal']:[])],histories)
+      next=core.RecordStateSchema.parse({...state,corrections:{...state.corrections,...patch}})
+      if(kind==='APPROACH'&&next.derivations){
+        delete next.derivations.approachTerminal
+        delete next.derivations.approachMetrics
+      }
+      if(kind==='PARKING'&&next.derivations)delete next.derivations.parkingRoad
+    }
+    next.record={...core.resolveRecordState(next),revision:a.revision+1}
+    for(const [k,v] of Object.entries(patch))assert.deepEqual(next.record[k],v,'Owner changed '+k)
+    if(r){
+      const ignored=new Set(['revision','verification','sourceResolution',...Object.keys(patch),
+        ...(kind==='APPROACH'?['approachTerminal','approachMetrics']:kind==='PARKING'?['parkingRoad','parkingEstimate']:[])])
+      const rest=x=>Object.fromEntries(Object.entries(x).filter(([k])=>!ignored.has(k)))
+      assert.deepEqual(rest(next.record),rest(r),'Unexpected change outside spatial amendment')
+    }
+    changes.set(id,core.RecordStateSchema.parse(next))
+  }
+  if(walk){
+    function resolve(ref,kind){
+      const {id,revision}=ref
+      assert.deepEqual(ref,{id,revision})
+      assert(uuid(id)&&revision===(graph.get(id)?.record.revision??0),'Stale walking reference')
+      const r=available(changes.get(id)??graph.get(id))
+      assert(r.kind===kind&&r.parentId===parent.id,'Wrong walking reference')
+      return r
+    }
+    for(const {value:v} of p.edits)if(v.kind==='APPROACH'){
+      let end
+      if(v.parking!==null){
+        const lot=resolve(v.parking,'PARKING')
+        assert(lot.sectorIds.includes(sectorId)&&lot.spatial.point,'Unlinked parking')
+        end=lot.spatial.point.coordinates
+      }
+      for(const ref of v.segments){
+        const path=resolve(ref,'PATH_SEGMENT')
+        assert(path.spatial.evidenceIds.includes('rockingest:walk:v1')&&path.spatial.evidenceIds.includes('sector:'+sectorId)&&
+          path.spatial.evidenceIds.some(k=>k.startsWith('valhalla:')),'Expected a compared sector segment')
+        if(end)assert.deepEqual(path.line.coordinates[0],end,'Disconnected walk')
+        end=path.line.coordinates.at(-1)
+      }
+    }
+    // Editing a shared edge must include every existing dependent walk, even
+    // if its references did not change. Check the full graph again under lock.
+    for(const {record:r} of graph.values())if(r.kind==='APPROACH'&&r.stage!=='ARCHIVED'&&
+      (changes.has(r.parkingId)||r.segmentIds.some(id=>changes.has(id))))
+      assert(changes.has(r.id),'Include all walks affected by the changed edge or parking')
+  }
+  return changes
+}
+
 export function revise(graph,p,core,histories=new Map()){
+  if(spatialSubject(p.plan.subject))return geographyAmendment(graph,p,core,histories)
   if(p.plan.subject==='webGallery')return webGallery(graph,p,core)
   if(p.plan.subject==='routeHistory')return historicalRoutes(graph,p,core,histories)
   if(p.plan.subject==='topoRevision')return topoRevision(graph,p,core)
@@ -1277,8 +1455,21 @@ async function run(){
         }
       }
     }
-    if(['placeAccess','routeHistory'].includes(p.plan.subject)){
-      for(const row of (await query(p.plan.subject==='routeHistory'?stageSQL:accessSQL,[ids])).rows){
+    const spatial=spatialSubject(p.plan.subject),proofs=[]
+    if(spatial){
+      const fresh=new Set(p.plan.actions.filter(a=>a.revision===0).map(a=>a.recordId))
+      if(fresh.size)assert(!(await aliases()).some(x=>fresh.has(x.alias)||fresh.has(x.record_id)),'Walking identity is aliased')
+      for(const {value} of p.edits){
+        if(value.kind==='PATH_SEGMENT'&&hex(value.proofSha256))proofs.push(value.proofSha256)
+        if(value.footprint)assert((await query('SELECT ST_IsValid(ST_GeomFromGeoJSON($1::jsonb)) ok',
+          [JSON.stringify(value.footprint)])).rows[0].ok,'Invalid footprint')
+      }
+      if(proofs.length)for(const row of (await query(`SELECT proof_sha256,source_id,request,coverage,graph_sha256,trace
+        FROM climbing.approach_evidence_receipts WHERE proof_sha256=ANY($1::text[]) FOR UPDATE`,[proofs])).rows)
+        histories.set(row.proof_sha256,row)
+    }
+    if(spatial||['placeAccess','routeHistory'].includes(p.plan.subject)){
+      for(const row of (await query(spatial?spatialSQL:p.plan.subject==='routeHistory'?stageSQL:accessSQL,[ids])).rows){
         if(!histories.has(row.record_id))histories.set(row.record_id,[])
         histories.get(row.record_id).push(row)
       }
@@ -1305,7 +1496,11 @@ async function run(){
     // Refresh actions describe the store's own dependency events. Never
     // manufacture one. The complete result must match the signed projection.
     if(repair)omitRefresh(changes,p)
-    await store.persistGraph(client,{id:actor,decisionId:grant.id},p.request,graph,changes,new Map(),reviewing?'ACCEPT_REVIEW':'EDIT')
+    await store.persistGraph(client,{id:actor,decisionId:grant.id},p.request,graph,changes,new Map(),reviewing?'ACCEPT_REVIEW':'EDIT',p.request,spatial)
+    if(proofs.length){
+      const {ApproachEvidenceLedger}=await import('../services/climbing-api/dist/approach-ledger.js')
+      await ApproachEvidenceLedger.markReferenced(client,proofs,p.request)
+    }
     if(reviewing){
       assert.deepEqual([...changes.keys()].sort(),ids,'Unexpected dependent review write')
       assert(core.canonicalValue(await ancestors())===core.canonicalValue(protectedBefore),'Protected ancestor changed')

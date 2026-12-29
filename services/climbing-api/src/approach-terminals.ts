@@ -185,14 +185,17 @@ const beforeOf=(terminal:ApproachTerminal|undefined)=>terminal?{outcome:terminal
   route:terminal.route,gapMetres:terminal.gapMetres===null?null:Math.round(terminal.gapMetres*10)/10,extension:Boolean(terminal.extensionId)}:null;
 
 export async function planApproachTerminals(graph:ReadonlyMap<string,RecordState>,outlines:ReadonlyMap<string,PublishedOutline>,
-  router:Router|undefined,only?:ReadonlySet<string>,features:{wayDistance?:boolean}={}):Promise<TerminalPlan>{
+  router:Router|undefined,only?:ReadonlySet<string>,features:{wayDistance?:boolean;measureOnly?:boolean}={}):Promise<TerminalPlan>{
   const changed=new Map<string,RecordState>(),created=new Set<string>(),entries:TerminalPlanEntry[]=[],parkings:TerminalPlan['parkings']=[],deferred:string[]=[];
   // Only independent authored portions can supply a trail continuation. Source/free connector geometry is
   // not mapped trail evidence; pedestrian access is checked before using any portion.
-  const trails=[...graph.values()].flatMap(state=>authoredTrailLines(state,'PUBLIC').map(line=>({id:state.record.id,line,box:box(line)})));
+  const trails=features.measureOnly?[]:[...graph.values()].flatMap(state=>authoredTrailLines(state,'PUBLIC').map(line=>({id:state.record.id,line,box:box(line)})));
   for(const state of [...graph.values()].sort((a,b)=>a.record.id.localeCompare(b.record.id))){
+    if(features.measureOnly)break;
     const approach=state.record;
     if(!active(state)||approach.kind!=='APPROACH'||!approach.sectorId||only&&!only.has(approach.id))continue;
+    // A reviewed walk ends at its authored endpoint, even across a sector border.
+    if(approach.spatial.evidenceIds.includes('rockingest:walk:v1'))continue;
     // A producer's delivered walk keeps its segments and classification; the owner maintains only its end against the
     // current outline (importedEnd). This supersedes the 2026-11-18 skip (user 2026-11-19).
     const imported=approach.approachClassification?.owner==='ROCKINGEST'||state.contributions.some(c=>!c.withdrawn);

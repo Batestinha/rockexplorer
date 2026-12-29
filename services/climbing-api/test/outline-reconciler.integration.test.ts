@@ -47,7 +47,7 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
   const reconcilerChanges=async()=>(await pool.query<{n:number}>(
     "SELECT count(*)::int n FROM climbing.changes WHERE actor='service:rockexplorer:outline-reconciler'")).rows[0]!.n;
   const region=randomUUID(),eastArea=randomUUID(),westArea=randomUUID(),east=randomUUID(),west=randomUUID();
-  let b1:string,b2:string,b3:string,inner:string;
+  let b1:string,b2:string,inner:string;
   const chain=()=>[east,eastArea,region].sort();
 
   beforeAll(async()=>{
@@ -64,10 +64,12 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
     // Two areas a degree apart, one sector each: a triangle of boulders round an inner one, and a pair.
     await create(record('REGION',null,region));await create(record('AREA',region,eastArea));await create(record('AREA',region,westArea));
     await create(record('SECTOR',eastArea,east));await create(record('SECTOR',westArea,west));
-    b1=await create(boulder(east,-8));b2=await create(boulder(east,-8.001));b3=await create(boulder(east,-8.0005,40.001));
+    // Stabilise the representative point order across both branches.
+    const add=(n:number,id:number,y=40)=>create({...boulder(east,n,y),id:'00000000-0000-4000-8000-00000000000'+id});
+    b1=await add(-8,1);b2=await add(-8.001,2);await add(-8.0005,3,40.001);
     inner=await create(boulder(east,-8.0005,40.0003));
     await create(boulder(west,-9));await create(boulder(west,-9.001));
-    // A rough boulder far out is drawn near its sector's anchor: a published drawn position with no outline.
+    // A rough boulder keeps its own position.
     const rough=boulder(west,-9.01);await create({...rough,spatial:{...rough.spatial,horizontalUncertaintyMetres:500}});
   });
   afterAll(async()=>{await pool?.end();if(admin&&database){await admin.query(`DROP DATABASE ${database}`);await admin.end();}});
@@ -75,8 +77,8 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
   it('seeds the published shapes on first use without bumping, and clears the marks made before',async()=>{
     expect(await marks()).toBeGreaterThan(0);
     const seed=await reconcileOutlines(pool);
-    expect(seed).toMatchObject({outcome:'seeded',bumped:0,mutationId:null,added:6,removed:0,moved:0});
-    expect((await pool.query('SELECT count(*)::int n FROM climbing.outline_shapes WHERE footprint IS NULL')).rows[0].n).toBe(1);
+    expect(seed).toMatchObject({outcome:'seeded',bumped:0,mutationId:null,added:5,removed:0,moved:0});
+    expect((await pool.query('SELECT count(*)::int n FROM climbing.outline_shapes WHERE footprint IS NULL')).rows[0].n).toBe(5);
     expect(await reconcilerChanges()).toBe(0);expect(await marks()).toBe(0);
     expect(await reconcileOutlines(pool)).toMatchObject({outcome:'idle',bumped:0});
   });
@@ -91,7 +93,7 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
     expect((await store.replica('rockdev-cache',before,250)).entries.map(entry=>entry.id).sort()).toEqual([b1,...chain()].sort());
     expect(await reconcileOutlines(pool)).toMatchObject({outcome:'idle'});
   });
-  it('bumps nothing when a boulder moves inside its sector\'s hull or an obsolete visibility edit is rejected',async()=>{
+  it('bumps nothing when a non-anchor boulder moves or an obsolete visibility edit is rejected',async()=>{
     await move(inner,-8.0005,40.0004);
     expect(await reconcileOutlines(pool)).toMatchObject({outcome:'reconciled',marks:1,bumped:0,added:0,removed:0,moved:0,mutationId:null});
     await expect(edit(inner,{visibility:'PRIVATE'} as never)).rejects.toThrow();
@@ -114,7 +116,7 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
   });
   it('leaves a mark made during the compute for the next pass, which publishes that write too',async()=>{
     await move(b2,-8.0015);
-    const first=await reconcileOutlines(pool,{afterCompute:()=>move(b3,-8.0005,40.0015)});
+    const first=await reconcileOutlines(pool,{afterCompute:()=>move(b2,-8.0017)});
     expect(first).toMatchObject({marks:1,bumped:3});expect(await marks()).toBe(1);
     const second=await reconcileOutlines(pool);
     expect(second).toMatchObject({marks:1});expect(await bumpedBy(second)).toEqual(chain());
@@ -125,7 +127,7 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
     const stop=startOutlineReconciler(pool,{schedule:{debounceMs:400,spacingMs:5000,maxWaitMs:20_000,pollMs:100},
       onPass:pass=>{if(pass.outcome!=='idle')passes.push(pass);},onError:error=>errors.push(error)});
     try{
-      await move(b3,-8.0005,40.001);
+      await move(b2,-8.0019);
       for(let i=0;i<49;i++){await markOutlinesDirty(pool,randomUUID());await new Promise(resolve=>setTimeout(resolve,20));}
       const deadline=Date.now()+30_000;
       while(await marks()>0&&Date.now()<deadline){

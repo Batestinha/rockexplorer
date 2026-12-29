@@ -77,11 +77,12 @@ export async function reconcileAutomaticGrouping(input:ReadonlyMap<string,Record
     // located neighbour moves. Such a container cannot be silently retired.
     const held=new Set([...states.values()].filter(s=>active(s.record)&&s.record.parentId&&!candidateIds.has(s.record.id)&&
       !['PARKING','APPROACH'].includes(s.record.kind)).map(s=>s.record.parentId!));
-    const automatic=new Set(containers.filter(r=>r.generated&&!r.sources.length&&r.grouping?.membership!=='EXPLICIT'&&
+    const reviewed=(r:ClimbingRecord)=>r.spatial.evidenceIds.includes('rockingest:cartography:v1');
+    const automatic=new Set(containers.filter(r=>!reviewed(r)&&r.generated&&!r.sources.length&&r.grouping?.membership!=='EXPLICIT'&&
       !r.establishment.length&&!r.media.length&&!held.has(r.id)).map(r=>r.id));
     const members=candidates.filter(record=>!record.parentId||containerIds.has(record.parentId)).map(record=>({
       id:record.id,parentId:record.parentId,visibility:record.visibility,
-      pinned:Boolean(record.parentId&&(!automatic.has(record.parentId)||record.grouping?.membership==='EXPLICIT'||
+      pinned:Boolean(record.parentId&&(reviewed(record)||!automatic.has(record.parentId)||record.grouping?.membership==='EXPLICIT'||
         mutable&&!mutable.has(record.id)||
         !record.generated&&!physical(record)&&record.sources.length)),
     }));
@@ -107,11 +108,12 @@ export async function reconcileAutomaticGrouping(input:ReadonlyMap<string,Record
     }
     for(const move of plan.moved){replace(move.id,{parentId:move.to});reshape.add(move.to);if(move.from)reshape.add(move.from);}
     const shaped=plan.groups.filter(group=>automatic.has(group.id)&&(!mutable||group.created||reshape.has(group.id)||group.members.some(id=>mutable.has(id))));
-    const shapeInputs=shaped.map(group=>({id:group.id,members:group.members.map(id=>states.get(id)!.record)}));
-    const envelopes=await geometry.envelopes(shapeInputs.filter(group=>group.members.length),kind);
     for(const group of shaped){
-      const record=states.get(group.id)!.record,envelope=envelopes.get(group.id);
-      replace(group.id,{spatial:{...(envelope??{point:null,footprint:null}),precision:'UNKNOWN',horizontalUncertaintyMetres:null,evidenceIds:[]},
+      const record=states.get(group.id)!.record;
+      // Preserve a grouping anchor for the next hierarchy level without
+      // turning distance-based membership into a cartographic boundary.
+      const point=group.members.map(id=>states.get(id)!.record.spatial.point).find(Boolean)??null;
+      replace(group.id,{spatial:{point,footprint:null,precision:'UNKNOWN',horizontalUncertaintyMetres:null,evidenceIds:[]},
         ...(group.names.length?{name:group.names[0]!}:{}),grouping:{membership:'AUTOMATIC',nameComponents:group.names}});
       if(canonicalValue(record.spatial)!==canonicalValue(states.get(group.id)!.record.spatial))mutable?.add(group.id);
     }

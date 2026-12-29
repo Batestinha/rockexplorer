@@ -117,7 +117,7 @@ suite('pending review stays off the public climbing database',()=>{
     const region=await make('REGION',null),area=await make('AREA',region.id),sector=await make('SECTOR',area.id);
     const nearA=await make('BOULDER',sector.id,[-9,38.7]),nearB=await make('BOULDER',sector.id,[-9.001,38.701]);
     const published=await sectorFootprint(sector.id,false);
-    expect(published).not.toBe('null');
+    expect(published).toBe('null');
     const far=await make('BOULDER',sector.id,[-9.05,38.75]);
     await markPending(far.id);
     const child=await make('PROBLEM',far.id);
@@ -156,7 +156,7 @@ suite('pending review stays off the public climbing database',()=>{
     expect(replica.entries.find(entry=>entry.id===sector.id)?.available).toBe(true);
 
     expect(await sectorFootprint(sector.id,false)).toBe(published);
-    expect(await sectorFootprint(sector.id,'pending')).not.toBe(published);
+    expect(await sectorFootprint(sector.id,'pending')).toBe(published);
 
     await expect(store.communityVote(vote(pendingClimb.id))).rejects.toThrow('Climb unavailable');
     await expect(store.consensusHistory({contract:'rocksuite.consensus-history.v1',eventId:randomUUID(),climbId:pendingClimb.id,

@@ -2,106 +2,27 @@ import {createHash} from 'node:crypto';
 import type {PoolClient} from 'pg';
 import {PointSchema,FootprintSchema,type ClimbingRecord,type Visibility} from '../../../dist/climbing/model.js';
 import {canonicalValue,type RecordState} from '../../../dist/climbing/record-state.js';
-import {VERY_ROUGH_METRES} from '../../../dist/climbing/very-rough.js';
+
 import {isContainerKind,isPositionedRockKind} from '../../../dist/climbing/container-definitions.js';
 
 type OutlineRow={id:string;point:unknown;footprint:unknown};
 
-/** A boulder further from the rest of its sector than this, or than three times their usual spacing, is reached by a
- * narrow strip, not by spreading the sector over the ground between them. */
-export const SECTOR_SPAN_METRES=60;
-/** How far a sector's ground reaches beyond its outermost boulders. */
-export const SECTOR_MARGIN_METRES=15;
-/** Each higher container encloses its children's complete outlines with room
- * for the border, including a region containing only one area. */
-export const CONTAINER_MARGIN_METRES=25;
-/** Geography buffers normalize longitudes to [-180,180]. Put a date-line
- * result back in its continuous local frame before the shared polygon wrap. */
-const containerEnvelope=`(SELECT CASE WHEN shifted THEN ST_ShiftLongitude(buffered) ELSE buffered END
-  FROM (SELECT ST_Buffer(ST_ConvexHull(CASE WHEN ST_XMax(Box3D(child_shapes))-ST_XMin(Box3D(child_shapes))>180
-    THEN ST_ShiftLongitude(child_shapes) ELSE child_shapes END)::geography,
-    ${CONTAINER_MARGIN_METRES},'quad_segs=8')::geometry buffered) parent_shape)`;
-/** A higher container with a drawn boundary: exactly that boundary while it encloses its children's outlines, and
- * grown to take them in when one has since spread beyond it. Never across the date line, where the envelope is shifted. */
-const drawnEnvelope=`CASE WHEN original IS NULL OR ST_XMax(Box3D(child_shapes))-ST_XMin(Box3D(child_shapes))>180 THEN ${containerEnvelope}
-  WHEN ST_Covers(original,child_shapes) THEN original
-  ELSE ST_UnaryUnion(ST_Collect(original,${containerEnvelope})) END`;
-/** Where a sector must hug its boulders, no neck of its ground is narrower than twice this. */
-export const CLOSING_METRES=25;
-/** A boulder position rougher than this (or a sketch placement) says which place it is in, not where in it. */
+// Retained for the source import policy, never used to publish borders.
 export const ROUGH_POSITION_METRES=100;
-/** Bound the influence of uncertain members on inferred outlines.
- * Display markers always keep their supplied coordinates. */
 export const PROVISIONAL_REACH_METRES=60;
-/** A sector with very rough boulders is at least a disc this wide (radius) round its firm points' middle. */
-export const VERY_ROUGH_MIN_RADIUS_METRES=25;
-/** Used only where a sector's hull would take in another place's boulder. The ground a sector's boulders stand on: the triangles between near neighbours, a margin round every boulder, and
- * a lobe joining every group that stands apart to the group holding most boulders, rounded so no narrow neck remains, so a sector holds all of its
- * boulders in one piece that follows them rather than a padded convex hull. `points` is the sector's multipoint. */
-const HUGGING_SHAPE=`WITH pts AS (SELECT DISTINCT ON(ST_AsBinary(d.geom)) d.geom g FROM ST_Dump(points) d),
-  near AS (SELECT (SELECT min(ST_Distance(a.g::geography,b.g::geography)) FROM pts b WHERE NOT ST_Equals(a.g,b.g)) metres FROM pts a),
-  span AS (SELECT greatest(${SECTOR_SPAN_METRES},3*coalesce(percentile_cont(.5) WITHIN GROUP(ORDER BY metres),0)) metres FROM near),
-  triangles AS (SELECT t.geom FROM ST_Dump(ST_DelaunayTriangles(ST_Collect(ARRAY(SELECT g FROM pts)))) t,span
-    WHERE greatest(ST_Distance(ST_PointN(ST_ExteriorRing(t.geom),1)::geography,ST_PointN(ST_ExteriorRing(t.geom),2)::geography),
-      ST_Distance(ST_PointN(ST_ExteriorRing(t.geom),2)::geography,ST_PointN(ST_ExteriorRing(t.geom),3)::geography),
-      ST_Distance(ST_PointN(ST_ExteriorRing(t.geom),3)::geography,ST_PointN(ST_ExteriorRing(t.geom),1)::geography))<=span.metres),
-  body AS (SELECT ST_UnaryUnion(ST_Collect(ARRAY(SELECT geom FROM triangles)||ARRAY(
-    SELECT ST_Buffer(g::geography,${SECTOR_MARGIN_METRES},'quad_segs=4')::geometry FROM pts))) geometry),
-  pieces AS (SELECT d.geom,row_number() OVER(ORDER BY (SELECT count(*) FROM pts WHERE ST_Covers(d.geom,pts.g)) DESC,
-    ST_Area(d.geom) DESC,ST_AsBinary(d.geom)) n FROM body,ST_Dump(body.geometry) d),
-  near_pieces AS (SELECT p.geom,p.n,main.geom main FROM pieces p,pieces main WHERE main.n=1),
-  -- A group standing apart joins the main body by a lobe as wide as itself (never a narrow strip), and the whole is
-  -- closed so no neck is left narrower than the closing: one rounded piece of ground.
-  joined AS (SELECT ST_UnaryUnion(ST_Collect(ARRAY(SELECT geom FROM near_pieces)||ARRAY(
-    SELECT ST_ConvexHull(ST_Collect(geom,ST_Intersection(main,ST_Buffer(ST_ClosestPoint(main,geom)::geography,
-      greatest(${SECTOR_MARGIN_METRES},sqrt(ST_Area(geom::geography)/pi())),'quad_segs=8')::geometry)))
-    FROM near_pieces WHERE n>1))) geometry)
-  SELECT ST_CollectionExtract(ST_MakeValid(ST_Buffer(ST_Buffer(geometry::geography,${CLOSING_METRES},'quad_segs=8')::geometry::geography,
-    -${CLOSING_METRES},'quad_segs=8')::geometry),3) FROM joined`;
-/** The pieces of a possibly split outline that hold any of the place's own boulders (never dropped: a boulder lies
- * inside its sector), or the largest piece when none does. Empty pieces cut off by a neighbour are not its ground. */
-const seededPieces=(shape:string,seeds:string)=>`(SELECT CASE WHEN count(*) FILTER(WHERE piece_.seeded)>0
-    THEN ST_UnaryUnion(ST_Collect(piece_.geom) FILTER(WHERE piece_.seeded))
-    ELSE (array_agg(piece_.geom ORDER BY ST_Area(piece_.geom) DESC,ST_AsBinary(piece_.geom)))[1] END
-  FROM (SELECT part_.geom,EXISTS(SELECT 1 FROM ST_Dump(${seeds}) seed_ WHERE ST_Covers(part_.geom,seed_.geom)) seeded
-    FROM ST_Dump(${shape}) part_) piece_)`;
 type OutlineEntry={key:string;rows:Promise<OutlineRow[]>};
 const fingerprints=new WeakMap<object,Map<string,{sequence:string;key:string}>>();
 const outlineCache=new WeakMap<object,Map<string,OutlineEntry>>();
 
-/** Whether these changes can move any displayed outline or its derived label point. A moved, withdrawn or new
- * member changes its sector's presentation (and, through the shared partition, possibly its neighbours') even
- * when a retained authored polygon stays the same. The write path only records that outlines may have moved
- * (climbing.outline_dirty); the outline reconciler then recomputes them outside the write lock and gives a normal
- * revision/feed event to exactly the records whose shape changed, so saved maps and offline consumers update.
- * Bumping every container of a family here cost ~900 revision-only rewrites per delivery (2026-11-09). */
+/** Include deliberate clearing on an otherwise empty branch. */
 export function outlinesMayChange(current:ReadonlyMap<string,RecordState>,changed:ReadonlyMap<string,RecordState>):boolean{
-  const after=new Map([...current,...changed]);
-  const container=(r:ClimbingRecord|undefined)=>r&&isContainerKind(r.kind);
-  const measured=new Set<string>();
-  for(const graph of [current,after])for(const {record} of graph.values()){
-    if(!record.spatial.point&&(!container(record)||!record.spatial.footprint))continue;
-    let r:ClimbingRecord|undefined=record;const seen=new Set<string>();
-    while(r&&!seen.has(r.id)){seen.add(r.id);measured.add(r.id);r=r.parentId?graph.get(r.parentId)?.record:undefined;}
-  }
-  for(const [id,next] of changed){
-    const previous=current.get(id)?.record,record=next.record;
-    const physical=(r:ClimbingRecord|undefined)=>r&&isPositionedRockKind(r.kind);
-    if(!container(record)&&!container(previous)&&!physical(record)&&!physical(previous))continue;
-    // An entirely unlocated branch has no display territory to change. Its
-    // lifecycle or visibility must not invalidate every other root's outline.
-    if(!measured.has(id))continue;
-    if(!container(record)&&!container(previous)&&!record.spatial.point&&!previous?.spatial.point)continue;
-    if(!previous&&!record.spatial.point&&!record.spatial.footprint)continue;
-    // Container coordinates are retained evidence, not calculation inputs.
-    const signature=(r:ClimbingRecord|undefined)=>r&&[r.kind,r.parentId,r.stage==='ARCHIVED',r.review==='PENDING',r.visibility,
-      // ...except a boundary a person drew, which is the outline.
-      container(r)&&r.spatial.measurement?.method==='MANUAL'?r.spatial.footprint:null,
-      container(r)?null:r.spatial.point,Boolean(r.rock),
-      container(r)?null:r.spatial.precision==='SKETCH'||(r.spatial.horizontalUncertaintyMetres??0)>ROUGH_POSITION_METRES,
-    ];
-    if(canonicalValue(signature(previous))!==canonicalValue(signature(record)))return true;
-  }
+  const input=(s:RecordState|undefined)=>{
+    if(!s)return null;
+    const r=s.record;
+    if(!isContainerKind(r.kind)&&!isPositionedRockKind(r.kind))return null;
+    return [r.kind,r.parentId,r.stage==='ARCHIVED',r.visibility,r.review??null,r.spatial,s.corrections.spatial??null];
+  };
+  for(const [id,next] of changed)if(canonicalValue(input(current.get(id)))!==canonicalValue(input(next)))return true;
   return false;
 }
 
@@ -110,14 +31,6 @@ export async function markOutlinesDirty(db:Pick<PoolClient,'query'>,mutationId:s
   await db.query('INSERT INTO climbing.outline_dirty(mutation_id) VALUES($1)',[mutationId]);
 }
 
-/** A source polygon is retained evidence, not permission to draw a member
- * outside its sector. Resolve the displayed outline from the current authorized
- * membership. Hidden coordinates must never enlarge an audience's outline.
- * Physical positions, uncertainty, source claims and training evidence stay intact.
- * Containers of one kind partition the ground among their members' Voronoi cells
- * whatever their parentage, so two sectors of different areas never overlap, and
- * each child is then clipped to its parent, so no child is larger than its parent.
- */
 export async function sectorOutlines(db:Pick<PoolClient,'query'>,records:readonly ClimbingRecord[],
   visibilities:readonly Visibility[],includeArchived:OutlineMembers=false,cacheOwner:object=db):Promise<ClimbingRecord[]>{
   const containers=records.filter(r=>isContainerKind(r.kind));
@@ -132,15 +45,15 @@ export async function sectorOutlines(db:Pick<PoolClient,'query'>,records:readonl
   const pending=wantPending?await outlineShapes(db,visibilities,'pending',cacheOwner):active;
   const editor=includeArchived===true?await outlineShapes(db,visibilities,true,cacheOwner):active;
   return records.map(record=>{
-    // Physical positions stay as delivered. Source container preparation is
-    // provenance, not an exemption from deriving geometry from its children.
+    // A physical position never inherits a container label.
     if(record.rock)return record;
     const shape=record.stage==='ARCHIVED'?editor.get(record.id):(wantPending?pending.get(record.id):undefined)??active.get(record.id)??editor.get(record.id);
     if(isContainerKind(record.kind)){
-      // Source measurements describe the retained pin, not the current child
-      // envelope. An empty container is unlocated, never a precise null point.
-      // A manual measurement with an outline is a boundary a person drew: readers keep the mark so an editor can offer
-      // to hand the boundary back to the members.
+      if(record.spatial.evidenceIds.includes('rockingest:cartography:v1')){
+        // Only the label of a footprint-only decision needs a representative point.
+        return !record.spatial.point&&record.spatial.footprint&&shape?
+          {...record,spatial:{...record.spatial,point:structuredClone(shape.point)}}:record;
+      }
       const {measurement,...spatial}=record.spatial,drawn=shape&&measurement?.method==='MANUAL'&&record.spatial.footprint;
       return {...record,spatial:{...spatial,point:shape?structuredClone(shape.point):null,
         footprint:shape&&'footprint' in shape?structuredClone(shape.footprint):null,
@@ -155,236 +68,48 @@ type OutlineMembers=boolean|'pending';
 function outlineMembers(includeArchived:OutlineMembers){
   return includeArchived==='pending'?'editor_outline_ids':includeArchived?'editor_readable_ids':'readable_ids';
 }
+/** Resolve only editorial geometry. An unreviewed branch can keep its pre-cutover
+ * display while the same public positions remain visible. Never feed an inferred
+ * polygon back into the owner. A new branch may borrow a member's point for
+ * browsing, but receives no area of land. Explicit absence defeats both fallbacks. */
+export const legacyOutlineScope='legacy:before-editorial-geometry-v1';
+export const branchInputs=(readable:ReturnType<typeof outlineMembers>)=>`WITH RECURSIVE visible AS MATERIALIZED (
+  SELECT id,state->'record' r,state#>'{corrections,spatial}' correction
+  FROM climbing.records WHERE state#>>'{record,kind}' IN ('REGION','AREA','SECTOR','BOULDER','CLIFF')
+    AND id IN (SELECT id FROM climbing.${readable}($1::text[]))
+), places AS (
+  SELECT id,r,r->>'parentId' parent,
+    (correction#>>'{measurement,method}'='MANUAL'
+      OR correction->'evidenceIds' ? 'rockingest:cartography:v1') IS TRUE decided
+  FROM visible WHERE r->>'kind' IN ('REGION','AREA','SECTOR')
+), members AS (
+  SELECT id,r->>'parentId' parent,r#>'{spatial,point}' point FROM visible
+    WHERE r->>'kind' IN ('BOULDER','CLIFF') AND r#>>'{spatial,point}' IS NOT NULL
+  UNION ALL
+  SELECT id,parent,r#>'{spatial,point}' FROM places WHERE decided AND r#>>'{spatial,point}' IS NOT NULL
+), ancestry AS (
+  SELECT id,parent,point,1 depth FROM members
+  UNION ALL SELECT a.id,p.parent,a.point,a.depth+1 FROM ancestry a JOIN places p ON p.id=a.parent
+    WHERE a.depth<35 AND NOT p.decided
+), branches AS (
+  SELECT parent,encode(sha256(convert_to(jsonb_agg(jsonb_build_array(id,point) ORDER BY id)::text,'UTF8')),'hex') fingerprint,
+    (array_agg(point ORDER BY depth,id))[1] anchor
+  FROM ancestry GROUP BY parent
+)`;
+
 async function computeOutlineRows(db:Pick<PoolClient,'query'>,visibilities:readonly Visibility[],includeArchived:OutlineMembers){
-  const readable=outlineMembers(includeArchived);
-  const rows=(await db.query<OutlineRow>(`WITH RECURSIVE
-    visible AS MATERIALIZED (
-      SELECT id,state->'record' r,
-        -- A boundary a person drew for a container (GEOMETRY command; marked by its manual measurement). Any other
-        -- retained container polygon is evidence only and shapes nothing.
-        CASE WHEN state#>>'{corrections,spatial,measurement,method}'='MANUAL' AND state#>>'{record,kind}' IN('SECTOR','AREA','REGION')
-          AND jsonb_typeof(state#>'{corrections,spatial,footprint}')='object' THEN state#>'{corrections,spatial,footprint}' END drawn
-      FROM climbing.records
-      WHERE id IN(SELECT id FROM climbing.${readable}($1::text[]))
-    ), siblings AS (
-      -- Every container of one kind shares one partition: sectors of different areas, like siblings,
-      -- never cover the same ground. Nesting below then keeps each child inside its parent.
-      SELECT v.id,v.r,v.drawn,(v.r->>'kind') family,
-        (v.r->>'generated')::boolean AND v.r->'sources'='[]'::jsonb AND
-          coalesce(v.r#>>'{grouping,membership}','AUTOMATIC')='AUTOMATIC' automatic
-      FROM visible v WHERE v.r->>'kind' IN('SECTOR','AREA','REGION')
-    ), given AS (
-      SELECT id,r->>'parentId' parent,ST_SetSRID(ST_GeomFromGeoJSON(r->'spatial'->'point'),4326) point,
-        NOT(r ? 'rock') AND (coalesce(r->'spatial'->>'precision','')='SKETCH' OR
-          coalesce((r->'spatial'->>'horizontalUncertaintyMetres')::float8,0)>${ROUGH_POSITION_METRES}) rough,
-        -- Exclude highly uncertain points from a firmer outline without relocating markers.
-        NOT(r ? 'rock') AND
-          coalesce((r->'spatial'->>'horizontalUncertaintyMetres')::float8,0)>${VERY_ROUGH_METRES} very
-      FROM visible WHERE r->>'kind' IN('BOULDER','CLIFF') AND r->'spatial'->'point'<>'null'::jsonb
-    ), anchors AS (
-      -- A container's old pin cannot locate its children (that would be circular).
-      -- The existing provisional drawing rule uses the rocks themselves.
-      SELECT g.parent,coalesce(ST_Collect(g.point) FILTER(WHERE NOT g.rough),
-          -- The median, not the centroid: one boulder thrown kilometres out must not drag the anchor after it.
-          ST_GeometricMedian(ST_Collect(g.point))) anchor,
-        bool_or(NOT g.rough) located
-      FROM given g GROUP BY g.parent HAVING bool_or(g.rough)
-    ), shrink AS (
-      -- With located boulders the anchor is their spread. With none, the sketch's own layout is the best there is:
-      -- its core (twice the median distance from the middle) stays as drawn, and only boulders beyond it move in.
-      SELECT a.parent,c.middle,CASE WHEN a.located
-          THEN coalesce((SELECT max(ST_Distance(c.middle::geography,d.geom::geography)) FROM ST_Dump(a.anchor) d),0)
-          ELSE coalesce((SELECT 2*percentile_cont(.5) WITHIN GROUP(ORDER BY ST_Distance(c.middle::geography,g.point::geography))
-            FROM given g WHERE g.parent=a.parent AND g.rough),0) END+${PROVISIONAL_REACH_METRES} allowed
-      FROM anchors a CROSS JOIN LATERAL (SELECT ST_Centroid(a.anchor) middle) c
-    ), located AS (
-      SELECT g.id,g.parent,g.rough,g.very,g.point given,CASE WHEN g.rough AND ST_Distance(s.middle::geography,g.point::geography)>s.allowed THEN
-        -- Pulled in along its own bearing to the edge of what the anchor allows; nearer boulders keep their places.
-        ST_Project(s.middle::geography,s.allowed,ST_Azimuth(s.middle,g.point))::geometry ELSE g.point END point
-      FROM given g LEFT JOIN shrink s ON s.parent=g.parent
-    ), pads AS (
-      -- A sector holding very rough boulders and at least one firm one has room for them (user 2026-11-10, "firm-only,
-      -- minimum size"): when its firm ground is smaller than the minimum disc, a fixed ring of shaping points round the
-      -- firm points' middle (with the sector margin, the minimum disc) widens it, and its parents with it. The ring never
-      -- depends on where the rough points are, so they still expand nothing.
-      SELECT f.parent,ST_Centroid(ST_Collect(f.point)) middle FROM given f
-      WHERE NOT f.very AND f.parent IN(SELECT parent FROM given WHERE very) GROUP BY f.parent
-      HAVING ST_Area(ST_Buffer(ST_ConvexHull(ST_Collect(f.point))::geography,${SECTOR_MARGIN_METRES},'quad_segs=8'))<pi()*${VERY_ROUGH_MIN_RADIUS_METRES}^2
-    ), shaping_seeds AS (
-      SELECT id,parent,point,very FROM located
-      UNION ALL SELECT 'pad:'||p.parent||':'||k,p.parent,
-        ST_Project(p.middle::geography,${VERY_ROUGH_MIN_RADIUS_METRES-SECTOR_MARGIN_METRES},radians(k*45))::geometry,false
-      FROM pads p CROSS JOIN generate_series(0,7) k
-    ), ancestry AS (
-      -- The footprint is contextual. A point may legitimately fall outside it.
-      SELECT l.id member,l.parent,l.point,NOT l.very OR NOT EXISTS(SELECT 1 FROM given f WHERE f.parent=l.parent AND NOT f.very) shaping,
-        1 depth FROM shaping_seeds l
-      UNION ALL SELECT a.member,p.r->>'parentId',a.point,a.shaping,a.depth+1
-      FROM ancestry a JOIN visible p ON p.id=a.parent WHERE a.depth<35
-    ), members AS (
-      SELECT s.id,s.family,NULL::geometry label,
-        CASE WHEN s.drawn IS NOT NULL THEN ST_CollectionExtract(ST_MakeValid(ST_SetSRID(ST_GeomFromGeoJSON(s.drawn),4326)),3) END original,
-        ST_Collect(a.point ORDER BY a.member) FILTER(WHERE a.shaping) points
-      FROM siblings s LEFT JOIN ancestry a ON a.parent=s.id GROUP BY s.id,s.family,s.r,s.automatic,s.drawn
-    ), combined AS (
-      -- A sector nobody located yet still shows the boundary a person drew for it.
-      SELECT m.*,coalesce(m.points,CASE WHEN m.family='SECTOR' THEN m.original END) geometry,
-        EXISTS(SELECT 1 FROM siblings child WHERE child.r->>'parentId'=m.id) children
-      FROM members m
-    ), checked AS (
-      SELECT *,ST_XMax(Box3D(geometry))-ST_XMin(Box3D(geometry))>180 shifted FROM combined WHERE NOT ST_IsEmpty(geometry)
-    ), sector_envelopes AS (
-      SELECT *,CASE WHEN original IS NOT NULL AND NOT children AND (points IS NULL OR ST_Covers(
-          CASE WHEN shifted THEN ST_ShiftLongitude(original) ELSE original END,
-          CASE WHEN shifted THEN ST_ShiftLongitude(points) ELSE points END))
-        THEN CASE WHEN shifted THEN ST_ShiftLongitude(original) ELSE original END
-        -- A boulder added outside a drawn boundary still lies inside its sector: the boundary grows to take it in.
-        WHEN original IS NOT NULL AND NOT children AND NOT shifted THEN ST_UnaryUnion(ST_Collect(original,
-          ST_Buffer(ST_ConvexHull(points)::geography,${SECTOR_MARGIN_METRES},'quad_segs=8')::geometry))
-        -- A sector is drawn like an area: its boulders' hull with the sector margin. Only where that hull would take in
-        -- another place's boulder does it hug its own boulders instead.
-        WHEN family='SECTOR' AND points IS NOT NULL AND original IS NULL AND NOT shifted THEN CASE WHEN EXISTS(
-            SELECT 1 FROM located l WHERE l.parent IS DISTINCT FROM checked.id
-              AND l.point && ST_Expand(ST_Envelope(checked.points),0.001)
-              AND ST_DWithin(l.point::geography,ST_ConvexHull(checked.points)::geography,${SECTOR_MARGIN_METRES}))
-          THEN (${HUGGING_SHAPE})
-          ELSE ST_Buffer(ST_ConvexHull(points)::geography,${SECTOR_MARGIN_METRES},'quad_segs=8')::geometry END
-        ELSE ST_Buffer(ST_ConvexHull(CASE WHEN shifted THEN ST_ShiftLongitude(geometry) ELSE geometry END),0.000225) END envelope
-      FROM checked WHERE family='SECTOR'
-    ), area_inputs AS (
-      SELECT m.*,ST_Collect(child.envelope ORDER BY child.id) child_shapes
-      FROM checked m JOIN visible v ON v.r->>'parentId'=m.id
-      JOIN sector_envelopes child ON child.id=v.id WHERE m.family='AREA'
-      GROUP BY m.id,m.family,m.label,m.original,m.points,m.geometry,m.children,m.shifted
-    ), area_envelopes AS (
-      SELECT id,family,label,original,points,geometry,children,shifted,
-        ${drawnEnvelope} envelope FROM area_inputs
-    ), region_inputs AS (
-      SELECT m.*,ST_Collect(child.envelope ORDER BY child.id) child_shapes
-      FROM checked m JOIN visible v ON v.r->>'parentId'=m.id
-      JOIN area_envelopes child ON child.id=v.id WHERE m.family='REGION'
-      GROUP BY m.id,m.family,m.label,m.original,m.points,m.geometry,m.children,m.shifted
-    ), region_envelopes AS (
-      SELECT id,family,label,original,points,geometry,children,shifted,
-        ${drawnEnvelope} envelope FROM region_inputs
-    ), envelopes AS (
-      SELECT * FROM sector_envelopes UNION ALL SELECT * FROM area_envelopes UNION ALL SELECT * FROM region_envelopes
-    ), expanded AS (
-      SELECT *,ST_CollectionExtract(ST_WrapX(ST_WrapX(envelope,180,-360),-180,360),3) outline FROM envelopes
-    ), family_geometry AS (
-      SELECT family,ST_Collect(outline) geometry FROM expanded GROUP BY family
-    ), families AS (
-      SELECT *,ST_XMax(Box3D(geometry))-ST_XMin(Box3D(geometry))>180 AND
-        ST_XMax(Box3D(geometry))-ST_XMin(Box3D(geometry))>ST_XMax(Box3D(ST_ShiftLongitude(geometry)))-ST_XMin(Box3D(ST_ShiftLongitude(geometry))) shifted FROM family_geometry
-    ), local AS MATERIALIZED (
-      SELECT e.id,e.family,e.label,e.points,e.points IS NOT NULL located,v.r->>'parentId' parent,f.shifted,
-        -- Wrap/split polygons at the chosen meridian before translating them.
-        -- Shifting vertices alone makes a region crossing Greenwich self-intersect.
-        CASE WHEN f.shifted THEN ST_UnaryUnion(ST_WrapX(e.outline,0,360)) ELSE e.outline END outline,
-        coalesce(e.points,ST_PointOnSurface(e.outline)) seeds
-      FROM expanded e JOIN families f USING(family) JOIN visible v ON v.id=e.id
-    ), crowded AS (
-      SELECT DISTINCT a.family FROM local a JOIN local b ON a.family=b.family AND a.id<b.id
-      WHERE a.outline && b.outline AND ST_Area(ST_Intersection(a.outline,b.outline))>0
-    ), seed_owners AS (
-      SELECT DISTINCT l.id,l.parent,p.geom canonical FROM local l CROSS JOIN LATERAL ST_Dump(l.seeds) p
-    ), ranked_owners AS (
-      SELECT *,row_number() OVER(PARTITION BY canonical,parent ORDER BY id) n,
-        count(*) OVER(PARTITION BY canonical,parent) siblings FROM seed_owners
-    ), spans AS (
-      SELECT r.id,r.parent,r.canonical,2*pi()*(r.n-1)/r.siblings low,2*pi()*r.n/r.siblings high,1 depth
-      FROM ranked_owners r WHERE r.parent IS NULL OR NOT EXISTS(
-        SELECT 1 FROM seed_owners p WHERE p.id=r.parent AND p.canonical=r.canonical)
-      UNION ALL SELECT c.id,c.parent,c.canonical,p.low+(p.high-p.low)*(c.n-1)/c.siblings,
-        p.low+(p.high-p.low)*c.n/c.siblings,p.depth+1 FROM ranked_owners c
-        JOIN spans p ON p.id=c.parent AND p.canonical=c.canonical WHERE p.depth<35
-    ), sites AS (
-      -- Places with located boulders share their overlaps among themselves; a place nobody located only keeps
-      -- ground none of them claims, so its stated polygon never cuts through boulders on the ground.
-      SELECT l.family,l.located,p.canonical,CASE WHEN l.shifted THEN ST_ShiftLongitude(p.canonical) ELSE p.canonical END point,
-        array_agg(DISTINCT l.id ORDER BY l.id) owners
-      FROM local l JOIN crowded c USING(family) JOIN seed_owners p ON p.id=l.id GROUP BY l.family,l.located,l.shifted,p.canonical
-    ), diagrams AS (
-      SELECT s.family,s.located,CASE WHEN count(*)=1 THEN ST_Envelope(ST_Collect(l.outline))
-        ELSE ST_VoronoiPolygons(ST_Collect(s.point),0,ST_Envelope(ST_Collect(l.outline))) END cells
-      FROM sites s JOIN (SELECT family,ST_Collect(outline) outline FROM local GROUP BY family) l USING(family) GROUP BY s.family,s.located
-    ), cells AS (
-      SELECT d.family,d.located,p.geom cell FROM diagrams d CROSS JOIN LATERAL ST_Dump(d.cells) p
-    ), territories AS (
-      SELECT s.family,s.point,s.canonical,s.owners,c.cell,
-        greatest(ST_XMax(Box3D(c.cell))-ST_XMin(Box3D(c.cell)),ST_YMax(Box3D(c.cell))-ST_YMin(Box3D(c.cell)))*4 radius
-      FROM sites s JOIN cells c ON c.family=s.family AND c.located=s.located AND ST_Covers(c.cell,s.point)
-    ), pieces AS (
-      SELECT owner.id,CASE WHEN cardinality(t.owners)=1 THEN t.cell ELSE ST_Intersection(t.cell,
-        ST_MakePolygon(ST_MakeLine(ARRAY[t.point]||ARRAY(
-          SELECT ST_SetSRID(ST_MakePoint(ST_X(t.point)+t.radius*cos(span.low+(span.high-span.low)*step/16.0),
-            ST_Y(t.point)+t.radius*sin(span.low+(span.high-span.low)*step/16.0)),4326)
-          FROM generate_series(0,16) step ORDER BY step)||ARRAY[t.point]))) END piece
-      FROM territories t CROSS JOIN LATERAL unnest(t.owners) WITH ORDINALITY owner(id,n)
-      JOIN spans span ON span.id=owner.id AND span.canonical=t.canonical
-    ), territories_by_owner AS (
-      SELECT id,ST_UnaryUnion(ST_Collect(piece)) territory FROM pieces GROUP BY id
-    ), neighbours AS (
-      -- Only ground two outlines both cover is shared out, so a sector is never cut where nobody else stands.
-      SELECT a.id,ST_UnaryUnion(ST_Collect(b.outline) FILTER(WHERE b.located=a.located)) same,
-        ST_UnaryUnion(ST_Collect(b.outline) FILTER(WHERE b.located)) located
-      FROM local a JOIN local b ON a.family=b.family AND a.id<>b.id AND a.outline&&b.outline AND ST_Intersects(a.outline,b.outline)
-      GROUP BY a.id
-    ), partitioned AS (
-      SELECT l.*,ST_CollectionExtract(CASE WHEN n.id IS NULL THEN l.outline ELSE
-        (WITH kept AS (SELECT CASE WHEN n.same IS NULL THEN l.outline ELSE ST_Union(
-          ST_CollectionExtract(ST_Intersection(l.outline,coalesce(t.territory,l.outline)),3),
-          ST_Difference(l.outline,n.same)) END geometry)
-        SELECT CASE WHEN l.located OR n.located IS NULL THEN geometry ELSE ST_Difference(geometry,n.located) END FROM kept) END,3) cut
-      FROM local l LEFT JOIN territories_by_owner t USING(id) LEFT JOIN neighbours n USING(id)
-    ), clipped AS (
-      -- Where the partition leaves islands a place keeps every piece holding one of its boulders, and no empty ones.
-      SELECT p.*,${seededPieces('p.cut','CASE WHEN p.shifted THEN ST_ShiftLongitude(p.seeds) ELSE p.seeds END')} footprint FROM partitioned p
-    ), nested AS (
-      SELECT c.id,c.parent,c.shifted,c.footprint,1 depth FROM clipped c
-      WHERE c.parent IS NULL OR NOT EXISTS(SELECT 1 FROM clipped p WHERE p.id=c.parent)
-      UNION ALL SELECT c.id,c.parent,p.shifted,CASE WHEN ST_Covers(p.footprint,
-        CASE WHEN c.shifted<>p.shifted THEN ST_UnaryUnion(CASE WHEN p.shifted THEN ST_WrapX(c.footprint,0,360) ELSE ST_WrapX(c.footprint,180,-360) END) ELSE c.footprint END)
-        THEN CASE WHEN c.shifted<>p.shifted THEN ST_UnaryUnion(CASE WHEN p.shifted THEN ST_WrapX(c.footprint,0,360) ELSE ST_WrapX(c.footprint,180,-360) END) ELSE c.footprint END
-        ELSE ST_CollectionExtract(ST_Intersection(p.footprint,
-        CASE WHEN c.shifted<>p.shifted THEN ST_UnaryUnion(CASE WHEN p.shifted THEN ST_WrapX(c.footprint,0,360) ELSE ST_WrapX(c.footprint,180,-360) END) ELSE c.footprint END),3) END,p.depth+1
-      FROM clipped c JOIN nested p ON p.id=c.parent WHERE p.depth<35
-    ), whole AS (
-      SELECT n.id,n.parent,n.shifted,n.depth,${seededPieces('n.footprint','CASE WHEN n.shifted THEN ST_ShiftLongitude(c.seeds) ELSE c.seeds END')} footprint FROM nested n JOIN clipped c USING(id)
-    ), labels AS (
-      -- Container pins follow the current child outline, using an interior point when the centroid lies outside.
-      SELECT c.id,n.shifted,n.footprint,coalesce(c.label,(SELECT CASE WHEN n.shifted THEN ST_ShiftLongitude(inside) ELSE inside END
-        FROM (SELECT CASE WHEN ST_Covers(shape,ST_Centroid(shape)) THEN ST_Centroid(shape) ELSE ST_PointOnSurface(shape) END inside
-          FROM (SELECT CASE WHEN n.footprint IS NULL OR ST_IsEmpty(n.footprint) THEN c.outline ELSE n.footprint END shape) shape) inside)) point
-      FROM clipped c JOIN whole n USING(id)
-    ), wrapped AS MATERIALIZED (
-      SELECT l.id,c.parent,n.depth,l.point,
-        ST_CollectionExtract(ST_WrapX(ST_WrapX(l.footprint,180,-360),-180,360),3) footprint
-      FROM labels l JOIN clipped c USING(id) JOIN whole n USING(id) WHERE NOT ST_IsEmpty(l.footprint)
-    ), linework AS (
-      SELECT ST_UnaryUnion(ST_Collect(ST_Boundary(footprint))) geometry FROM wrapped
-    ), faces AS MATERIALIZED (
-      SELECT row_number() OVER() face,p.geom geometry,ST_PointOnSurface(p.geom) point
-      FROM (SELECT ST_Polygonize(geometry) geometry FROM linework) network CROSS JOIN LATERAL ST_Dump(network.geometry) p
-    ), owners AS (
-      SELECT DISTINCT ON(f.face) f.face,w.id,w.parent,f.geometry FROM faces f JOIN wrapped w
-        ON w.footprint&&f.point AND ST_Covers(w.footprint,f.point)
-      ORDER BY f.face,w.depth DESC,w.id
-    ), inherited_faces AS (
-      SELECT face,id,parent,geometry,1 depth FROM owners
-      UNION ALL SELECT f.face,p.id,p.parent,f.geometry,f.depth+1 FROM inherited_faces f JOIN wrapped p ON p.id=f.parent WHERE f.depth<35
-    ), assembled AS (
-      SELECT id,ST_UnaryUnion(ST_Collect(geometry)) footprint FROM inherited_faces GROUP BY id
-    ), published AS MATERIALIZED (
-      SELECT a.id,w.point,
-      -- Assembling faces can leave slivers along shared edges; they are not ground (halves wrapped at the date line are).
-      CASE WHEN ST_Equals(a.footprint,w.footprint) THEN w.footprint ELSE coalesce((SELECT ST_Multi(ST_Collect(d.geom))
-        FROM ST_Dump(a.footprint) d WHERE ST_NumGeometries(a.footprint)>1 AND ST_Area(d.geom)>=ST_Area(a.footprint)/1000
-        HAVING count(*)<ST_NumGeometries(a.footprint)),a.footprint) END footprint
-      FROM assembled a JOIN wrapped w USING(id)
-    ) SELECT id,ST_AsGeoJSON(point,17)::jsonb point,ST_AsGeoJSON(footprint,17)::jsonb footprint FROM published
-      `,[visibilities])).rows;
-  return rows;
+  const rows=await db.query<OutlineRow>(`${branchInputs(outlineMembers(includeArchived))},
+    selected AS (
+      SELECT p.id,CASE WHEN p.decided THEN p.r#>'{spatial,point}' ELSE coalesce(s.point,b.anchor) END point,
+        CASE WHEN p.decided THEN p.r#>'{spatial,footprint}' ELSE s.footprint END footprint
+      FROM places p LEFT JOIN branches b ON b.parent=p.id
+      LEFT JOIN climbing.outline_shapes s ON s.scope=$2 AND s.record_id=p.id AND s.shape_sha256=b.fingerprint
+    )
+    SELECT id,coalesce(nullif(point,'null'), ST_AsGeoJSON(ST_PointOnSurface(
+      ST_GeomFromGeoJSON(nullif(footprint,'null'))),17)::jsonb) point,nullif(footprint,'null') footprint
+    FROM selected WHERE nullif(point,'null') IS NOT NULL OR nullif(footprint,'null') IS NOT NULL`,
+    [visibilities,legacyOutlineScope]);
+  return rows.rows;
 }
 
 const roundCoordinates=(value:unknown):unknown=>typeof value==='number'?Math.round(value*1e7)/1e7
@@ -416,20 +141,14 @@ async function outlineShapes(db:Pick<PoolClient,'query'>,visibilities:readonly V
     const known=memo.get(scope);if(known?.sequence===sequence)return known.key;
     const key=await fullFingerprint();memo.set(scope,{sequence,key});return key;};
   const fullFingerprint=async()=>(await db.query<{key:string}>(`WITH visible AS(
-    SELECT id,state->'record' r FROM climbing.records WHERE id IN(SELECT id FROM climbing.${readable}($1::text[]))
+    SELECT id,state->'record' r,state#>'{corrections,spatial}' correction FROM climbing.records WHERE id IN(SELECT id FROM climbing.${readable}($1::text[]))
   ) SELECT md5(coalesce(jsonb_agg(jsonb_build_array(id,r->'kind',r->'parentId',r ? 'rock',
-    CASE WHEN r->>'kind' NOT IN('SECTOR','AREA','REGION') THEN r->'spatial'
-      WHEN r#>>'{spatial,measurement,method}'='MANUAL' THEN r#>'{spatial,footprint}' END) ORDER BY id)::text,'[]')) key
+    r->'spatial',correction) ORDER BY id)::text,'[]')) key
     FROM visible WHERE r->>'kind' IN('SECTOR','AREA','REGION','BOULDER','CLIFF')`,[visibilities])).rows[0]!.key;
   const key=await fingerprint(),cache=outlineCache.get(cacheOwner)??new Map<string,OutlineEntry>();outlineCache.set(cacheOwner,cache);
   let entry=cache.get(scope);
   if(entry?.key!==key){
-  // Resolve every sibling in the authorized scope, even for a single-record or
-  // paged read. Camera bounds and response pagination never change the borders.
-  // Voronoi cells belong to member positions, not container centroids. A shared
-  // approximate coordinate splits its cell into deterministic wedges meeting at
-  // that exact point, so every owner contains it without positive-area overlap.
-  const compute=()=>computeOutlineRows(db,visibilities,includeArchived);
+    const compute=()=>computeOutlineRows(db,visibilities,includeArchived);
     const installed={key,rows:Promise.resolve([] as OutlineRow[])};
     installed.rows=(async()=>{
       try{

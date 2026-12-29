@@ -104,9 +104,13 @@ export async function reconcileOutlines(pool:Pool,options:{scope?:readonly Visib
       mutationId=randomUUID();
       const events=(await client.query<{sequence:string}>(`WITH updated AS (
         UPDATE climbing.records SET revision=revision+1,state=jsonb_set(state,'{record,revision}',to_jsonb(revision+1)),
-          updated_at=clock_timestamp() WHERE id=ANY($3::text[]) RETURNING id,revision,state
+          updated_at=clock_timestamp() WHERE id=ANY($3::text[])
+          -- A signed decision already published the exact geometry and revision.
+          -- Only inherited changes need an extra event for offline consumers.
+          AND ($4 OR NOT coalesce(state#>'{corrections,spatial,evidenceIds}' ? 'rockingest:cartography:v1',false))
+          RETURNING id,revision,state
       ) INSERT INTO climbing.changes(record_id,revision,operation,actor,decision_id,mutation_id,state)
-        SELECT id,revision,'EDIT',$1,'${DECISION}',$2,state FROM updated ORDER BY id RETURNING sequence::text`,[ACTOR,mutationId,changed])).rows;
+        SELECT id,revision,'EDIT',$1,'${DECISION}',$2,state FROM updated ORDER BY id RETURNING sequence::text`,[ACTOR,mutationId,changed,Boolean(options.publishAll)])).rows;
       bumped=events.length;
       const request={operation:'RECONCILE_OUTLINES',scope,through:snapshot.through,marks:snapshot.marks.length,records:changed};
       const response={mutationId,scope,through:snapshot.through,bumped,events:events.at(-1)?.sequence??null};

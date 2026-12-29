@@ -29,8 +29,7 @@ function shape(record:ClimbingRecord,anchor:number):Multi|null{
   })));
 }
 /** Validate retained source geometry as evidence. Its coordinates need not
- * enclose, distinguish or position canonical containers: those shapes derive
- * from current children in the shared owner. Never rewrite source vertices. */
+ * enclose, distinguish or position canonical containers. Preserve original vertices. */
 /** `claims`: the records are single delivered claims, not resolved records. A claim states its outline exactly when its
  * boundary is GUIDEBOOK; a resolved record may show another contributor's outline beside an UNKNOWN block (2.8.7). */
 export function assertImportedBoundaries(records:readonly ClimbingRecord[],focus?:ReadonlySet<string>,options:{claims?:boolean}={}){
@@ -39,14 +38,17 @@ export function assertImportedBoundaries(records:readonly ClimbingRecord[],focus
   for(const r of containers){
     if(focus&&!focus.has(r.id)||!r.container)continue;
     const guidebook=r.container.boundary.basis==='GUIDEBOOK',outline=Boolean(r.spatial.footprint);
-    if(guidebook&&!outline||options.claims&&!guidebook&&outline)throw Error('source_boundary_basis_mismatch:'+r.id);
+    // Reviewed geometry can supersede a historical source drawing or leave a
+    // boundary unknown. The immutable contribution still validates as a claim.
+    const reviewed=!options.claims&&r.spatial.evidenceIds.includes('rockingest:cartography:v1');
+    if(!reviewed&&guidebook&&!outline||options.claims&&!guidebook&&outline)throw Error('source_boundary_basis_mismatch:'+r.id);
     if(!r.spatial.footprint)continue;
     const anchor=r.spatial.footprint.type==='Polygon'?r.spatial.footprint.coordinates[0]![0]![0]!:
       r.spatial.footprint.coordinates[0]![0]![0]![0]!;
     const a=shape(r,anchor)!;
     if(a.some(p=>p.some(ring=>!simple(ring))))throw Error('source_boundary_not_simple:'+r.id);
     const normalized=polygonClipping.union(a);
-    if(normalized.length!==1||area(normalized)<=0||Math.abs(area(a)-area(normalized))>Math.max(1e-16,area(normalized)*1e-10))
+    if((!reviewed&&normalized.length!==1)||area(normalized)<=0||Math.abs(area(a)-area(normalized))>Math.max(1e-16,area(normalized)*1e-10))
       throw Error('source_boundary_not_continuous:'+r.id);
   }
 }

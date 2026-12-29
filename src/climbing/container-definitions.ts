@@ -1,10 +1,6 @@
-/** Canonical climbing containers are membership-derived geography.
- *
- * Rocks carry observed/estimated positions. Containers do not need another
- * coordinate: sectors enclose their positioned rocks, areas their sectors, and
- * regions their areas. Source maps describe membership and remain evidence;
- * a source-supplied pin or polygon cannot replace the current child geometry.
- */
+/** Membership defines ancestry. The owner publishes independently reviewed
+ * geography, including an explicit decision to leave a container unlocated.
+ * CHILDREN describes the legacy membership fallback for older readers. */
 export const CONTAINER_DEFINITIONS = {
   SECTOR: {children: ['BOULDER', 'CLIFF'], parent: 'AREA', geometry: 'CHILDREN'},
   AREA: {children: ['SECTOR'], parent: 'REGION', geometry: 'CHILDREN'},

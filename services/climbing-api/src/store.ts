@@ -440,7 +440,8 @@ export class ClimbingStore{
     }
     if(cached&&cached.sequence!==sequence&&cached.settled&&Date.now()-cached.builtAt<ClimbingStore.SERVICE_STALENESS_MS&&
       !(await this.pool.query(`SELECT EXISTS(SELECT 1 FROM climbing.changes WHERE sequence>$1::bigint AND sequence<=$2::bigint
-        AND (actor NOT LIKE 'service:%' OR actor='service:rockdb-community' OR state ? 'routeHistory')) human`,[cached.sequence,sequence])).rows[0].human)
+        AND (actor NOT LIKE 'service:%' OR actor='service:rockdb-community' OR state ? 'routeHistory'
+          OR state#>'{record,spatial,evidenceIds}' ?| ARRAY['rockingest:cartography:v1','rockingest:walk:v1'])) human`,[cached.sequence,sequence])).rows[0].human)
       return cached.value;
     // The background is already reading this audience's newer snapshot: check again with it instead of building another.
     if(cached?.sequence!==sequence&&this.explorerRefresh?.scope===scope){
@@ -1153,7 +1154,10 @@ export class ClimbingStore{
   /** What imports still lack, for editors (what they may read) or one source's producer. */
   async importFindings(raw:unknown,visibilities:readonly Visibility[]|null){return listImportFindings(this.pool,raw,visibilities);}
   private async persistGraph(client:PoolClient,actor:CoreActor,mutationId:string,current:Map<string,RecordState>,
-    changed:Map<string,RecordState>,adopted:Map<string,string>,operation:string,identitySeed=mutationId){
+    changed:Map<string,RecordState>,adopted:Map<string,string>,operation:string,identitySeed=mutationId,geometry=false){
+    // A signed spatial amendment cannot silently edit membership or neighbouring records.
+    if(geometry&&(actor.id!=='service:rockingest'||operation!=='EDIT'||adopted.size))
+      throw new CoreConflict('DELIVERY_CONFLICT','Invalid geometry authority');
     for(const [id,next] of changed){
       const prior=current.get(id)?.routeHistory;
       if(prior&&(next.record.kind!=='ROUTE'||canonicalValue(prior)!==canonicalValue(next.routeHistory)))
@@ -1186,7 +1190,7 @@ export class ClimbingStore{
     if(rocks)throw new CoreConflict('DELIVERY_CONFLICT','The rocks an approach reaches wait until every reader accepts them: '+rocks);
     const redirects=new Map<string,string>();
     const policy=(await client.query('SELECT policy FROM climbing.grouping_policy_revisions ORDER BY revision DESC LIMIT 1')).rows[0];
-    if(policy&&!['CLIMB_DELIVERY','SOURCE_WITHDRAWAL','COMMUNITY_VOTE','FACILITY_DELIVERY','ACCEPT_REVIEW'].includes(operation)){
+    if(!geometry&&policy&&!['CLIMB_DELIVERY','SOURCE_WITHDRAWAL','COMMUNITY_VOTE','FACILITY_DELIVERY','ACCEPT_REVIEW'].includes(operation)){
       const grouped=await reconcileAutomaticGrouping(new Map([...current,...changed]),GroupingPolicySchema.parse(policy.policy).distances,
         new PostgisGroupingGeometry(client),this.groupingIdentity(identitySeed),redirects,
         operation==='GROUPING_POLICY'?undefined:geographicChanges(current,changed),current);
@@ -1195,14 +1199,14 @@ export class ClimbingStore{
         if(!current.has(id))adopted.set(id,id);
       }
     }
-    if(!['CLIMB_DELIVERY','SOURCE_WITHDRAWAL','COMMUNITY_VOTE','FACILITY_DELIVERY','ACCEPT_REVIEW'].includes(operation))
+    if(!geometry&&!['CLIMB_DELIVERY','SOURCE_WITHDRAWAL','COMMUNITY_VOTE','FACILITY_DELIVERY','ACCEPT_REVIEW'].includes(operation))
       for(const [id,state] of completePhysicalHierarchy(new Map([...current,...changed]),this.groupingIdentity(identitySeed))){
         changed.set(id,{...state,record:{...state.record,revision:(current.get(id)?.record.revision??0)+1}});
         if(!current.has(id))adopted.set(id,id);
       }
     // Moving an authored rock or container also moves its climbs' explicit
     // organisational ancestry. This is an editor command, never source assembly.
-    if(!['CLIMB_DELIVERY','SOURCE_WITHDRAWAL','FACILITY_DELIVERY','ACCEPT_REVIEW'].includes(operation)){
+    if(!geometry&&!['CLIMB_DELIVERY','SOURCE_WITHDRAWAL','FACILITY_DELIVERY','ACCEPT_REVIEW'].includes(operation)){
       const graph=new Map([...current,...changed]);
       for(const [id,state] of graph){
         const record=state.record,c=record.climb;if(!c||record.stage==='ARCHIVED')continue;
@@ -1855,10 +1859,10 @@ export class ClimbingStore{
         ...(router.forPoints?{forPoints:router.forPoints.bind(router)}:{}),
         ...(router.authoredTrails?{authoredTrails:router.authoredTrails.bind(router)}:{}),
         evidence:(sourceId:string,raw:unknown)=>router.evidence!(sourceId,raw,{record:false})}:router;
-      const plan=await planApproachTerminals(graph,outlines,planning,options.only,{wayDistance:options.computed===true||!options.apply});
-      // Sectors whose source states no approach get the owner's computed walk (Praia da Adraga), on the same boundary.
-      // Only once its readers are checked (CLIMBING_APPROACH_DERIVATIONS); a preview always shows it, writing nothing.
-      const computed=options.computed||!options.apply?await planComputedApproaches(graph,outlines,planning,options.only):
+      const plan=await planApproachTerminals(graph,outlines,planning,options.only,{wayDistance:options.computed===true||!options.apply,measureOnly:options.apply});
+      // Automatic routes and boundary cuts are suggestions in a preview only.
+      // The background pass can still measure a parking's distance to the road.
+      const computed=!options.apply?await planComputedApproaches(graph,outlines,planning,options.only):
         {changed:new Map<string,RecordState>(),created:new Set<string>(),entries:[],deferred:[]};
       for(const [id,next] of computed.changed)plan.changed.set(id,next);for(const id of computed.created)plan.created.add(id);
       plan.deferred.push(...computed.deferred);plan.computed=computed.entries;

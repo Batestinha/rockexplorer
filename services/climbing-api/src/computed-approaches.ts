@@ -43,6 +43,7 @@ export async function planComputedApproaches(graph:ReadonlyMap<string,RecordStat
       entries.push({sectorId:s.id,approachId,parkingId:mine.record.parkingId,outcome:'RETIRED'});}};
     if(active(mine)&&!stillGenerated(mine)){entries.push({sectorId:s.id,approachId,parkingId:mine.record.parkingId,outcome:'ADOPTED'});continue;}
     const outline=outlines.get(s.id);
+    if(s.spatial.evidenceIds.includes('rockingest:cartography:v1'))continue;
     if(!active(sector)||!s.approachNotStated||others.length||!outline){retire();continue;}
     // The sector's parking nearest its border; ties by id.
     const parkings=states.filter(p=>active(p)&&p.record.kind==='PARKING'&&p.record.sectorIds.includes(s.id)&&p.record.spatial.point)
