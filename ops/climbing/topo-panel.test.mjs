@@ -32,7 +32,7 @@ function fixture(){
       {...asset('marked',proof.originalSha256,'CATALOG'),imageView:{role:'ORIGINAL',originalSha256:proof.originalSha256}}]),
       printedLabel:String(i+5),name:id,climb:{sectorId:'s',rockId:'h',omissions:[{sourceDocumentId,sourceSha256:original}],
         drawings:[{photoId:'clean',photoSha256:proof.outputSha256,points:[{x:.3+i*.2,y:.8},{x:.3+i*.2,y:.6}]}]}}))]
-  const graph=new Map(records.map(record=>[record.id,{record,corrections:{description:'retained'},contributions:[{fields:record}]}]))
+  const graph=new Map(records.map(record=>[record.id,{record,corrections:{description:'retained'},contributions:[{fields:structuredClone(record)}]}]))
   const p={operation:'AMEND',sourceId,guide,original,plan:{sectorId:'s',subject:'topoRevision'}}
   const view=inspectTopo(graph,p,'h',4,'legacy','sheet',media)
   const value={basis:view.basis,legacyId:'legacy',sheetId:'sheet',
