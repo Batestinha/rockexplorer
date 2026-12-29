@@ -8,9 +8,9 @@ import {detailedImageId,groupImageFactory,compactCount,groupArtwork,groupMarkerI
 import {placeMarkerKey} from '@topomare/rockexplorer/map/presentation-registry'
 import {markerDisplaySize,loadPlaceArtwork} from '@topomare/rockexplorer/map/place-artwork'
 import {hierarchyPlaces,type ExplorerItemV1} from '@rock/map'
-import {isMapContainerOpen,mapHierarchyExpansion,MAP_PLACE_EXPANSION_ZOOMS} from '@topomare/rockexplorer/map/hierarchy'
+import {descendantAnchors,mapHierarchyExpansion,openMapContainerIds} from '@topomare/rockexplorer/map/hierarchy'
 import {mapHierarchyViewport} from '@topomare/rockexplorer/map/selection-camera'
-import {displayLevel,groupAtAnchors,pinGroups,placeKinds,pinZoom,type PlaceKind,type Place} from './positions'
+import {completeBranches,viewportBranches,displayLevel,groupAtAnchors,pinGroups,placeKinds,pinZoom,type PlaceKind,type Place} from './positions'
 import {browsePath} from './visibility'
 import {picture,paintPin,localLayout} from './pin-pictures'
 
@@ -35,23 +35,32 @@ type Spot={id:string;display:[number,number];places:{id:string;kind:PlaceKind;na
 type Props={items:ExplorerItemV1[];selectedId?:string;choose:(choices:Choice[])=>void;ctx:Context;map:LibreMap|null;active:boolean;scope:string;hiddenKinds?:string[];hiddenStages?:string[]}
 
 export function useDisplayPositions({items,selectedId,choose,ctx,map,active,scope,hiddenKinds,hiddenStages}:Props){
-  const [positions,set]=useState<{scope:string;places:Place[];children:ExplorerItemV1[];looks:Map<string,Look>;mixes:Map<string,DisciplineMix>}&ReturnType<typeof groupAtAnchors>>()
+  const [positions,set]=useState<{scope:string;places:Place[];inventory:ExplorerItemV1[];anchors:ReturnType<typeof descendantAnchors>;looks:Map<string,Look>;mixes:Map<string,DisciplineMix>}&ReturnType<typeof groupAtAnchors>>()
   const ref=useRef(ctx)
   ref.current=ctx
   const enabled=active&&map!==null&&Boolean(scope)
+  const [revision,refresh]=useState(0)
+  useEffect(()=>{
+    const invalidate=()=>refresh(n=>n+1)
+    window.addEventListener('rockdb:records-changed',invalidate)
+    return ()=>window.removeEventListener('rockdb:records-changed',invalidate)
+  },[])
   const [markerCount,count]=useState(0)
   useEffect(()=>{
     if(!enabled)return
     const controller=new AbortController()
     const {signal}=controller
     const read=async()=>{
-      const places:Place[]=[],children:ExplorerItemV1[]=[],looks=new Map<string,Look>()
+      const places:Place[]=[],inventory:ExplorerItemV1[]=[],looks=new Map<string,Look>()
       for(const kind of placeKinds){
         let offset=0
         while(!signal.aborted){
           const q=new URLSearchParams({kind,mode:'FLAT',limit:'500',offset:String(offset)})
+          const path=new URL(browsePath('items',q,ref.current.access),location.origin)
+          // Browse mode omits generated containers that the map still needs.
+          path.searchParams.delete('browse')
           const {items,total}=await ref.current.request<{items:(Place&{details?:{approximate?:boolean}})[];total:number}>(
-            browsePath('items',q,ref.current.access),{signal})
+            path.pathname+path.search,{signal})
           const rows=items as unknown as ExplorerItemV1[]
           const drawn=hierarchyPlaces(rows)
           const live=new Set(drawn.map(look=>look.placeId))
@@ -60,51 +69,42 @@ export function useDisplayPositions({items,selectedId,choose,ctx,map,active,scop
             if(!live.has(id))continue
             places.push({id,kind,name,parentId,extent,geometry,lifecycle,approximate:row.details?.approximate})
           }
-          // Supply coordinate-free children when a viewport read contains only
-          // their parent. This lets the normal marker count and open the branch.
-          children.push(...rows.filter(row=>live.has(row.id)&&!row.geometry&&!row.extent&&
-            (row.kind==='AREA'||row.kind==='SECTOR')))
+          inventory.push(...rows.filter(row=>live.has(row.id)))
           for(const look of drawn)looks.set(look.placeId,look)
           offset+=items.length
           if(!items.length||offset>=total)break
         }
       }
-      if(!signal.aborted)set({scope,places,children,...groupAtAnchors(places),looks,mixes:disciplineMixes([...looks.values()])})
+      if(!signal.aborted)set({scope,places,inventory,anchors:descendantAnchors([...looks.values()]),...groupAtAnchors(places),looks,mixes:disciplineMixes([...looks.values()])})
     }
-    const timer=setTimeout(()=>void read().catch(()=>{if(!signal.aborted)set(undefined)}),1100)
+    let timer:ReturnType<typeof setTimeout>
+    const load=()=>void read().catch(()=>{
+      if(!signal.aborted)timer=setTimeout(load,30000)
+    })
+    load()
     return ()=>{clearTimeout(timer);controller.abort()}
-  },[enabled,scope])
+  },[enabled,scope,revision])
   const current=enabled&&positions?.scope===scope?positions:undefined
   const catalogue=useMemo(()=>{
-    if(!current?.children.length)return items
-    const ids=new Set(items.map(item=>item.id))
-    const extra=current.children.filter(row=>row.parentId && ids.has(row.parentId) && !ids.has(row.id))
-    return extra.length?[...items,...extra]:items
-  },[items,current])
+    if(!enabled)return items
+    return completeBranches(current?viewportBranches(items,current.inventory,current.anchors):items)
+  },[enabled,items,current])
   useEffect(()=>{
     if(!map||!current)return
     const positions=current
     const hierarchy=[...positions.looks.values()]
     const expansion=mapHierarchyExpansion(hierarchy,selectedId)
-    const opened=expansion&&new Set(expansion.openContainerIds)
     const markers:Marker[]=[]
     function clear(){while(markers.length)markers.pop()?.remove()}
     const paint=()=>{
       clear()
       const zoom=map.getZoom(),view=map.getBounds(),limit=map.getMaxZoom()
       const viewport=mapHierarchyViewport(map,hierarchy)
+      const opened=openMapContainerIds(hierarchy,zoom,expansion,viewport)
       const visible=displayLevel(positions.places,place=>
         !hiddenKinds?.includes(place.kind)&&!hiddenStages?.includes(place.lifecycle??'')&&
-        zoom>=(pinZoom[place.kind as PlaceKind]??0),
-      place=>{
-        const look=positions.looks.get(place.id)
-        if(!look)return false
-        // The shared renderer skips a point-less area. A dotted area has
-        // its own browsing step, using the normal fallback for a point marker.
-        if(look.kind==='AREA'&&!look.labelPoint&&!look.footprint&&!look.openingBounds)
-          return opened?opened.has(place.id):zoom>MAP_PLACE_EXPANSION_ZOOMS.AREA
-        return isMapContainerOpen(look,zoom,opened,viewport,expansion?.selectedBoulder)
-      })
+        zoom>=(pinZoom[place.kind as PlaceKind]??0),place=>opened.has(place.id))
+      for(const id of positions.anchors.keys())visible.delete(id)
       // Places without a position under an approximate guide anchor stand together at that anchor, never scattered.
       const spots:Spot[]=[]
       for(const {anchor,members} of positions.groups){
@@ -162,5 +162,5 @@ export function useDisplayPositions({items,selectedId,choose,ctx,map,active,scop
     void loadPlaceArtwork().then(start,start)
     return ()=>{live=false;map.off('moveend',paint);map.off('resize',paint);clear();count(0)}
   },[map,current,selectedId,hiddenKinds,hiddenStages,ctx.lang,choose])
-  return {items:catalogue,key:current&&markerCount>0?<span className="rx-unknown-key">{ctx.t('Dashed ring · position unknown','Anel tracejado · posição desconhecida')}</span>:null}
+  return {items:catalogue,key:current&&(markerCount>0||catalogue.some(row=>current.anchors.has(row.id)))?<span className="rx-unknown-key">{ctx.t('Dashed ring · position unknown','Anel tracejado · posição desconhecida')}</span>:null}
 }

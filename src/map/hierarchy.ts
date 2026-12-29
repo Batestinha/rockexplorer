@@ -3,7 +3,7 @@ import type {VerificationEntry} from '../climbing/unverified.js';
 import type {DisciplineMix} from './discipline-mix.js';
 import {administrativeKeepOpen,collapseAdministrativeAreas,collapseOverlappingNodes,type MarkerFamily} from './marker-collapse.js';
 import type {AdministrativeAssignment} from './administrative-areas.js';
-import {containerZoomSteps,containerOpeningBounds,type ContainerScreen} from './container-zoom.js';
+import {CONTAINER_ZOOM_STEP,containerZoomSteps,containerOpeningBounds,type ContainerScreen} from './container-zoom.js';
 import {geometryBounds} from './primitives.js';
 /** Markers drawn beside the places (search areas, opportunities): their countries and regions, so every family opens
  * at the same zoom (administrativeOpening). */
@@ -31,7 +31,7 @@ export type HierarchyPlace={placeId:string;parentPlaceId:string|null;name:string
   nameVerification?:VerificationEntry|undefined;
   /** Its country and region (useAdministrativePlaces): at far zooms the map collapses into these. */
   administrative?:AdministrativeAssignment|undefined};
-export type MapNodeV1={key:string;point:[number,number];bounds:[[number,number],[number,number]];containerBounds?:[[number,number],[number,number]];immediateMemberCount:number;underlyingPlaceCount:number;children:{key:string;placeId:string;name:string;kind:PlaceKind;point:[number,number];underlyingPlaceCount:number;family?:MarkerFamily}[];nextExpansionZoom:number|null}&({kind:'PLACE';placeId:string}|{kind:'COUNT_GROUP';
+export type MapNodeV1={key:string;displayAnchorId?:string;point:[number,number];bounds:[[number,number],[number,number]];containerBounds?:[[number,number],[number,number]];immediateMemberCount:number;underlyingPlaceCount:number;children:{key:string;placeId:string;name:string;kind:PlaceKind;point:[number,number];underlyingPlaceCount:number;family?:MarkerFamily}[];nextExpansionZoom:number|null}&({kind:'PLACE';placeId:string}|{kind:'COUNT_GROUP';
   /** Set when the group is a country or region the far-zoom pass collapsed into. */
   area?:{id:string;level:0|1;name:string}|undefined});
 // Keep each named container visible through the user-selected fractional zoom.
@@ -79,7 +79,8 @@ function mercator(point: Point, zoom: number): Point {
 
 function markerPoint(place: HierarchyPlace): Point | null {
   if(place.kind==='PLACE')return null;
-  const point = place.kind === "BOULDER" || place.kind === 'CLIMBING_FACILITY' ? place.location??place.labelPoint : place.labelPoint;
+  const point=place.kind==='BOULDER'||place.kind==='CLIMBING_FACILITY'?place.location??place.labelPoint:
+    place.labelPoint??(physicalContainer(place)||place.kind==='CLIFF'?place.location:null);
   return point ? point.coordinates as Point : null;
 }
 
@@ -92,9 +93,73 @@ export function isMapContainerOpen(place:HierarchyPlace,zoom:number,opened?:Read
   const bounds=containerOpeningBounds(place),steps=bounds&&viewport?.containerScreen&&containerZoomSteps(bounds,viewport.containerScreen);
   if(selectedBoulder&&opened?.has(place.placeId)&&level>=BOULDER_REVEAL_ZOOM)return true;
   if(steps)return (!opened||opened.has(place.placeId))&&(level>=steps.open);
-  return opened?opened.has(place.placeId):level>MAP_PLACE_EXPANSION_ZOOMS[place.kind]||place.kind!=='SECTOR'&&!markerPoint(place);
+  return opened?opened.has(place.placeId):level>MAP_PLACE_EXPANSION_ZOOMS[place.kind];
 }
+const physicalContainer=(p:HierarchyPlace)=>p.kind==='REGION'||p.kind==='AREA'||p.kind==='SECTOR';
+
+/** A display reference, never a measurement, route target, or inferred border.
+ * Prefer an immediate child, then the nearest located generation. Break ties
+ * by identity so panning, input order and translated names cannot move it. */
+export function descendantAnchors(places:readonly HierarchyPlace[]){
+  const byId=new Map(places.map(p=>[p.placeId,p]));
+  const anchors=new Map<string,{id:string;point:Point;depth:number}>();
+  for(const p of places){
+    if(!physicalContainer(p)&&p.kind!=='CLIFF'&&p.kind!=='BOULDER')continue;
+    const point=markerPoint(p)??p.location?.coordinates;
+    if(!point||!point.every(Number.isFinite))continue;
+    let parent=p.parentPlaceId;
+    for(let depth=1;parent&&depth<=3;depth++){
+      const container=byId.get(parent);
+      if(!container||!physicalContainer(container)||markerPoint(container)||container.location)break;
+      const prior=anchors.get(parent);
+      if(!prior||prior.depth>depth||prior.depth===depth&&p.placeId<prior.id)
+        anchors.set(parent,{id:p.placeId,point,depth});
+      parent=container.parentPlaceId;
+    }
+  }
+  return anchors;
+}
+
+/** Roll the opening thresholds up as well as the owner's bounds. Identical
+ * boxes must still expose the intermediate levels in ordinary zoom browsing.
+ * Explicit selections keep their own camera and access framing. */
+export const CLIMBING_DETAIL_ZOOM=8;
+export function branchOpenings(places:readonly HierarchyPlace[],viewport?:MapNodeViewportBoundsV1){
+  const levels=new Map<string,number>(),screen=viewport?.containerScreen;
+  if(!screen)return levels;
+  for(const p of places)if(physicalContainer(p)){
+    const bounds=containerOpeningBounds(p),steps=bounds&&containerZoomSteps(bounds,screen);
+    if(steps)levels.set(p.placeId,steps.open);
+  }
+  if(!levels.size)return levels;
+  const byId=new Map(places.map(p=>[p.placeId,p]));
+  const at=(p:HierarchyPlace)=>levels.get(p.placeId)??(p.kind==='BOULDER'?Infinity:MAP_PLACE_EXPANSION_ZOOMS[p.kind]);
+  // The geographic overview owns the map below zoom 8. Reserve the first
+  // detail step for the region even when its entire territory cannot fit.
+  for(const p of places){
+    if(p.kind!=='AREA'||!p.parentPlaceId||byId.get(p.parentPlaceId)?.kind!=='REGION')continue;
+    for(const [id,n] of [[p.parentPlaceId,1],[p.placeId,2]] as const)if(levels.has(id))
+      levels.set(id,Math.max(levels.get(id)!,CLIMBING_DETAIL_ZOOM+n*CONTAINER_ZOOM_STEP));
+  }
+  for(const p of places)if(p.kind==='SECTOR'&&p.parentPlaceId&&byId.get(p.parentPlaceId)?.kind==='AREA'&&levels.has(p.placeId))
+    levels.set(p.placeId,Math.max(levels.get(p.placeId)!,CLIMBING_DETAIL_ZOOM+3*CONTAINER_ZOOM_STEP));
+  for(const kind of ['SECTOR','AREA'])for(const p of places){
+    if(p.kind!==kind||!p.parentPlaceId)continue;
+    const parent=byId.get(p.parentPlaceId);
+    if(!parent||parent.kind!==(kind==='SECTOR'?'AREA':'REGION'))continue;
+    const latest=Math.max(0,at(p)-CONTAINER_ZOOM_STEP);
+    if(at(parent)>latest)levels.set(parent.placeId,latest);
+  }
+  return levels;
+}
+
+function branchOpen(place:HierarchyPlace,zoom:number,levels:ReadonlyMap<string,number>,opened?:ReadonlySet<string>,viewport?:MapNodeViewportBoundsV1,selectedBoulder=false){
+  const threshold=levels.get(place.placeId);
+  return threshold===undefined?isMapContainerOpen(place,zoom,opened,viewport,selectedBoulder):Number(zoom.toFixed(5))>=threshold;
+}
+
 export function openMapContainerIds(places:readonly HierarchyPlace[],zoom:number,expansion?:MapHierarchyExpansion,viewport?:MapNodeViewportBoundsV1):Set<string>{
+  const levels=expansion?new Map<string,number>():branchOpenings(places,viewport);
   const byId=new Map(places.map(p=>[p.placeId,p])),children=new Map<string,HierarchyPlace[]>();
   for(const place of places)if(place.parentPlaceId&&byId.has(place.parentPlaceId)){
     const list=children.get(place.parentPlaceId)??[];list.push(place);children.set(place.parentPlaceId,list);
@@ -102,7 +167,7 @@ export function openMapContainerIds(places:readonly HierarchyPlace[],zoom:number
   const opened=expansion?new Set(expansion.openContainerIds):undefined,result=new Set<string>(),visited=new Set<string>();
   const visit=(place:HierarchyPlace)=>{
     if(visited.has(place.placeId))return;visited.add(place.placeId);
-    if(!isMapContainerOpen(place,zoom,opened,viewport,expansion?.selectedBoulder))return;
+    if(!branchOpen(place,zoom,levels,opened,viewport,expansion?.selectedBoulder))return;
     result.add(place.placeId);for(const child of children.get(place.placeId)??[])visit(child);
   };
   for(const place of places)if(!place.parentPlaceId||!byId.has(place.parentPlaceId))visit(place);
@@ -114,6 +179,7 @@ export function openMapContainerIds(places:readonly HierarchyPlace[],zoom:number
  */
 export function buildMapNodesV1(places: readonly HierarchyPlace[], zoom: number,
   viewport?: MapNodeViewportBoundsV1, expansion?:MapHierarchyExpansion, options:MapNodeOptionsV1={}): MapNodeV1[] {
+  const anchors=descendantAnchors(places),levels=expansion?new Map<string,number>():branchOpenings(places,viewport);
   const byId = new Map(places.map(place => [place.placeId, place]));
   const children = new Map<string, HierarchyPlace[]>();
   for (const place of places) if (place.kind!=='CLIMBING_FACILITY'&&place.parentPlaceId && byId.has(place.parentPlaceId)) {
@@ -130,7 +196,7 @@ export function buildMapNodesV1(places: readonly HierarchyPlace[], zoom: number,
     const known = measurements.get(place.placeId); if (known) return known;
     if (measuring.has(place.placeId)) return {count:0,anchor:null,bounds:null,visible:false};
     measuring.add(place.placeId);
-    const point = markerPoint(place);
+    const point = markerPoint(place)??anchors.get(place.placeId)?.point??null;
     let count=place.kind==='PLACE'?0:1,visible=Boolean(point&&inside(point));
     let bounds:[Point,Point]|null=point?[[...point],[...point]]:null;
     for (const child of children.get(place.placeId) ?? []) {
@@ -156,18 +222,18 @@ export function buildMapNodesV1(places: readonly HierarchyPlace[], zoom: number,
     const descendants=children.get(place.placeId) ?? [];
     const box=geometryBounds(place.footprint),opening=containerOpeningBounds(place),steps=opening&&viewport?.containerScreen&&containerZoomSteps(opening,viewport.containerScreen);
     const threshold=place.kind==='BOULDER'?Infinity:MAP_PLACE_EXPANSION_ZOOMS[place.kind];
-    if (place.kind==='PLACE'||descendants.length && isMapContainerOpen(place,zoom,opened,viewport,expansion?.selectedBoulder)) {
+    if (place.kind==='PLACE'||descendants.length && branchOpen(place,zoom,levels,opened,viewport,expansion?.selectedBoulder)) {
       for (const child of descendants) visit(child);
       return;
     }
     const measured=measure(place); if (!measured.visible || !measured.anchor || !measured.bounds) return;
     nodes.push({kind:'PLACE',key:`place:${place.placeId}`,placeId:place.placeId,
-      point:measured.anchor,...(opening?{containerBounds:opening}:{}),bounds:box?[[box[0],box[1]],[box[2],box[3]]]:measured.bounds,immediateMemberCount:Math.max(1,descendants.length),
+      point:measured.anchor,...(anchors.has(place.placeId)?{displayAnchorId:anchors.get(place.placeId)!.id}:{}),...(opening?{containerBounds:opening}:{}),bounds:box?[[box[0],box[1]],[box[2],box[3]]]:measured.bounds,immediateMemberCount:Math.max(1,descendants.length),
       underlyingPlaceCount:measured.count,
       children:descendants.flatMap(child=>{
-        const point=markerPoint(child); return point?[{key:`place:${child.placeId}`,placeId:child.placeId,
+        const point=measure(child).anchor; return point?[{key:`place:${child.placeId}`,placeId:child.placeId,
           name:child.name,kind:child.kind,point,underlyingPlaceCount:measure(child).count}]:[];
-      }),nextExpansionZoom:descendants.length?(steps?.open??Math.floor(threshold)+1):null});
+      }),nextExpansionZoom:descendants.length?(levels.get(place.placeId)??steps?.open??Math.floor(threshold)+1):null});
   };
   for (const place of places) if (place.kind==='CLIMBING_FACILITY'||!place.parentPlaceId || !byId.has(place.parentPlaceId)) visit(place);
   // Areas holding a place on an explicit browse path stay open, so a selection is never hidden inside its country.

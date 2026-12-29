@@ -1,6 +1,6 @@
 import {GeographicPins,useGeographicMap} from './geographic-map'
 import {useSearchAreas,type Visibility} from './geographic-index'
-import type {GeoTarget} from './geography'
+import {readRoots,type GeoTarget} from './geography'
 import {ObjectIcon} from '@topomare/rockexplorer/ObjectIcon'
 import { useMapLocation } from '@topomare/rockexplorer/map/use-map-location'
 import { useDisplayPositions } from './DisplayPositions'
@@ -111,10 +111,11 @@ export default function ExplorerMap({ ctx, browseArea, onVisibility, query, sele
   // A filtered climb may have no point of its own. Include only its ancestors
   // from the unfiltered catalog, so the original rock and sector stay visible.
   const matches = items as ExplorerItemV1[]
-  const needsContext = useMemo(() => global && missingAncestorIds(matches).size > 0, [global, matches])
-  const context = useRead<{items: ExplorerItemV1[]}>(ctx, active && needsContext
-    ? browsePath('map', new URLSearchParams({mode:'FLAT', limit:'5000', offset:'0'}), ctx.access) : null)
-  const markers = useMemo(() => context.data ? withMatchedAncestors(matches, context.data.items) : matches,
+  const boundedContext=global||Boolean(manifest.data?.offlinePack)
+  const needsContext = useMemo(() => boundedContext && missingAncestorIds(matches).size > 0, [boundedContext, matches])
+  const context = useRead<PageData>(ctx, active && needsContext
+    ? browsePath('map', new URLSearchParams({mode:'FLAT', limit:'5000', offset:'0'}), ctx.access) : null,{load:readRoots,acrossRefresh:true})
+  const markers = useMemo(() => context.data ? withMatchedAncestors(matches, context.data.items as ExplorerItemV1[]) : matches,
     [matches, context.data])
   const areaRead=useSearchAreas(ctx,active&&(settings.focus!=='explore'||exploring?.kind==='area'))
   const {overview,pins,unavailable,filtered}=useGeographicMap(ctx,map,active,query,appearance,areaRead)

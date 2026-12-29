@@ -49,7 +49,7 @@ function Obsolete(){
   </g>;
 }
 
-type Pin={key:string;image:string;point:[number,number];offset:unknown;selected:boolean;group:boolean;
+type Pin={key:string;placeId?:string;displayAnchorId?:string;image:string;point:[number,number];offset:unknown;selected:boolean;group:boolean;
   obsolete:boolean;veryRough:boolean;dimmed:boolean;sketch:boolean};
 const Glyph=memo(function Glyph({image,obsolete,veryRough,sketch,dimmed}:Pick<Pin,'image'|'obsolete'|'veryRough'|'sketch'|'dimmed'>){
   const marker=vectorMarker(image);
@@ -81,7 +81,8 @@ function visiblePins(map:LibreMap){
     const key=JSON.stringify([f.layer.id,p.nodeKey??p.key??p.id??f.id??f.geometry.coordinates]);
     if(seen.has(key))continue;
     seen.add(key);
-    pins.push({key,image,point:f.geometry.coordinates as [number,number],offset:p.groupOffset??p.offset,
+    pins.push({key,image,...(p.nodeKind==='PLACE'&&p.id?{placeId:String(p.id)}:{}),
+      ...(p.displayAnchorId?{displayAnchorId:String(p.displayAnchorId)}:{}),point:f.geometry.coordinates as [number,number],offset:p.groupOffset??p.offset,
       group:p.nodeKind==='COUNT_GROUP'||!!p.members,selected:!!p.selected,obsolete:!!p.obsolete,
       veryRough:!!p.veryRough,sketch:!!p.sketch,dimmed:!!p.dimmed});
   }
@@ -128,14 +129,18 @@ export function VectorMapMarkers({map}:{map:LibreMap}){
   },[map]);
   useLayoutEffect(()=>{
     const elements=surface.current!.children;
-    const move=()=>pins.forEach((pin,i)=>elements[i]?.setAttribute('transform',position(map,pin)));
+    const move=()=>{
+      surface.current?.setAttribute('data-zoom',map.getZoom().toFixed(5));
+      pins.forEach((pin,i)=>elements[i]?.setAttribute('transform',position(map,pin)));
+    };
     move();
     map.on('move',move);
     return ()=>{map.off('move',move);};
   },[map,pins]);
   return createPortal(<svg ref={surface} data-map-markers="vector" aria-hidden="true" width="100%" height="100%"
     style={{position:'absolute',inset:0,pointerEvents:'none',overflow:'hidden'}}>
-    {pins.map(({key,image,obsolete,veryRough,sketch,dimmed})=><g key={key} data-pin={image}>
+    {pins.map(({key,image,placeId,displayAnchorId,obsolete,veryRough,sketch,dimmed})=>
+      <g key={key} data-pin={image} data-place-id={placeId} data-display-anchor={displayAnchorId}>
       <Glyph image={image} obsolete={obsolete} veryRough={veryRough} sketch={sketch} dimmed={dimmed}/>
     </g>)}
   </svg>,map.getCanvasContainer());

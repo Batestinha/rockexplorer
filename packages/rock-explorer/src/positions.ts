@@ -151,3 +151,39 @@ export function pinGroups<T extends {id:string;display:Point}>(pins:readonly T[]
       point:[sorted.reduce((sum,pin)=>sum+pin.display[0],0)/sorted.length,sorted.reduce((sum,pin)=>sum+pin.display[1],0)/sorted.length] as Point}
   }).sort((a,b)=>a.key<b.key?-1:a.key>b.key?1:0)
 }
+
+// A bounds query omits every ancestor without geometry. Restore the authorized
+// records, including the path to the stable representative of each such branch.
+// Never copy the representative's coordinates onto the record.
+export function viewportBranches<T extends {id:string;parentId?:string|null;kind:string;geometry?:unknown;extent?:unknown}>(
+  items:T[], inventory:readonly T[], anchors:ReadonlyMap<string,{id:string}>
+):T[]{
+  const source=new Map(inventory.map(p=>[p.id,p]))
+  const rows=new Map(items.map(p=>[p.id,p]))
+  // Map iteration includes additions. Visit each ancestor or representative
+  // once, including when a partial page arrives in reverse order.
+  for(const item of rows.values()){
+    const parent=item.parentId&&source.get(item.parentId)
+    if(parent&&['REGION','AREA','SECTOR'].includes(parent.kind)&&!rows.has(parent.id))rows.set(parent.id,parent)
+    const anchor=anchors.get(item.id)
+    const child=anchor&&source.get(anchor.id)
+    if(child&&!rows.has(child.id))rows.set(child.id,child)
+  }
+  // Existing dotted markers for branches with no positioned descendants
+  // still need their immediate parent so the shared open/close rule applies.
+  for(const kind of ['AREA','SECTOR'])for(const row of inventory)
+    if(row.kind===kind&&!row.geometry&&!row.extent&&row.parentId&&rows.has(row.parentId)&&!rows.has(row.id)&&!anchors.has(row.id))
+      rows.set(row.id,row)
+  return [...rows.values()]
+}
+
+// A bounded read can return a child before the membership read resolves.
+// Only require parents explicitly listed on the authorized path. An explicit
+// omission in the catalogue is different from a partial viewport response.
+export function completeBranches<T extends {id:string;kind:string;path?:readonly {id:string;kind:string}[]}>(
+  items:T[]
+):T[]{
+  const ids=new Set(items.map(p=>p.id))
+  return items.filter(row=>!placeKinds.includes(row.kind as PlaceKind)||!row.path?.some(part=>
+    ['REGION','AREA','SECTOR'].includes(part.kind)&&!ids.has(part.id)))
+}

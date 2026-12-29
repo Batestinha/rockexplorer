@@ -88,3 +88,18 @@ test('unlocated branches with missing or cyclic parents cannot expose dotted pin
   const rows=[{id:'one',parentId:'two'},{id:'two',parentId:'one'},{id:'orphan',parentId:'missing'}]
   assert.deepEqual([...displayLevel(rows,()=>true,()=>true)],[])
 })
+
+test('a viewport restores the real ancestors and stable display child before showing its branch',async()=>{
+  const {viewportBranches,completeBranches}=await import('../src/positions.ts')
+  const region={id:'r',kind:'REGION',parentId:null,geometry:null}
+  const area={id:'a',kind:'AREA',parentId:'r',geometry:null}
+  const sector={id:'s',kind:'SECTOR',parentId:'a',geometry:{type:'Point',coordinates:[-9,38]},path:[region,area]}
+  const sibling={...sector,id:'other'}
+  const other={...region,id:'foreign'}
+  const input=[area,region,sector,other,sibling],before=structuredClone(input)
+  assert.deepEqual(completeBranches([sector]),[])
+  const full=viewportBranches([sector],input,new Map([['r',{id:'other'}]]))
+  assert.deepEqual(completeBranches(full).map(x=>x.id).sort(),['a','other','r','s'])
+  assert.deepEqual(input,before)
+  assert.deepEqual(completeBranches([{...sector,path:[]}]).map(p=>p.id),['s'])
+})
