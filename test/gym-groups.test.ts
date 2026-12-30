@@ -2,6 +2,7 @@ import {describe,expect,it,vi} from 'vitest';
 import type {Map as LibreMap} from 'maplibre-gl';
 import {buildMapNodesV1,isGymGroup,type HierarchyPlace} from '../src/map/hierarchy.js';
 import {hierarchyFeatures} from '../src/map/hierarchy-features.js';
+import {placeLayout} from '../src/map/marker-layout.js';
 import {activateGymGroup} from '../src/map/gym-group-interaction.js';
 
 const gym=(id:string,lng:number,lat=38):HierarchyPlace&{lifecycle:string}=>({placeId:id,parentPlaceId:null,name:id,kind:'CLIMBING_FACILITY',location:{coordinates:[lng,lat]},lifecycle:'DEVELOPMENT_ADVANCED'});
@@ -26,6 +27,34 @@ describe('gym-only map groups',()=>{
   expect(nodes.filter(n=>n.kind==='PLACE'&&n.placeId!=='region')).toHaveLength(1);
   expect(nodes.find(node=>node.kind==='PLACE'&&node.placeId==='region')).toMatchObject({underlyingPlaceCount:1});
   expect(buildMapNodesV1([gyms[0]!,gyms[2]!],12).every(node=>node.kind==='PLACE')).toBe(true);
+ });
+ it('keeps Lisbon gym pairs together and on their centroids through a fractional zoom round trip',()=>{
+  // Approximate screen positions from the close Lisbon view. The two
+  // eastern pairs used to exchange members and push a badge over the river.
+  const start=10.4,scale=512*2**start/360,latitude=38.74;
+  const scaleY=scale/Math.cos(latitude*Math.PI/180);
+  const city=[[746,315],[803,325],[831,362],[835,403],[777,410],[803,411],[731,473],[656,435]]
+    .map(([x,y],i)=>gym(String(i),-9.14+(x!-800)/scale,latitude-(y!-400)/scaleY));
+  let zoom=start;
+  const map={getZoom:()=>zoom,getContainer:()=>({clientWidth:1750,clientHeight:938}),
+    project:([x,y]:[number,number])=>({x:800+(x+9.14)*scale*2**(zoom-start),y:400+(latitude-y)*scaleY*2**(zoom-start)})} as Parameters<typeof placeLayout>[0];
+  const frames=[0,1,2,1,0].map(step=>{
+   zoom=start-step/3;
+   const data=placeLayout(map,hierarchyFeatures(city,undefined,zoom,()=>({priority:1,color:'blue',iconId:'gym'})));
+   for(const f of data.features)expect(f.properties?.groupOffset).toEqual([0,0]);
+   return data;
+  });
+  expect(frames[3]).toEqual(frames[1]);
+  expect(frames[4]).toEqual(frames[0]);
+  let previous:string[][]=[];
+  for(let n=0;n<=36;n++){
+   const z=11.5-n/12;
+   const nodes=buildMapNodesV1(n%2?[...city].reverse():city,z);
+   const sets=nodes.map(node=>node.kind==='PLACE'?[node.placeId]:node.children.map(c=>c.placeId));
+   expect(sets.flat().sort()).toEqual(city.map(g=>g.placeId));
+   for(const group of previous)expect(sets.some(set=>group.every(id=>set.includes(id)))).toBe(true);
+   previous=sets;
+  }
  });
  it('keeps coincident gyms selectable at maximum zoom and wraps the date line',()=>{
   const coincident=buildMapNodesV1([gym('a',-9),gym('b',-9)],22)[0]!;

@@ -1,8 +1,8 @@
-import {OPPORTUNITY_SCALE} from './marker-sizes.js';
-import {footprintAt} from './marker-sizes.js';
+import {footprintAt,OPPORTUNITY_SCALE} from './marker-sizes.js';
+import {countBox} from './marker-badges.js';
 import type {HierarchyPlace,MapNodeV1} from './hierarchy.js';
 import {administrativeOpenZoom,countryOpenZoom,type AdministrativeAreaRef,type AdministrativeAssignment} from './administrative-areas.js';
-import {containerZoomSteps,type ContainerScreen} from './container-zoom.js';
+import {CONTAINER_ZOOM_STEP,containerZoomSteps,type ContainerScreen} from './container-zoom.js';
 
 // Families share rendering policy. Within PLACE each hierarchy level has
 // its own bucket. Only physical rocks can mix different artwork.
@@ -67,6 +67,47 @@ export function collisionPartitions<T>(items:readonly T[],zoom:number,at:(item:T
 
 type Member={node:MapNodeV1&{kind:'PLACE'};place:HierarchyPlace;family:MarkerFamily};
 
+const memberSize=(m:Member,z:number)=>footprintAt(z)*(m.place.veryRough?1.52:m.place.sketch?1.12:1);
+
+// Build from close views down in fixed steps. A new neighbour can absorb
+// an existing gym pair, but cannot take just one of its members.
+type GymCluster={members:Member[];point:Point;split:number|null};
+function gymClusters(gyms:Member[],level:number){
+  let clusters:GymCluster[]=gyms.map(m=>({members:[m],point:m.node.point,split:null}));
+  if(clusters.length<2)return clusters;
+  const last=Math.floor(level/CONTAINER_ZOOM_STEP)*CONTAINER_ZOOM_STEP;
+  const partsAt=(z:number)=>collisionPartitions(clusters,z,c=>{
+    // Include the badge's extra width and the layout's four-pixel gap.
+    const count=c.members.length;
+    const box=count>1?countBox(String(count)):null;
+    const size=box?footprintAt(z,false,true)*(box.x+box.width)/40:memberSize(c.members[0]!,z);
+    return {point:c.point,footprint:size+4};
+  });
+  // Skip all the high zooms where the individual gyms are already clear.
+  if(partsAt(last).length===clusters.length)return clusters;
+  let low=last,high=MAX_ZOOM+CONTAINER_ZOOM_STEP;
+  while(high-low>CONTAINER_ZOOM_STEP){
+    const mid=low+Math.floor((high-low)/(2*CONTAINER_ZOOM_STEP))*CONTAINER_ZOOM_STEP;
+    if(partsAt(mid).length===clusters.length)high=mid;
+    else low=mid;
+  }
+  // Check new count badges at the same scale before advancing a step.
+  for(let z=low;z>=last&&clusters.length>1;){
+    const parts=partsAt(z);
+    if(parts.length===clusters.length){z-=CONTAINER_ZOOM_STEP;continue;}
+    clusters=parts.map(part=>{
+      const first=part[0]!;
+      if(part.length===1)return first;
+      const members=part.flatMap(c=>c.members);
+      const origin=first.point[0];
+      const lng=members.reduce((sum,m)=>sum+((m.node.point[0]-origin+540)%360)-180,0)/members.length;
+      const lat=members.reduce((sum,m)=>sum+m.node.point[1],0)/members.length;
+      return {members,point:[((origin+lng+540)%360)-180,lat],split:z===MAX_ZOOM?null:Math.floor(z)+1};
+    });
+  }
+  return clusters;
+}
+
 /** The second pass over the hierarchy's nodes: overlapping markers of every grouping family join one COUNT_GROUP.
  * A group's key comes from its sorted members, and it opens at the first zoom where its members part or one of
  * them opens as a container. Coincident members stay one group at every zoom, for the chooser. */
@@ -79,8 +120,11 @@ export function collapseOverlappingNodes(nodes:readonly MapNodeV1[],places:Reado
   }
   if(members.length<2)return [...nodes];
   const level=Math.max(0,Math.min(MAX_ZOOM,zoom)),grouped=new Set<string>(),out:MapNodeV1[]=[];
-  const at=(z:number)=>(m:Member)=>({point:m.node.point,footprint:footprintAt(z)*(m.place.veryRough?1.52:m.place.sketch?1.12:1)}),joins=(a:Member,b:Member)=>clusterClass(a.place.kind)===clusterClass(b.place.kind);
-  for(const partition of collisionPartitions(members,level,at(level),joins)){
+  const at=(z:number)=>(m:Member)=>({point:m.node.point,footprint:memberSize(m,z)}),joins=(a:Member,b:Member)=>clusterClass(a.place.kind)===clusterClass(b.place.kind);
+  const groups:{members:Member[];split:number|null}[]=collisionPartitions(members.filter(m=>m.family==='PLACE'),level,at(level),joins)
+    .map(members=>({members,split:null}));
+  groups.push(...gymClusters(members.filter(m=>m.family==='GYM'),level));
+  for(const {members:partition,split:groupSplit} of groups){
     if(partition.length<2)continue;
     partition.sort((a,b)=>a.node.key.localeCompare(b.node.key));
     for(const m of partition)grouped.add(m.node.key);
@@ -90,8 +134,8 @@ export function collapseOverlappingNodes(nodes:readonly MapNodeV1[],places:Reado
     const west=Math.min(...unwrapped.map(p=>p[0]),...bounds.map(b=>b[0][0])),east=Math.max(...unwrapped.map(p=>p[0]),...bounds.map(b=>b[1][0]));
     const south=Math.min(...unwrapped.map(p=>p[1]),...bounds.map(b=>b[0][1])),north=Math.max(...unwrapped.map(p=>p[1]),...bounds.map(b=>b[1][1]));
     const longitude=unwrapped.reduce((sum,p)=>sum+p[0],0)/partition.length;
-    let split:number|null=null;
-    if(unwrapped.some(p=>p[0]!==unwrapped[0]![0]||p[1]!==unwrapped[0]![1]))for(let next=Math.floor(level)+1;next<=MAX_ZOOM;next++){
+    let split=groupSplit;
+    if(partition[0]!.family!=='GYM'&&unwrapped.some(p=>p[0]!==unwrapped[0]![0]||p[1]!==unwrapped[0]![1]))for(let next=Math.floor(level)+1;next<=MAX_ZOOM;next++){
       if(collisionPartitions(partition,next,at(next),joins).length>1){split=next;break;}
     }
     const opening=partition.map(m=>m.node.nextExpansionZoom).filter((z):z is number=>z!==null&&z>level);
