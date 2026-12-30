@@ -15,6 +15,7 @@ import {climbingRecordName,ClimbingRecordSchema,MediaReferenceSchema,RecordIdSch
 import {guideLayers,ownerTraces,mediaForRecord,publicationIndex,publishedMedia,remainingClimbProcessing} from './published-media.js';
 import {EXPLORER_RECORD_LIMIT,RecordViewV2Schema,type RecordViewV2} from './record-view.js';
 import {recordUnlocated} from './unlocated.js';
+import {walkingState,walkView} from './walk-state.js';
 import {identityMatches} from './identity-policy.js';
 import {guideWalk} from './guide-walk.js';
 import {approachPresentation,shownPreferred} from './access-presentation.js';
@@ -196,7 +197,7 @@ export class ClimbingExplorerIndex{
     // Join only after visibility filtering. Neither the decision nor a
     // sibling's photograph can make a suppressed asset readable.
     entries=entries.map(e=>{
-      const record=projectRopedRecord(e.record,readable);
+      const record=walkView(projectRopedRecord(e.record,readable));
       if(!e.documentaryPhotos?.length)return {...e,record};
       const media=record.media.map(m=>{
         const match=e.documentaryPhotos!.find(p=>p.id===m.id&&p.sha256===m.sha256&&p.assetId===m.assetId&&p.revision===m.revision);
@@ -380,7 +381,8 @@ export class ClimbingExplorerIndex{
     const geometry=isClimb(r.kind)?null:r.kind==='APPROACH'?(presented?{type:'LineString' as const,coordinates:presented.coordinates}:null):r.kind==='PATH_SEGMENT'?r.line:r.spatial.point;
     const classification=r.approachClassification;
     // Distance, steepness and safety: one rule for the item, the record view and the access cards (approach-display.ts).
-    const derived=approachDerived(r,geometry?.type==='LineString'?lineMetres(geometry.coordinates):null),distance=derived.distanceMetres;
+    const journey=r.kind==='APPROACH'?walkingState(r,this.records):null;
+    const derived=approachDerived(r,!journey?.reviewed&&geometry?.type==='LineString'?lineMetres(geometry.coordinates):null),distance=derived.distanceMetres;
     const resolvedMedia=mediaForRecord(r,this.records);
     const uploads=resolvedMedia.filter(m=>m.kind==='PHOTO'&&m.provider==='ROCKDEV'&&!m.documentaryPhoto);
     const originalPhotoTopos=resolvedMedia.flatMap(m=>m.provider==='ROCKDEV'&&m.publication?.preparationEvidenceId===null&&
@@ -501,7 +503,8 @@ export class ClimbingExplorerIndex{
         ...this.walkEnds(r),
         // Its technical passages (2.8.0), for the map's passage markers in every application.
         ...(r.approachPassages?.length?{passages:r.approachPassages}:{}),
-        ...(r.sourceAccess?{sourceAccess:r.sourceAccess}:{}),...(classification?{classification}:{}),preferred:shownPreferred(r),tier:r.approachPreference?.tier??null,
+        ...(r.sourceAccess?{sourceAccess:r.sourceAccess}:{}),...(classification?{classification}:{}),preferred:journey?.navigation===true&&shownPreferred(r),tier:journey?.navigation?r.approachPreference?.tier??null:null,
+        ...(journey?.reviewed?{journey:{...journey,navigation:journey.navigation&&!!presented}}:{}),
         distanceMetres:distance,...(presented?{connectorRanges:presented.connectorRanges}:{}),
         // 2.4.6: a walk no rule could finish to its sector's border is drawn as delivered and says so (no straight line).
         ...(r.approachTerminal?.outcome==='UNREACHED'&&r.approachTerminal.gapMetres!==null?{endsShortMetres:Math.round(r.approachTerminal.gapMetres)}:{}),
@@ -515,13 +518,33 @@ export class ClimbingExplorerIndex{
         ...(topo.route.label!==undefined?{label:topo.route.label}:{})}:{}),
     };
     const access=history?[]:this.accessByPlace.get(['REGION','AREA','SECTOR','PARKING','APPROACH'].includes(r.kind)?r.id:r.climb?.sectorId??path.find(a=>a.kind==='SECTOR')?.id??'')??[];
-    const accessPlaces=this.accessPlaces(r,access),accessNotices=this.accessNotices(r);
+    const destination=['BOULDER','CLIFF'].includes(r.kind)?r.id:r.climb?.rockId;
+    const relevant=destination?access.filter(a=>!a.rockIds?.length||a.rockIds.includes(destination)):access;
+    const accessPlaces=this.accessPlaces(r,relevant),accessNotices=this.accessNotices(r);
+    if(journey?.reviewed||journey?.blocked){
+      const status=journey.reviewed?[journey.scope,journey.start+' → '+journey.end,journey.status].join(' · '):'';
+      accessNotices.push({placeId:r.id,placeKind:r.kind,placeName:r.name,
+        text:[status,journey.blocked?'Directions withheld':!presented?'Disconnected or unavailable path':
+          !journey.navigation?'Unverified for navigation':''].filter(Boolean).join(' · ')});
+    }
+    if(['PARKING','PATH_SEGMENT'].includes(r.kind)&&r.spatial.evidenceIds.includes('rockingest:walk:v1')){
+      const status=r.spatial.evidenceIds.find(k=>k.startsWith('access:'))?.slice(7)??'UNKNOWN';
+      if(status!=='OPEN')accessNotices.push({placeId:r.id,placeKind:r.kind,placeName:r.name,text:'Access · '+status});
+    }
     if(accessPlaces.length)details.accessPlaces=accessPlaces;
     if(accessNotices.length)details.accessNotices=accessNotices;
     if(['REGION','AREA','SECTOR','CLIFF','BOULDER'].includes(r.kind)){const facts=this.childFacts(r);if(Object.keys(facts).length)details.childFacts=facts;}
     const walks:NonNullable<RecordViewV2['walks']>={};
-    for(const a of [...access,...(r.kind==='APPROACH'?[r]:[])])if(a.kind==='APPROACH'){
-      const route=approachPresentation(a,this.records);if(route)walks[a.id]=guideWalk(route);
+    for(const a of [...relevant,...(r.kind==='APPROACH'?[r]:[])])if(a.kind==='APPROACH'){
+      const route=approachPresentation(a,this.records);
+      if(route){
+        const state=walkingState(a,this.records);
+        // An evidence-only trace has no actionable turns, even in a saved guide.
+        if(!state.navigation){
+          const to=route.coordinates.length-1;
+          walks[a.id]={coordinates:route.coordinates,legs:[{from:0,to,instruction:'UNVERIFIED',metres:lineMetres(route.coordinates)}]};
+        }else walks[a.id]=guideWalk(route);
+      }
     }
     const view:RecordViewV2={contract:'rocksuite.record-view.v2',record:{...r,media:publishedMedia(r.media,this.records).map(m=>{
         if(!guideRole(m))return m;
@@ -539,7 +562,7 @@ export class ClimbingExplorerIndex{
           ...(child.climb?.processing?.some(p=>p.source||p.sourceAssessment)?{processing:remainingClimbProcessing(child)}:{}),
           ...(viewChildDetails?childDetails(child):{}),
           ...(viewLocation?{located:this.located(child.id)}:{})}]:[];}),
-      access,...(Object.keys(walks).length?{walks}:{}),
+      access:relevant,...(Object.keys(walks).length?{walks}:{}),
       capabilities:{editFactsIn:'ROCKDEV',voteIn:'ROCKDB',editStartingGrade:r.ratings?.grade.editableInRockDev??false,editQuality:false},
       unresolvedSourceFields:r.sourceResolution?.unresolved??[],possibleDuplicates:this.duplicates.get(r.id)??[]};
     const item:ClimbingExplorerItem={view,id:r.id,parentId:r.parentId,kind:r.kind,name:climbingRecordName(r),description:r.description,
@@ -558,7 +581,8 @@ export class ClimbingExplorerIndex{
     const search=explorerSearch(q.q),ranks=new Map<string,number>();
     const accepts=facetMatcher(q,id=>this.item(id)??undefined);
     const items=(q.parent&&!parent||q.within&&!within||q.related&&!related)?[]:[...this.records.keys()].flatMap(id=>{
-      const item=this.item(id)!;if(item.kind==='PATH_SEGMENT'||item.details.routeHistory)return [];
+      const item=this.item(id)!;if(item.details.routeHistory)return [];
+      if(item.kind==='PATH_SEGMENT'&&(!item.geometry||(!q.q&&q.kind!=='PATH_SEGMENT')))return [];
       if(q.browse&&item.context&&isMachinePlace(item)||q.placeUnknown&&!placeNotKnown(item))return [];
       if(search){const rank=search(item,`${item.description} ${this.records.get(id)!.climb?.locationHint?.description??''} ${facilitySearchText(this.records.get(id)!.facility)}`);
         if(rank===null)return [];ranks.set(id,rank);}
@@ -634,7 +658,10 @@ export class ClimbingExplorerIndex{
     // because it shares a broad region with the selected place.
     for(const r of this.records.values()){
       if(r.kind==='PARKING'&&r.sectorIds.some(id=>selected.has(id)))selected.add(r.id);
-      if(r.kind==='APPROACH'&&r.sectorId&&selected.has(r.sectorId)){selected.add(r.id);if(r.parkingId)selected.add(r.parkingId);}
+      if(r.kind==='APPROACH'&&r.sectorId&&(selected.has(r.sectorId)||selected.has(r.id))){
+        selected.add(r.id);if(r.parkingId)selected.add(r.parkingId);
+        for(const id of [...r.segmentIds,...r.rockIds??[]])if(this.records.has(id))selected.add(id);
+      }
     }
     for(const id of [...selected])for(const p of this.item(id)?.path??[])selected.add(p.id);
     return [...selected].sort();

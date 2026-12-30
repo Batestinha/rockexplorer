@@ -1,3 +1,4 @@
+import {reversedLeg} from './walk-state.js';
 import {z} from 'zod';
 import {CONTAINER_DEFINITIONS} from './container-definitions.js';
 import {DiscoveryOriginSchema} from './discovery-provenance.js';
@@ -491,7 +492,12 @@ export function assertClimbingGraph(records:readonly ClimbingRecord[]):void{
     }
     if(record.kind==='APPROACH'){
       // The walk as drawn (2.4.6): the same geometry the terminal planner cuts and the presentation draws.
-      const lines=record.segmentIds.map(id=>{const segment=byId.get(id)!;return segmentWalk(segment)??segment.line!.coordinates;});
+      const lines=record.segmentIds.map(id=>{
+        const segment=byId.get(id)!,line=segmentWalk(segment)??segment.line!.coordinates;
+        if(!reversedLeg(record,id))return line;
+        if(segment.pathSections||!segment.spatial.evidenceIds.includes('direction:BOTH'))throw Error('Invalid reversed segment');
+        return line.slice().reverse();
+      });
       if(!continuousTerminalLine(lines,record.approachTerminal))throw Error('Approach segments must form a continuous ordered path');
     }
   }

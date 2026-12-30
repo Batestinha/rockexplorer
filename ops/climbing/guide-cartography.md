@@ -81,3 +81,19 @@ For an active AREA or REGION without a nonarchived AREA or SECTOR child, use one
 ```
 
 This scope cannot change membership, walks or another record. An existing child branch requires the normal sector anchor. Refresh the target, parent, assessment and request on conflict. Never use an unrelated sector.
+
+### Walking status and arrivals
+
+Use the walkingNetwork AMEND envelope above. Include status OPEN, CLOSED, WITHHELD or UNKNOWN on each new value and supply horizontalUncertaintyMetres. Keep stage separate. Choose basis documented, inferred or field-verified for each observation. A trace comparison cannot establish any of these decisions. Keep public restrictions and verified written directions in placeAccess. A status of WITHHELD disables instructions. All geometry in this protocol remains public, so omit sensitive coordinates.
+
+For PATH_SEGMENT also supply direction FORWARD or BOTH relative to the compared line. A reverse traversal uses reverse true on a BOTH reference. Use shared true only for an existing compared leg in another sector under the same parent with the same active original. Omit false flags. Reuse UUIDs and current before revisions. A shared leg stays in its original orientation. To change one use independently, create a separately compared replacement and change that walk's references.
+
+For APPROACH add journey. Choose scope COMPLETE, PARTIAL or UNKNOWN, start PARKING, TRAILHEAD, GAP or UNKNOWN, and end DESTINATION, GAP or UNKNOWN. Supply exact longitude and latitude pairs in from and to. The first vertex is the trailhead when chosen. Only PARKING takes a parking reference. COMPLETE requires a known start and DESTINATION. Use one ordered continuous walk per alternative or fragment. Stop at each gap and start a separate partial record on the far side. A sector owns a fragment even when the fragment ends short. The separate CLIMBING_APPROACH_ROCKS reader gate must be active before a formation can be named. If preview reports the gate is off, leave that decision pending. Do not substitute a sector arrival. With the gate active, for a reached formation include destinations, an array of 1–32 current BOULDER or CLIFF references in the anchor sector. Retain all existing links. Omit destinations for a sector arrival or a gap.
+
+Synthetic APPROACH value for a gap follows. Replace all identifiers, coordinates, revisions, names and evidence with independently verified decisions.
+
+```json
+{"sectorRevision":8,"kind":"APPROACH","name":"Example","description":"Only the recorded part is shown.","stage":"SCOUTED","basis":"documented","precision":"APPROXIMATE","horizontalUncertaintyMetres":25,"status":"UNKNOWN","parking":null,"segments":[{"id":"11111111-1111-4111-8111-111111111111","revision":4,"reverse":true}],"journey":{"scope":"PARTIAL","start":"TRAILHEAD","end":"GAP","from":[10,22],"to":[10,20]}}
+```
+
+Check projection.rows[].geography for spatial.evidenceIds, line, sectorId, parkingId, segmentIds and any rockIds. Compare joined coordinates against each leg in traversal order. After the signed receipt check the owner revision with rock record, then inspect Explorer details.journey and view.walks where available and verify each app and saved guide. Older walkingNetwork packets without status remain evidence only. Instructions require a continuous complete walk, field-verified OPEN decisions for the walk, legs and linked parking, and no blocking closure or withholding. UNVERIFIED legs carry the trace without turns. Legacy derived scores can remain in raw revision history. The compatibility geometry editor lists partial and reversed walks as unmapped.

@@ -1788,7 +1788,7 @@ const spatialSubject=s=>s==='cartography'||s==='walkingNetwork'
 // sometimes starting after revision one. Require a contiguous history, the
 // sealed backfill or a recognised owner mutation, and the actual field delta.
 export const spatialSQL=fieldHistorySQL(['spatial','line','pathSections','traceComparisons','segmentIds',
-  'parkingId','name','description','approachTerminal'],['spatial'])
+  'parkingId','rockIds','name','description','approachTerminal'],['spatial'])
 function fieldHistorySQL(fields,migration){
   const quote=k=>"'"+k+"'"
   return `WITH wanted AS (
@@ -2233,6 +2233,21 @@ function geographyAmendment(graph,p,core,histories){
       if(r)assert(stage===r.stage,'Unrelated stage change')
       else assert(['SCOUTED','DEVELOPMENT_STARTED','DEVELOPMENT_ADVANCED'].includes(stage),'Missing active stage')
       const common={...base,name,description,stage}
+      const {status,direction,journey}=value
+      if(status!==undefined){
+        assert(['OPEN','UNKNOWN','CLOSED','WITHHELD'].includes(status),'Invalid access status')
+        assert(horizontalUncertaintyMetres!==null,'Specify walking uncertainty')
+        common.status=status
+        evidenceIds.push('access:'+status)
+      }else assert(!r?.spatial.evidenceIds.some(k=>k.startsWith('access:')),'Retain explicit walking status')
+      if(r){
+        assert(!state.createdByHuman&&!r.generated&&!state.beforeArchiveStage&&!state.corrections.sources,
+          'Protected walking record')
+        const matches=s=>s.sourceId===p.sourceId&&s.guide===p.guide
+        assert(r.sources.some(matches)&&state.contributions.some(c=>!c.withdrawn&&!c.unverified&&!c.markedReview&&
+          c.fields.sources.some(matches))&&(!r.spatial.evidenceIds.includes('rockingest:walk:v1')||
+          r.spatial.evidenceIds.includes(p.original)),'Missing active walking source')
+      }
       if(!r||r.name!==name)patch.name=name
       if(!r||r.description!==description)patch.description=description
       evidenceIds.push('sector:'+sectorId)
@@ -2242,6 +2257,11 @@ function geographyAmendment(graph,p,core,histories){
         spatial.point=point
       }else if(kind==='PATH_SEGMENT'){
         const {line,proofSha256,graphSha256}=value
+        if(direction!==undefined){
+          assert(status&&['FORWARD','BOTH'].includes(direction),'Use FORWARD or BOTH')
+          common.direction=direction
+          evidenceIds.push('direction:'+direction)
+        }else assert(!status,'Specify segment direction')
         assert.deepEqual(value,{...common,line,proofSha256,graphSha256})
         assert(!r||r.spatial.evidenceIds.includes('sector:'+sectorId)&&r.spatial.evidenceIds.includes('rockingest:walk:v1'),
           'Create a new segment to replace shared source geometry')
@@ -2251,6 +2271,37 @@ function geographyAmendment(graph,p,core,histories){
       }else{
         const {parking,segments}=value
         assert(kind==='APPROACH'&&(!r||r.sectorId===sectorId),'Outside the walking sector')
+        if(journey!==undefined){
+          const {scope,start,end,from,to}=journey
+          assert.deepEqual(journey,{scope,start,end,from,to})
+          assert(status&&['COMPLETE','PARTIAL','UNKNOWN'].includes(scope)&&
+            ['PARKING','TRAILHEAD','GAP','UNKNOWN'].includes(start)&&['DESTINATION','GAP','UNKNOWN'].includes(end)&&
+            (start==='PARKING')===(parking!==null),'Invalid walking scope or endpoint type')
+          assert(scope!=='COMPLETE'||end==='DESTINATION'&&['PARKING','TRAILHEAD'].includes(start),
+            'A complete walk requires a known start and destination')
+          assert(!r?.approachTerminal?.extensionId&&!r?.approachTerminal?.adoptedIds?.length,
+            'Preserve existing terminal links')
+          if(value.destinations!==undefined){
+            const refs=value.destinations
+            assert(Array.isArray(refs)&&refs.length&&refs.length<=32&&end==='DESTINATION','Expected named destinations')
+            patch.rockIds=refs.map(ref=>{
+              const {id,revision}=ref
+              assert.deepEqual(ref,{id,revision})
+              const target=available(graph.get(id))
+              assert(uuid(id)&&target.revision===revision&&target.parentId===sectorId&&
+                ['BOULDER','CLIFF'].includes(target.kind),'Stale or unrelated destination')
+              return id
+            })
+            assert(!r?.rockIds?.length||r.rockIds.every(id=>patch.rockIds.includes(id)),'Preserve existing destinations')
+            common.destinations=refs
+          }else assert(!r?.rockIds?.length,'Bind existing destinations')
+          common.journey=journey
+          evidenceIds.push('scope:'+scope,'start:'+start,'end:'+end)
+          for(const ref of segments){
+            if(ref.reverse===true)evidenceIds.push('reverse:'+ref.id)
+            if(ref.shared===true)evidenceIds.push('shared:'+ref.id)
+          }
+        }else assert(!status,'Specify walking scope and endpoints')
         assert.deepEqual(value,{...common,parking,segments})
         assert(Array.isArray(segments)&&segments.length&&new Set(segments.map(s=>s.id)).size===segments.length,'Expected an ordered walk')
         patch.parkingId=parking?.id??null
@@ -2271,6 +2322,7 @@ function geographyAmendment(graph,p,core,histories){
       if(kind==='APPROACH'&&next.derivations){
         delete next.derivations.approachTerminal
         delete next.derivations.approachMetrics
+        delete next.derivations.approachPreference
       }
       if(kind==='PARKING'&&next.derivations)delete next.derivations.parkingRoad
     }
@@ -2278,7 +2330,8 @@ function geographyAmendment(graph,p,core,histories){
     for(const [k,v] of Object.entries(patch))assert.deepEqual(next.record[k],v,'Owner changed '+k)
     if(r){
       const ignored=new Set(['revision','verification','sourceResolution',...Object.keys(patch),
-        ...(kind==='APPROACH'?['approachTerminal','approachMetrics']:kind==='PARKING'?['parkingRoad','parkingEstimate']:[])])
+        ...(kind==='APPROACH'?['approachTerminal','approachMetrics',...(r.approachPreference?.basis&&
+          r.approachPreference.basis!=='SOURCE_STATED'&&!state.corrections.approachPreference?['approachPreference']:[])]:kind==='PARKING'?['parkingRoad','parkingEstimate']:[])])
       const rest=x=>Object.fromEntries(Object.entries(x).filter(([k])=>!ignored.has(k)))
       assert.deepEqual(rest(next.record),rest(r),'Unexpected change outside spatial amendment')
     }
@@ -2300,13 +2353,27 @@ function geographyAmendment(graph,p,core,histories){
         assert(lot.sectorIds.includes(sectorId)&&lot.spatial.point,'Unlinked parking')
         end=lot.spatial.point.coordinates
       }
-      for(const ref of v.segments){
-        const path=resolve(ref,'PATH_SEGMENT')
-        assert(path.spatial.evidenceIds.includes('rockingest:walk:v1')&&path.spatial.evidenceIds.includes('sector:'+sectorId)&&
-          path.spatial.evidenceIds.some(k=>k.startsWith('valhalla:')),'Expected a compared sector segment')
-        if(end)assert.deepEqual(path.line.coordinates[0],end,'Disconnected walk')
-        end=path.line.coordinates.at(-1)
+      for(const [i,ref] of v.segments.entries()){
+        const {id,revision,reverse,shared}=ref
+        assert.deepEqual(ref,{id,revision,...(v.journey&&reverse===true?{reverse}:{}),...(v.journey&&shared===true?{shared}:{})})
+        const path=resolve({id,revision},'PATH_SEGMENT'),e=path.spatial.evidenceIds
+        assert(e.includes('rockingest:walk:v1')&&e.some(k=>k.startsWith('valhalla:'))&&
+          (shared?!changes.has(id)&&!e.includes('sector:'+sectorId):e.includes('sector:'+sectorId)),
+          'Expected a compared segment and explicit sharing across sectors')
+        if(shared||v.journey){
+          const s=changes.get(id)??graph.get(id)
+          const matches=x=>x.sourceId===p.sourceId&&x.guide===p.guide
+          assert(!path.pathSections&&e.includes(p.original)&&!s.corrections.sources&&path.sources.some(matches)&&
+            s.contributions.some(c=>!c.withdrawn&&!c.unverified&&!c.markedReview&&c.fields.sources.some(matches)),
+            'Unresolved segment source')
+        }
+        assert(!reverse||e.includes('direction:BOTH'),'Reverse travel requires a bidirectional segment')
+        const points=path.line.coordinates,first=points.at(reverse?-1:0)
+        if(!i&&v.journey)assert.deepEqual(first,v.journey.from,'Changed start')
+        if(end)assert.deepEqual(first,end,'Disconnected walk')
+        end=points.at(reverse?0:-1)
       }
+      if(v.journey)assert.deepEqual(end,v.journey.to,'Changed endpoint')
     }
     // Editing a shared edge must include every existing dependent walk, even
     // if its references did not change. Check the full graph again under lock.
@@ -2843,6 +2910,10 @@ async function run(){
       return
     }
     const grant=await authorize(p,hash)
+    if(p.plan.subject==='walkingNetwork'&&p.edits.some(e=>e.value.destinations)){
+      const {applyApproachRocks}=await import('../services/climbing-api/dist/approach-rocks-gate.js')
+      assert(applyApproachRocks(process.env),'Formation destination reader gate is off')
+    }
     const tree=p.plan.subject==='placeTree'
     let ids=p.plan.actions.map(a=>a.recordId).sort()
     // Ordinary amendments preserve IDs, aliases and live ledger references.

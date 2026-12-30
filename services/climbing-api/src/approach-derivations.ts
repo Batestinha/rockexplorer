@@ -1,6 +1,7 @@
 import {createHash} from 'node:crypto';
 import {approachLength,type ApproachCoordinate} from '../../../dist/climbing/approach-network.js';
 import {approachPresentation} from '../../../dist/climbing/access-presentation.js';
+import {reviewedWalk} from '../../../dist/climbing/walk-state.js';
 import {APPROACH_TERMINAL_FREE_METRES} from '../../../dist/climbing/approach-terminal.js';
 import {approachElevationPoints,approachElevationSummary,approachSteepnessStars,approachExposure,approachSafetyStars,toblerSeconds,
   EXPOSURE_BESIDE_METRES} from '../../../dist/climbing/approach-metrics.js';
@@ -104,7 +105,7 @@ export async function planApproachDerivations(graph:ReadonlyMap<string,RecordSta
   const where=(s:RecordState)=>{const p=approachPresentation(s.record,records)?.coordinates[0];if(!p)return '';
     const n=4096,x=Math.floor((p[0]+180)/360*n),r=p[1]*Math.PI/180,y=Math.floor((1-Math.log(Math.tan(r)+1/Math.cos(r))/Math.PI)/2*n);
     return `${String(x).padStart(4,'0')}:${String(y).padStart(4,'0')}`;};
-  const order=[...graph.values()].filter(s=>s.record.kind==='APPROACH').map(s=>{let key='';try{key=where(s);}catch{}return {s,key};})
+  const order=[...graph.values()].filter(s=>s.record.kind==='APPROACH'&&!reviewedWalk(s.record)).map(s=>{let key='';try{key=where(s);}catch{}return {s,key};})
     .sort((a,b)=>a.key.localeCompare(b.key)||a.s.record.id.localeCompare(b.s.record.id)).map(({s})=>s);
   for(const state of order){
     const r=state.record;if(!active(state)||r.kind!=='APPROACH'||!r.sectorId||!active(graph.get(r.sectorId)))continue;

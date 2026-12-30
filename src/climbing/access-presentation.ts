@@ -1,4 +1,5 @@
 import type {ClimbingRecord} from './model.js';
+import {reversedLeg,reviewedWalk} from './walk-state.js';
 import {approachLength,joinApproachCoordinates,sameApproachPosition,type ApproachCoordinate,type ApproachSection} from './approach-network.js';
 import {continuousTerminalLine,terminalAuthoredLines,terminalLine,type ApproachTerminal} from './approach-terminal.js';
 
@@ -136,10 +137,12 @@ export function approachPresentation(record:ClimbingRecord,records:ReadonlyMap<s
   for(const id of record.segmentIds){
     const segment=records.get(id);
     if(!segment||segment.kind!=='PATH_SEGMENT'||segment.stage==='ARCHIVED'||!segment.line)return null;
-    parts.push(segment.pathSections??[{mode:'FREE',coordinates:segment.line.coordinates}]);
+    const reverse=reversedLeg(record,id);
+    if(reverse&&(segment.pathSections||!segment.spatial.evidenceIds.includes('direction:BOTH')))return null;
+    parts.push(segment.pathSections??[{mode:'FREE',coordinates:reverse?segment.line.coordinates.slice().reverse():segment.line.coordinates}]);
   }
   const kinds=record.segmentIds.map(id=>connectorKind(records.get(id)!));
-  return presentApproachSections(parts,record.approachTerminal,kinds.some(Boolean)?kinds:undefined)??null;
+  return presentApproachSections(parts,reviewedWalk(record)?null:record.approachTerminal,kinds.some(Boolean)?kinds:undefined)??null;
 }
 
 export function approachGeometry(record:ClimbingRecord,records:ReadonlyMap<string,ClimbingRecord>){

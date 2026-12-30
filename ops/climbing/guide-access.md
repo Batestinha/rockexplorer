@@ -1,5 +1,7 @@
 # Signed place access amendments
 
+For parking, trailheads, path membership, alternatives and arrival geometry use the signed walkingNetwork operation in /library/guide-cartography.md. Keep the restrictions and written navigation decisions below separate.
+
 Use the current published sector UUID as the anchor. One signed request can amend that sector, its immediate parent AREA, or both. The resident chooses the statements and verifies the source. Refresh current public records, parent identity, rules, description and revisions before preparing the packet. Use one authenticated original per transaction. Keep the existing source UUID and guide identity for that original. The owner retains prior revisions, source contributions, media and the complete request including the assessment, original digest and grant.
 
 Send `rock preview` one JSON object. The placeholders below describe types and are not values to submit.

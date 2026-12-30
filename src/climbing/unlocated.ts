@@ -23,6 +23,7 @@ export function recordUnlocated(id:string,records:ReadonlyMap<string,ClimbingRec
     const r=records.get(recordId);if(!r||seen.has(recordId))return false;seen.add(recordId);
     let result:boolean;
     if(r.stage==='ARCHIVED')result=false;
+    else if(r.kind==='PATH_SEGMENT')result=Boolean(r.line?.coordinates.length);
     else if(isClimb(r.kind)){
       result=stated(r);
       // Up the parents to the first rock (a pitch sits on its route, the route on its rock).
@@ -30,7 +31,8 @@ export function recordUnlocated(id:string,records:ReadonlyMap<string,ClimbingRec
         if(ROCKS.has(parent.kind)){result=parent.stage!=='ARCHIVED'&&own(parent);break;}
         if(!isClimb(parent.kind))break;
       }
-    }else if(CONTAINERS.has(r.kind))result=own(r)||(children.get(recordId)??[]).some(child=>placed(child,seen));
+    }else if(CONTAINERS.has(r.kind))result=own(r)||(children.get(recordId)??[]).some(child=>
+      !['PATH_SEGMENT','PARKING','APPROACH'].includes(records.get(child)?.kind??'')&&placed(child,seen));
     else result=own(r);
     memo.set(recordId,!result);return result;
   };

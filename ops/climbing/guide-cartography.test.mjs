@@ -8,6 +8,9 @@ import {assertImportedBoundaries} from '../../dist/climbing/imported-boundaries.
 import {packet,revise,checkTrace,spatialSQL} from './guide-revision.mjs'
 import {sectorOutlines} from '../../services/climbing-api/dist/sector-outlines.js'
 import {planApproachTerminals} from '../../services/climbing-api/dist/approach-terminals.js'
+import {planApproachDerivations} from '../../services/climbing-api/dist/approach-derivations.js'
+import {ClimbingExplorerIndex,setRecordViewLocation} from '../../dist/climbing/explorer.js'
+import {projectAccess} from '../../dist/climbing/access-projection.js'
 
 const sha=x=>createHash('sha256').update(x).digest('hex')
 const digest=x=>sha(core.canonicalValue(x))
@@ -168,6 +171,106 @@ test('proof substitution, broken lines, missing legs and stale references fail',
   assert.throws(()=>revise(graph,network(parking,path,{...route,parking:{id:lot,revision:1}}),core,histories),/Stale/)
 })
 
+const open={basis:'field-verified',status:'OPEN'}
+const journey={scope:'PARTIAL',start:'PARKING',end:'GAP',from:[10,20],to:[10,22]}
+const fragment={...route,...open,journey}
+const sharedPath={...path,...open,direction:'BOTH'}
+const compared=()=>new Map([...graph,...revise(graph,network({...parking,...open},sharedPath,fragment),core,histories)])
+function viewer(g){
+  setRecordViewLocation(true)
+  return new ClimbingExplorerIndex([...g.values()].map(s=>({...s,updatedAt:'2026-01-01T00:00:00Z'})),new Map(),'1')
+}
+test('signed arrival scope survives independent rendering, closures and offline selection',async()=>{
+  const all=compared(),index=viewer(all),result=index.item(walk)
+  assert.deepEqual(result.geometry,line)
+  assert.equal(result.details.journey.scope,'PARTIAL')
+  assert.equal(result.details.preferred,false)
+  assert.deepEqual(result.view.walks[walk].legs.map(l=>l.instruction),['UNVERIFIED'])
+  assert.equal(index.item(edge).view.located,true)
+  assert(index.page({kind:'PATH_SEGMENT',q:'Walk'}).items.some(v=>v.id===edge))
+  const saved=index.snapshot({within:sectorId}).items
+  for(const id of [walk,lot,edge])assert.deepEqual(saved.find(s=>s.id===id).geometry,index.item(id).geometry)
+  assert.equal((await planApproachDerivations(all,undefined)).changed.size,0)
+  const old=all.get(walk).record
+  old.approachPreference={preferred:true,basis:'SINGLE_CANDIDATE',revision:1,tier:null}
+  old.approachMetrics={safetyStars:2}
+  const projected=viewer(all).item(walk)
+  assert.equal(projected.view.record.approachMetrics,undefined)
+  assert.equal(projected.view.record.approachPreference,undefined)
+  assert.equal(old.approachMetrics.safetyStars,2)
+  assert(!projected.details.characteristics.some(x=>x.key==='APPROACH_SAFETY'))
+})
+test('shared reverse traversal is explicit and never reverses the underlying source',()=>{
+  const all=compared(),alt=uid()
+  const back={...fragment,parking:null,segments:[{id:edge,revision:1,reverse:true,shared:true}],
+    journey:{scope:'COMPLETE',start:'TRAILHEAD',end:'DESTINATION',from:journey.to,to:journey.from}}
+  const add=(g,v)=>revise(g,make('walkingNetwork',[[alt,v,0]],other),core,histories)
+  const ready=new Map([...all,...add(all,back)])
+  assertClimbingGraph([...ready.values()].map(s=>s.record))
+  const item=viewer(ready).item(alt)
+  assert.equal(item.details.journey.navigation,true)
+  assert.deepEqual(item.geometry.coordinates,line.coordinates.slice().reverse())
+  assert.deepEqual(ready.get(edge).record.line,line)
+  assert.equal(viewer(ready).item(walk).details.journey.navigation,false)
+  assert.doesNotThrow(()=>projectAccess([...ready.values()].map(s=>s.record)))
+  for(const mutate of [v=>delete v.segments[0].shared,v=>v.segments[0].revision++,v=>v.journey.to=[10,20.1],
+    v=>v.journey.end='GAP',v=>delete v.segments[0].reverse]){
+    const copy=structuredClone(back);mutate(copy);assert.throws(()=>add(all,copy))
+  }
+  const oneWay=structuredClone(all)
+  oneWay.get(edge).record.spatial.evidenceIds=oneWay.get(edge).record.spatial.evidenceIds.filter(k=>k!=='direction:BOTH')
+  assert.throws(()=>add(oneWay,back),/bidirectional/)
+  for(const id of [sectorId,other,area,edge]){
+    const blocked=structuredClone(ready)
+    blocked.get(id).record.information={schemaVersion:1,accessRules:[{id:'restriction',sourceId,evidenceIds:[sha(id)],text:'Fixture',kind:'CLOSURE'}]}
+    const closed=viewer(blocked).item(alt)
+    assert.equal(closed.details.journey.navigation,false)
+    assert.equal(closed.view.walks[alt].legs[0].instruction,'UNVERIFIED')
+  }
+  all.get(edge).reviewHold=true
+  assert.throws(()=>add(all,back),/hold/)
+})
+test('named arrivals preserve the junction, destination scope and other alternatives',()=>{
+  const all=structuredClone(compared()),second=uid(),side=uid(),arrival=uid(),otherRock=uid()
+  all.set(...state(otherRock,'CLIFF',sectorId,'Other'))
+  const run=(start,revision=1,status='OPEN')=>{
+    const proof=sha('second'),coords=[start,[10,23]]
+    const evidence=new Map(histories).set(proof,{...row,request:{trace:coords},proof_sha256:proof})
+    const leg={...sharedPath,status,direction:'FORWARD',proofSha256:proof,line:{...line,coordinates:coords}}
+    const via={...fragment,parking:{id:lot,revision:1},segments:[{id:edge,revision:1},{id:second,revision:0}],
+      destinations:[{id:rock,revision}],journey:{...journey,scope:'COMPLETE',end:'DESTINATION',to:coords[1]}}
+    const alternate={...fragment,segments:[{id:second,revision:0}],parking:null,
+      journey:{scope:'PARTIAL',start:'GAP',end:'DESTINATION',from:start,to:coords[1]}}
+    const changes=revise(all,make('walkingNetwork',[[arrival,via,0],[second,leg,0],[side,alternate,0]]),core,evidence)
+    return viewer(new Map([...all,...changes]))
+  }
+  const index=run([10,22])
+  assert.equal(index.item(arrival).details.journey.navigation,true)
+  assert.equal(index.item(side).details.journey.navigation,false)
+  assert.deepEqual(index.item(arrival).view.record.rockIds,[rock])
+  assert(index.item(rock).view.walks[arrival])
+  assert(!index.item(otherRock).view.walks[arrival])
+  assert.deepEqual(index.item(arrival).geometry.coordinates,[...line.coordinates,[10,23]])
+  assert.throws(()=>run([10,22.001]),/Disconnected/)
+  assert.throws(()=>run([10,22],2),/destination/)
+  for(const status of ['UNKNOWN','CLOSED','WITHHELD']){
+    const blocked=run([10,22],1,status)
+    assert.equal(blocked.item(arrival).details.journey.navigation,false)
+    assert.equal(blocked.item(rock).view.walks[arrival].legs[0].instruction,'UNVERIFIED')
+  }
+  all.get(rock).pendingCorrections={}
+  assert.throws(()=>run([10,22]),/hold/)
+})
+test('changed endpoints, hidden shared dependants, human edits and stale references block',()=>{
+  const g=compared()
+  const reviseWalk=(v=fragment)=>revise(g,make('walkingNetwork',[[walk,{...v,parking:{id:lot,revision:1},segments:[{id:edge,revision:1}]}]]),core,histories)
+  assert.equal(reviseWalk().get(walk).record.revision,2)
+  assert.throws(()=>reviseWalk({...fragment,journey:{...journey,to:[10,21]}}),/endpoint/)
+  assert.throws(()=>revise(g,make('walkingNetwork',[[edge,sharedPath]]),core,histories),/affected/)
+  g.get(walk).corrections.segmentIds=[edge]
+  assert.throws(()=>reviseWalk(),/Human or unresolved/)
+})
+
 test('the owner persists, reconciles and reads back the precise decision and walk without extra edits',
   {skip:!process.env.CLIMBING_TEST_DATABASE_URL},async()=>{
     const url=new URL(process.env.CLIMBING_TEST_DATABASE_URL)
@@ -251,6 +354,12 @@ test('the owner persists, reconciles and reads back the precise decision and wal
         const packets=[pos,{...pos,point:null,footprint},unknown].map((v,i)=>self(v,i+1,isolated,parent))
         packets.push(make('cartography',[[plain,{...pos,kind:'AREA'}]],child),
           make('cartography',[[child,{...pos,kind:'SECTOR',precision:'SKETCH'}]],child))
+        const arrival=uid()
+        packets.push(make('walkingNetwork',[[arrival,{...fragment,sectorRevision:(await visible(sectorId)).revision,
+          parking:{id:lot,revision:(await visible(lot)).revision},segments:[{id:edge,revision:(await visible(edge)).revision}]},0]]))
+        packets.push(make('walkingNetwork',[[uid(),{...fragment,sectorRevision:(await visible(sectorId)).revision,
+          parking:null,segments:[{id:edge,revision:(await visible(edge)).revision}],
+          journey:{...journey,start:'GAP',end:'DESTINATION'},destinations:[{id:rock,revision:(await visible(rock)).revision}]},0]]))
         await signedCartography(db,store,url,packets)
         assert.equal((await reconcileOutlines(db)).bumped,0)
         assert.equal((await visible(isolated)).spatial.point,null)

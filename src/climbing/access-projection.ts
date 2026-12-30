@@ -8,6 +8,7 @@ import {approachSectorArrival,pointReachesSector} from '../map/approach-clip.js'
 import {UnmappedAccessSchema} from './access-notes.js';
 import {approachGeometry,shownPreferred} from './access-presentation.js';
 import {fieldVerification} from './unverified.js';
+import {reversedLeg,reviewedWalk,walkingState} from './walk-state.js';
 
 export const accessGroupId=(record:ClimbingRecord)=>record.access?.groupId??record.id;
 const currentMetadata=(r:ClimbingRecord)=>r.access?.basisRevision===r.revision?r.access:undefined;
@@ -24,6 +25,9 @@ export function projectAccess(records:readonly ClimbingRecord[],includeArchived=
   // canonical records remain in explorer/workspace evidence, but have no
   // complete path for the geometry editor to resolve yet.
   for(const record of records)if(record.kind==='APPROACH'&&record.segmentIds.length&&(includeArchived||record.stage!=='ARCHIVED')){
+    // The compatibility geometry editor has no partial or reverse traversal
+    // contract. Preserve such records in its unmapped list and Explorer.
+    if(!walkingState(record,all).navigation||record.segmentIds.some(id=>reversedLeg(record,id)))continue;
     const id=accessGroupId(record),group=groups.get(id)??[];group.push(record);groups.set(id,group);
   }
   // A generic canonical correction can change one path's name or parking.
@@ -65,7 +69,7 @@ export function projectAccess(records:readonly ClimbingRecord[],includeArchived=
         const resolved=resolveApproachPathV3({segments},{segmentIds:r.segmentIds,terminal:r.approachTerminal}),sector=r.sectorId?all.get(r.sectorId):undefined;
         const shape=sector?.spatial.footprint,final=resolved.coordinates.at(-1)!,bound=Boolean(shape&&pointReachesSector(shape,final));
         const sectorBindings=sector?[{sectorId:sector.id,geometryRevision:sector.revision,
-          coordinate:shape&&bound?approachSectorArrival(shape,resolved.coordinates)?.coordinate??final:final,status:bound?'BOUND':'NEEDS_REVIEW'}]:meta?.sectorBindings;
+          coordinate:shape&&bound&&!reviewedWalk(r)?approachSectorArrival(shape,resolved.coordinates)?.coordinate??final:final,status:bound?'BOUND':'NEEDS_REVIEW'}]:meta?.sectorBindings;
         return {pathId:r.id,segmentIds:r.segmentIds,notes:r.description,geometryRevision,
           notesRevision:meta?.notesRevision??r.revision,characteristicsRevision:meta?.characteristicsRevision??r.revision,
           ...resolved,
@@ -90,7 +94,8 @@ export function projectAccess(records:readonly ClimbingRecord[],includeArchived=
       ...(r.stage==='ARCHIVED'&&r.access?.retiredAt?{tombstonedAt:r.access.retiredAt}:{})}));
   const active=records.filter(r=>includeArchived||r.stage!=='ARCHIVED');
   const mappedPaths=new Set(approaches.flatMap(a=>a.paths.map(p=>p.pathId)));
-  const description=(r:ClimbingRecord)=>({id:r.id,name:r.name,notes:r.description,sources:r.sources,...(r.obsolete?{obsolete:r.obsolete}:{}),
+  const description=(r:ClimbingRecord)=>({id:r.id,name:r.name,notes:r.description,
+    sources:r.sources.map(({sourceId,subjectId})=>({sourceId,subjectId})),...(r.obsolete?{obsolete:r.obsolete}:{}),
     ...(r.verification?{verification:r.verification}:{})});
   const unmapped=UnmappedAccessSchema.parse({
     parkings:active.filter(r=>r.kind==='PARKING'&&!r.spatial.point).map(r=>({...description(r),placeIds:[...new Set([...r.sectorIds,...(r.parentId?[r.parentId]:[])])]})),

@@ -24,8 +24,9 @@ export async function signedCartography(db,store,url,packets){
     res.setHeader('x-topomare-grant-signature',sign(null,body,privateKey).toString('base64'))
     res.end(body)
   })
-  const run=async(mode,seal='')=>JSON.parse((await promisify(execFile)(process.execPath,['ops/guide-revision.mjs'],
-    {timeout:30000,env:{GUIDE_ACTION:mode,GUIDE_REHEARSAL_SHA256:seal}})).stdout)
+  const testGate={CLIMBING_APPROACH_ROCKS:'on:readers-checked:isolated-synthetic'}
+  const run=async(mode,seal='',env={})=>JSON.parse((await promisify(execFile)(process.execPath,['ops/guide-revision.mjs'],
+    {timeout:30000,env:{...env,GUIDE_ACTION:mode,GUIDE_REHEARSAL_SHA256:seal}})).stdout)
   const snapshot=async()=>(await db.query('SELECT state FROM climbing.records ORDER BY id')).rows.map(x=>x.state)
   await new Promise(resolve=>server.listen('/authority/verify.sock',resolve))
   try{
@@ -33,8 +34,11 @@ export async function signedCartography(db,store,url,packets){
       const {scope,request,operation,importer,original,plan}=p
       const {recordId:id,revision}=plan.actions[0]
       const before=await snapshot(),history=(await db.query(spatialSQL,[[id]])).rows
-      const projection=JSON.parse(execFileSync(process.execPath,['/proof/project.mjs'],{
+      const named=!!p.edits[0].value.destinations,env=named?testGate:{}
+      const project=env=>JSON.parse(execFileSync(process.execPath,['/proof/project.mjs'],{env,
         input:canonicalValue([[p],before,false,[],{[id]:history}])}))
+      if(named)assert.throws(()=>project({}),/Formation destination reader gate is off/)
+      const projection=project(env)
       const [row]=projection.rows
       assert.equal(row.id,id)
       assert.equal(row.revision,revision+1)
@@ -44,11 +48,12 @@ export async function signedCartography(db,store,url,packets){
         expires:Math.floor(Date.now()/1000)+180,manifest:digest(p)}
       await assert.rejects(run('rehearse-machine'))
       grant.sector=plan.sectorId
-      const preview=await run('rehearse-machine')
+      if(named)await assert.rejects(run('rehearse-machine'),/Formation destination reader gate is off/)
+      const preview=await run('rehearse-machine','',env)
       assert.deepEqual(await snapshot(),before)
-      await assert.rejects(run('publish-machine','0'.repeat(64)))
+      await assert.rejects(run('publish-machine','0'.repeat(64),env))
       assert.deepEqual(await snapshot(),before)
-      await run('publish-machine',preview.after)
+      await run('publish-machine',preview.after,env)
       grant=undefined
       assert.deepEqual((await run('lookup')).actions,plan.actions)
       const after=await snapshot()
@@ -57,6 +62,20 @@ export async function signedCartography(db,store,url,packets){
       const stored=after.find(s=>s.record.id===id)
       assert.equal(digest(stored),row.after)
       assert.deepEqual(stored.record.spatial,row.geography.spatial)
+      if(plan.subject==='walkingNetwork'){
+        const index=await store.explorer(['PUBLIC']),item=index.item(id)
+        assert.deepEqual(stored.record.segmentIds,row.geography.segmentIds)
+        assert.equal(stored.record.parkingId,row.geography.parkingId)
+        if(p.edits[0].value.destinations){
+          assert.deepEqual(row.geography.rockIds,p.edits[0].value.destinations.map(d=>d.id))
+          assert.deepEqual(stored.record.rockIds,row.geography.rockIds)
+        }
+        assert.equal(item.details.journey.scope,'PARTIAL')
+        assert.equal(item.view.walks[id].legs[0].instruction,'UNVERIFIED')
+        assert.deepEqual(index.snapshot({within:plan.sectorId}).items.find(v=>v.id===id).geometry,item.geometry)
+        console.log('PASS signed walking preview, failed seal, commit, receipt, public and offline readback')
+        continue
+      }
       assert.deepEqual(stored.record.spatial.evidenceIds,
         ['rockingest:cartography:v1','basis:'+p.edits[0].value.basis,p.edits[0].assessment,original])
       const index=await store.explorer(['PUBLIC']),item=index.item(id)

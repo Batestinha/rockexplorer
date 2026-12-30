@@ -366,7 +366,8 @@ export function resolveRecordState(state:RecordState):ClimbingRecord{
   // (adopted), follow the authored segments: the extension is always the last. A producer-classified (imported) approach
   // takes the owner's end too (user 2026-11-19: approaches end on the sector's border as it changes); without an owner
   // derivation it keeps whatever end its producer stated.
-  if(fields.kind==='APPROACH'&&state.corrections.spatial?.evidenceIds.includes('rockingest:walk:v1')){
+  const residentWalk=fields.kind==='APPROACH'&&fields.spatial.evidenceIds.includes('rockingest:walk:v1');
+  if(residentWalk){
     delete fields.approachTerminal;
   }else if(fields.kind==='APPROACH'&&state.derivations?.approachTerminal){
     const terminal=state.derivations.approachTerminal,owned=new Set([...terminal.adoptedIds??[],...terminal.extensionId?[terminal.extensionId]:[]]);
@@ -379,12 +380,12 @@ export function resolveRecordState(state:RecordState):ClimbingRecord{
     fields.segmentIds=fits?[...walk,...terminal.extensionId?[terminal.extensionId]:[]]:walk;
   }else if(!fields.approachClassification)delete fields.approachTerminal;
   // Approach derivations (2026-11-19): the terrain metrics are the owner's alone.
-  if(fields.kind==='APPROACH'&&state.derivations?.approachMetrics)fields.approachMetrics=state.derivations.approachMetrics;else delete fields.approachMetrics;
+  if(!residentWalk&&fields.kind==='APPROACH'&&state.derivations?.approachMetrics)fields.approachMetrics=state.derivations.approachMetrics;else delete fields.approachMetrics;
   // The owner's derived preference stands in for a producer ranking (never a statement), a missing value, its own earlier
   // derivation, or a correction that chooses nothing ({preferred:false, tier:null}, which Rockdev's editor saves with an
   // approach). A person's real choice, a source-stated one and a legacy value people set stay as they are.
   const corrected=state.corrections.approachPreference,chosen=Boolean(corrected&&(corrected.preferred||corrected.tier!==null));
-  if(fields.kind==='APPROACH'&&state.derivations?.approachPreference&&!chosen){
+  if(!residentWalk&&fields.kind==='APPROACH'&&state.derivations?.approachPreference&&!chosen){
     const ranking=stated?.approachPreference!==undefined&&stated.approachClassification?.preference.policy!=='SOURCE_STATED';
     const replaceable=!fields.approachPreference||corrected!==undefined||Boolean(fields.approachPreference.basis&&fields.approachPreference.basis!=='SOURCE_STATED');
     if(ranking||replaceable)fields.approachPreference=state.derivations.approachPreference;
