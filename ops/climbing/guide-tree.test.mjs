@@ -233,7 +233,7 @@ test('locating an existing area can retain a withheld partial walk over a new le
   const journey={scope:'PARTIAL',start:'GAP',end:'GAP',from:line.coordinates[0],to:line.coordinates.at(-1)}
   const plan=segment=>make([[area,{mode:'locate',kind:'AREA',geometry}],
     [edge,{...common,kind:'PATH_SEGMENT',line,proofSha256,graphSha256,direction:'FORWARD'},0],
-    [walk,{...common,kind:'APPROACH',parking:null,segments:[segment],journey},0]])
+    [walk,{...common,kind:'APPROACH',parking:null,segments:[segment],journey,toward:[ref(rock)]},0]])
   const project=p=>projectTree(graph,p,core,histories)
   assert.throws(()=>project(plan(ref(edge,1))),/Stale walking reference/)
   assert.throws(()=>project(plan(ref(lot))),/Wrong walking reference/)
@@ -253,6 +253,9 @@ test('locating an existing area can retain a withheld partial walk over a new le
   assert.equal(approach.sectorId,sectorId)
   assert.equal(approach.parkingId,null)
   assert.deepEqual(approach.segmentIds,[edge])
+  assert(approach.spatial.evidenceIds.includes('toward:'+rock+':1'))
+  const next=new Map(graph).set(edge,result.get(edge)).set(walk,result.get(walk))
+  assert.throws(()=>projectTree(next,make([move(rock,'BOULDER',ref(other))],dest),core),/partial destination/)
   for(const key of ['access:WITHHELD','scope:PARTIAL','start:GAP','end:GAP'])assert(approach.spatial.evidenceIds.includes(key))
 })
 test('unreviewed or explicit unknown, multipolygon, protected and tampered geometry',()=>{

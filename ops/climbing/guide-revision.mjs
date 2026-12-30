@@ -2174,6 +2174,18 @@ export function projectTree(graph,p,core,histories=new Map()){
     for(const [id,next] of network){changes.set(id,next);located.add(id)}
   }
   for(const a of actions)assert(changes.has(a.recordId),'Empty tree decision')
+  // Non-arrivals are not rockIds. A tree move must not strand their
+  // public links or automatically redirect a partial trace to another site.
+  for(const {record:r} of new Map([...graph,...changes]).values()){
+    if(r.stage==='ARCHIVED'||r.kind!=='APPROACH'||!r.spatial.evidenceIds.includes('rockingest:walk:v1'))continue
+    for(const key of r.spatial.evidenceIds)if(key.startsWith('toward:')){
+      const id=key.split(':')[1]
+      if(!changes.has(id)&&!changes.has(r.id)&&!changes.has(r.sectorId))continue
+      const target=current(id)
+      assert(target&&target.stage!=='ARCHIVED'&&target.parentId===r.sectorId,
+        'Review partial destination before changing membership of walk '+r.id)
+    }
+  }
   // Archival without a successor never cascades. Check the resulting graph,
   // including new containers, shared parking and a walk in this transaction.
   if(retired.size)for(const {record:r} of new Map([...graph,...changes]).values()){
@@ -2333,6 +2345,14 @@ function geographyAmendment(graph,p,core,histories){
     for(const {record:r} of graph.values())if(r.parentId===sectorId&&r.stage!=='ARCHIVED')
       assert(!['AREA','SECTOR'].includes(r.kind),'Use an active child branch')
   }
+  function comparedSegment(s){
+    const path=available(s),matches=x=>x.sourceId===p.sourceId&&x.guide===p.guide
+    assert(path.kind==='PATH_SEGMENT'&&path.parentId===parent.id&&!path.pathSections&&
+      path.spatial.evidenceIds.includes(p.original)&&!s.corrections.sources&&path.sources.some(matches)&&
+      s.contributions.some(c=>!c.withdrawn&&!c.unverified&&!c.markedReview&&c.fields.sources.some(matches)),
+      'Unresolved segment source')
+    return path
+  }
   const changes=new Map()
   for(const [i,a] of actions.entries()){
     const item=p.edits[i],{assessment,value}=item,id=a.recordId,state=graph.get(id)
@@ -2398,6 +2418,34 @@ function geographyAmendment(graph,p,core,histories){
           common.direction=direction
           evidenceIds.push('direction:'+direction)
         }else assert(!status,'Specify segment direction')
+        // Cut a new edge from a pinned, immutable sequence. Existing walks
+        // continue to reference the full edge until separately reviewed.
+        const previous=r?.spatial.evidenceIds.find(x=>x.startsWith('split:'))
+        if(value.splitFrom!==undefined){
+          const {id:source,revision,first,last}=value.splitFrom
+          assert.deepEqual(value.splitFrom,{id:source,revision,first,last})
+          assert(!r&&status&&uuid(source)&&!actions.some(a=>a.recordId===source),'Use a new edge and an unchanged split source')
+          const state=graph.get(source),original=comparedSegment(state),tags=original.spatial.evidenceIds
+          assert(original.revision===revision&&!state.createdByHuman&&!original.generated&&!original.spatial.measurement&&
+            tags.includes('rockingest:walk:v1')&&tags.includes('sector:'+sectorId)&&tags.some(x=>x.startsWith('valhalla:')),
+            'Stale or unrelated split source')
+          // Older compared edges predate both fields. The new assessment
+          // supplies them explicitly, never by inferring travel from vertex order.
+          const permits=(key,test)=>tags.filter(t=>t.startsWith(key+':')).every(t=>test(t.slice(key.length+1)))
+          assert(permits('direction',old=>old===direction||direction==='FORWARD'&&old==='BOTH'),
+            'Preserve split direction')
+          assert(permits('access',old=>old===status||old==='OPEN'||old==='UNKNOWN'&&
+            ['CLOSED','WITHHELD'].includes(status)),'Preserve split restrictions')
+          const points=original.line.coordinates
+          assert(Number.isSafeInteger(first)&&Number.isSafeInteger(last)&&first>=0&&first<last&&last<points.length&&
+            last-first+1<points.length,'Expected an inclusive proper vertex interval')
+          assert.deepEqual(line.coordinates,points.slice(first,last+1),'Changed split vertices')
+          common.splitFrom=value.splitFrom
+          evidenceIds.push(['split',source,revision,first,last].join(':'))
+        }else if(previous){
+          assert.deepEqual(line,r.line,'A split retains the original vertices')
+          evidenceIds.push(previous)
+        }
         assert.deepEqual(value,{...common,line,proofSha256,graphSha256})
         assert(!r||r.spatial.evidenceIds.includes('sector:'+sectorId)&&r.spatial.evidenceIds.includes('rockingest:walk:v1'),
           'Create a new segment to replace shared source geometry')
@@ -2407,6 +2455,21 @@ function geographyAmendment(graph,p,core,histories){
       }else{
         const {parking,segments}=value
         assert(kind==='APPROACH'&&(!r||r.sectorId===sectorId),'Outside the walking sector')
+        if(value.toward!==undefined){
+          const refs=value.toward
+          assert(journey?.scope==='PARTIAL'&&journey.end==='GAP'&&value.destinations===undefined&&
+            Array.isArray(refs)&&refs.length&&refs.length<=32&&new Set(refs.map(r=>r.id)).size===refs.length,
+            'Use distinct partial targets with a remaining gap')
+          for(const ref of refs){
+            const {id,revision}=ref
+            assert.deepEqual(ref,{id,revision})
+            const target=available(graph.get(id))
+            assert(uuid(id)&&target.revision===revision&&target.parentId===sectorId&&
+              ['BOULDER','CLIFF'].includes(target.kind),'Stale or unrelated partial target')
+            evidenceIds.push('toward:'+id+':'+revision)
+          }
+          common.toward=refs
+        }else assert(!r?.spatial.evidenceIds.some(k=>k.startsWith('toward:')),'Bind existing partial targets')
         if(journey!==undefined){
           const {scope,start,end,from,to}=journey
           assert.deepEqual(journey,{scope,start,end,from,to})
@@ -2515,13 +2578,7 @@ function geographyAmendment(graph,p,core,histories){
         assert(e.includes('rockingest:walk:v1')&&e.some(k=>k.startsWith('valhalla:'))&&
           (shared?!changes.has(id)&&!e.includes('sector:'+sectorId):e.includes('sector:'+sectorId)),
           'Expected a compared segment and explicit sharing across sectors')
-        if(shared||v.journey){
-          const s=changes.get(id)??graph.get(id)
-          const matches=x=>x.sourceId===p.sourceId&&x.guide===p.guide
-          assert(!path.pathSections&&e.includes(p.original)&&!s.corrections.sources&&path.sources.some(matches)&&
-            s.contributions.some(c=>!c.withdrawn&&!c.unverified&&!c.markedReview&&c.fields.sources.some(matches)),
-            'Unresolved segment source')
-        }
+        if(shared||v.journey)comparedSegment(changes.get(id)??graph.get(id))
         assert(!reverse||e.includes('direction:BOTH'),'Reverse travel requires a bidirectional segment')
         const points=path.line.coordinates,first=points.at(reverse?-1:0)
         if(!i&&v.journey)assert.deepEqual(first,v.journey.from,'Changed start')

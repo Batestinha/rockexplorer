@@ -129,3 +129,24 @@ Verify projection.rows[].geography.spatial, parentId, the signed receipt's carto
 ## A standalone compared leg
 
 A walkingNetwork AMEND can contain just one PATH_SEGMENT action with a fresh ID, revision 0 and decision enrich. Include the reviewed exact line, proofSha256, graphSha256, sectorRevision, name, description, active stage, basis, precision, horizontalUncertaintyMetres, status and direction. Omit parking, journey, segments and destinations. Check projection.rows[].geography.line vertex by vertex. Comparison coverage and matching do not establish completeness or permission. A collision, invalid identity response, missing source proof or changed trace stops the request. Reconcile the exact ticket and receipt before preparing any further request.
+
+### One line, several intended destinations
+
+Use walkingNetwork AMEND. Reuse an entire compared PATH_SEGMENT by id and current revision. On a sibling sector under the same parent include "shared":true on that segment reference. Use "reverse":true only on a BOTH leg. Keep the same guide, source and original. Leave the parking reference null for an unknown start and use GAP or UNKNOWN as appropriate. Reusing an edge does not establish a parking link.
+
+For a junction at an existing vertex, create a fresh PATH_SEGMENT in the source sector with revision 0 and decision enrich. Add this field to its ordinary value, replacing the example values with reviewed ones.
+
+    "splitFrom":{"id":"<original edge UUID>","revision":4,"first":0,"last":5}
+
+Use a proper contiguous subset, zero-based and inclusive. Supply the original ordered vertices unchanged as line.coordinates and obtain an independent comparison for exactly those vertices. Supply explicit direction, status, uncertainty and assessment even for older compared edges that lack those fields. Preserve existing restrictions. The full source edge and all existing users stay in place. Adjacent pieces can share the junction vertex. No interpolation or connector is added. Pin the resulting edge revision when sharing it in another sector. A cross-sector packet sequence has separate commits. Check each receipt before continuing.
+
+For a partial link add these fields to the APPROACH value in the intended sector. Replace placeholders with exact reviewed records and coordinates.
+
+    "segments":[{"id":"<shared edge UUID>","revision":1,"shared":true}],
+    "parking":null,
+    "journey":{"scope":"PARTIAL","start":"GAP","end":"GAP","from":["<longitude>","<latitude>"],"to":["<longitude>","<latitude>"]},
+    "toward":[{"id":"<formation UUID>","revision":3}]
+
+Use numbers in the coordinate pairs. Bind one to 32 distinct active BOULDER or CLIFF records of this sector. Supply horizontalUncertaintyMetres, status, basis and description including remaining gaps. Never combine toward with destinations. These references identify intended formations beyond the endpoint. They grant no arrival, turns, permission or onward geometry. Rebind the targets explicitly when correcting this walk.
+
+Inspect projection.rows[].geography.spatial.evidenceIds for split:<edge>:<revision>:<first>:<last> or toward:<formation>:<revision>, scope:PARTIAL and end:GAP. Compare line, parkingId, segmentIds and evidence against independent owner readback. Verify the gap on the walk and intended formation, absence on unrelated formations, and absence of directions in both readers and saved views. Reconcile any unfinished delivery before further work.

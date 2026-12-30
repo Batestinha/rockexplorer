@@ -1,0 +1,17 @@
+--- a/authorize.py
++++ b/authorize.py
+@@ -508,8 +508,14 @@
+         if p['plan']['subject']=='walkingNetwork':
+             for e in p['edits']:
+                 v=e['value']
++                if v['kind']=='PATH_SEGMENT' and 'splitFrom' in v:
++                    ids.add(str(uuid.UUID(v['splitFrom']['id'])))
+                 if v['kind']=='APPROACH':
+                     ids.update(r['id'] for r in v['segments'])
++                    if 'toward' in v:
++                        refs=v['toward']
++                        check(type(refs) is list and 1<=len(refs)<=32,'Expected scoped partial target references')
++                        ids.update(str(uuid.UUID(ref['id'])) for ref in refs)
+                     if 'destinations' in v:
+                         dest=v['destinations']
+                         check(type(dest) is list and 1<=len(dest)<=32,'Expected scoped destination references')

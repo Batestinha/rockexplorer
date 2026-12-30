@@ -347,6 +347,57 @@ test('shared reverse traversal is explicit and never reverses the underlying sou
   all.get(edge).reviewHold=true
   assert.throws(()=>add(all,back),/hold/)
 })
+test('a pinned split serves a sibling partial walk without moving the original or recording arrival',()=>{
+  const all=structuredClone(compared()),part=uid(),alt=uid(),target=uid(),another=uid()
+  all.set(...state(target,'CLIFF',other,'A'))
+  all.set(...state(another,'BOULDER',other,'B'))
+  const proof=sha('prefix'),coords=line.coordinates.slice(0,2)
+  const evidence=new Map(histories).set(proof,{...row,request:{trace:coords},proof_sha256:proof})
+  const splitFrom={id:edge,revision:1,first:0,last:1}
+  const leg={...sharedPath,line:{...line,coordinates:coords},proofSha256:proof,splitFrom}
+  const split=(v,g=all)=>revise(g,make('walkingNetwork',[[part,v,0]]),core,evidence)
+  const legacy=new Map([...graph,...revise(graph,network(),core,histories)])
+  assert(split({...leg,status:'UNKNOWN',direction:'FORWARD'},legacy).has(part))
+  assert.throws(()=>split({...path,splitFrom,line:leg.line,proofSha256:proof},legacy))
+  const before=structuredClone(all),ready=new Map([...all,...split(leg)])
+  assert.deepEqual(all,before)
+  assert(ready.get(part).record.spatial.evidenceIds.includes('split:'+edge+':1:0:1'))
+  const toward=[target,another].map(id=>({id,revision:1}))
+  const via={...fragment,toward,parking:null,segments:[{id:part,revision:1,shared:true}],
+    journey:{...journey,start:'TRAILHEAD',to:coords[1]}}
+  const add=(v,g=ready)=>revise(g,make('walkingNetwork',[[alt,v,0]],other),core,evidence)
+  const published=new Map([...ready,...add(via)])
+  assertClimbingGraph([...published.values()].map(s=>s.record))
+  const index=viewer(published),item=index.item(alt)
+  assert.equal(item.details.journey.navigation,false)
+  assert.deepEqual(item.geometry.coordinates,coords)
+  assert.deepEqual(index.item(walk).geometry,line)
+  assert(!item.view.record.rockIds?.length)
+  for(const id of [target,another]){
+    const tag='toward:'+id+':1'
+    assert(item.view.record.spatial.evidenceIds.includes(tag))
+    assert(index.item(id).view.access.some(r=>r.id===alt&&r.spatial.evidenceIds.includes(tag)))
+    assert(index.snapshot({within:other}).items.find(x=>x.id===alt).view.record.spatial.evidenceIds.includes(tag))
+  }
+  for(const mutate of [v=>v.splitFrom.revision++,v=>v.splitFrom.last++,v=>v.splitFrom.first++,
+    v=>v.line.coordinates.reverse(),v=>v.proofSha256=proofSha256,v=>v.splitFrom.last=1.5]){
+    const copy=structuredClone(leg);mutate(copy);assert.throws(()=>split(copy))
+  }
+  for(const [a,b] of [['access:OPEN','access:CLOSED'],['direction:BOTH','direction:FORWARD']]){
+    const blocked=structuredClone(all),e=blocked.get(edge).record.spatial
+    e.evidenceIds=e.evidenceIds.map(t=>t===a?b:t)
+    assert.throws(()=>split(leg,blocked),/Preserve split/)
+  }
+  for(const mutate of [v=>v.toward[0].revision++,v=>v.toward[0].id=rock,v=>v.toward.push(v.toward[0]),
+    v=>v.destinations=toward,v=>v.journey.end='DESTINATION',v=>v.journey.to=journey.to,
+    v=>v.journey.scope='COMPLETE',v=>delete v.segments[0].shared]){
+    const copy=structuredClone(via);mutate(copy);assert.throws(()=>add(copy))
+  }
+  ready.get(target).reviewHold=true
+  assert.throws(()=>add(via),/hold/)
+  all.get(edge).reviewHold=true
+  assert.throws(()=>split(leg),/hold/)
+})
 test('named arrivals preserve the junction, destination scope and other alternatives',()=>{
   const all=structuredClone(compared()),second=uid(),side=uid(),arrival=uid(),otherRock=uid()
   all.set(...state(otherRock,'CLIFF',sectorId,'Other'))
@@ -516,6 +567,13 @@ test('the owner persists, reconciles and reads back the precise decision and wal
           VALUES($1,$2,$3,'INSIDE',$4,'{"status":"MATCHED"}','[]',now(),now()+interval '1 day')`,
           [proofSha256,sourceId,row.request,graphSha256])
         packets.push(make('walkingNetwork',[[leg,legValue,0]]))
+        const part=uid(),prefix=line.coordinates.slice(0,2),prefixProof=sha('prefix')
+        await db.query(`INSERT INTO climbing.approach_evidence_receipts(proof_sha256,source_id,request,
+          coverage,graph_sha256,trace,authored_sections,issued_at,expires_at)
+          VALUES($1,$2,$3,'INSIDE',$4,'{"status":"MATCHED"}','[]',now(),now()+interval '1 day')`,
+          [prefixProof,sourceId,{trace:prefix},graphSha256])
+        packets.push(make('walkingNetwork',[[part,{...legValue,proofSha256:prefixProof,line:{...line,coordinates:prefix},
+          splitFrom:{id:leg,revision:1,first:0,last:1}},0]]))
         const {id,s,value,proof}=originalClimb()
         await db.query('INSERT INTO climbing.records(id,revision,state) VALUES($1,1,$2)',[id,s])
         await db.query("INSERT INTO climbing.changes(record_id,revision,state,operation,actor,mutation_id,decision_id) VALUES($1,1,$2,'CLIMB_DELIVERY','service:rockingest',$3,$4)",[id,s,uid(),uid()])
@@ -538,8 +596,8 @@ test('the owner persists, reconciles and reads back the precise decision and wal
           releasePoint.edits[0].assessment,releasePoint.original]}
         packets.push(releasePoint,amend([[id,{...value,previous,placement:'INDEPENDENT',
           basis:'documented',point,precision:'APPROXIMATE',horizontalUncertaintyMetres:22},2]]))
-        packets.push(make('walkingNetwork',[[arrival,{...fragment,sectorRevision:(await visible(sectorId)).revision,
-          parking:{id:lot,revision:(await visible(lot)).revision},segments:[{id:edge,revision:(await visible(edge)).revision}]},0]]))
+        packets.push(make('walkingNetwork',[[arrival,{...fragment,toward:[{id:rock,revision:(await visible(rock)).revision}],sectorRevision:(await visible(sectorId)).revision,
+          journey:{...journey,to:prefix[1]},parking:{id:lot,revision:(await visible(lot)).revision},segments:[{id:part,revision:1}]},0]]))
         packets.push(make('walkingNetwork',[[uid(),{...fragment,sectorRevision:(await visible(sectorId)).revision,
           parking:null,segments:[{id:edge,revision:(await visible(edge)).revision}],
           journey:{...journey,start:'GAP',end:'DESTINATION'},destinations:[{id:rock,revision:(await visible(rock)).revision}]},0]]))

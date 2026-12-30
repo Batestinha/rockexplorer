@@ -125,8 +125,20 @@ export async function signedCartography(db,store,url,packets){
           assert.deepEqual(stored.record.segmentIds,[])
           assert(stored.record.spatial.evidenceIds.includes('access:UNKNOWN'))
           assert.deepEqual(index.snapshot({kind:v.kind}).items.find(x=>x.id===id).geometry,v.line)
+          if(v.splitFrom){
+            const {id:source,revision,first,last}=v.splitFrom
+            assert(stored.record.spatial.evidenceIds.includes(['split',source,revision,first,last].join(':')))
+            assert.deepEqual(after.find(s=>s.record.id===source),before.find(s=>s.record.id===source))
+            console.log('PASS signed split and unchanged source')
+          }
           console.log('PASS signed standalone leg without parking or invented journey')
           continue
+        }
+        if(v.toward){
+          for(const ref of v.toward)assert(stored.record.spatial.evidenceIds.includes('toward:'+ref.id+':'+ref.revision))
+          assert(!stored.record.rockIds?.length)
+          assert.equal(item.details.journey.navigation,false)
+          console.log('PASS signed gap targets retained without arrival')
         }
         if(p.edits[0].value.destinations){
           assert.deepEqual(row.geography.rockIds,p.edits[0].value.destinations.map(d=>d.id))
