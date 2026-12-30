@@ -10,8 +10,24 @@ const actor='service:rockexplorer:guide-trace'
 const pool=new pg.Pool({connectionString:read('/run/secrets/api-database-url','utf8').trim(),max:2,
   options:'-c statement_timeout=32000 -c lock_timeout=3000 -c jit=off'})
 const store=new ClimbingStore(pool)
+const input=JSON.parse(read(0,'utf8'))
+const {action,cursor,batch}=input
+const packets=batch??[input]
+if(batch!==undefined){
+  assert.ok(['rehearse','apply','verify'].includes(action))
+  assert.ok(Array.isArray(batch)&&batch.length>0&&batch.length<=4)
+  const occupied=new Set()
+  for(const {source} of packets){
+    const members=new Set([source.parent,...source.climbs.flatMap(l=>[l.id,l.parent??source.parent])])
+    for(const k of members){
+      assert.ok(!occupied.has(k),'overlapping publication subjects')
+      occupied.add(k)
+    }
+  }
+}
 const c=await pool.connect()
-const {action,cursor,source,edition,expected}=JSON.parse(read(0,'utf8'))
+let graph
+const checks=[]
 const writable=new Set(['apply','rehearse']).has(action)
 const snapshot=async ids=>(await c.query('SELECT id,state FROM climbing.records WHERE id=ANY($1::text[])',[ids])).rows
 const publicRecord=s=>s.record.visibility==='PUBLIC'&&s.record.stage!=='ARCHIVED'&&s.record.review!=='PENDING'&&
@@ -41,7 +57,7 @@ async function inventory(){
     compare:r.media.some(v=>v.status==='READY'&&v.provider==='CATALOG'&&v.preparation&&!v.documentaryPhoto)})))}
 }
 
-async function run(){
+async function run({source,edition,expected}){
   if(action==='scan')return inventory()
   const {parent,climbs,photo,asset,origin}=source
   const ids=climbs.map(m=>m.id)
@@ -157,44 +173,58 @@ async function run(){
   const request={operation:'PUBLISH_OWNER_TRACE',edition,parents,before,after}
   const seal=hash(request)
   const response={mutation,seal,parents,revisions:[...changed.values()].map(s=>s.record.revision)}
-  if(!writable)return response
+  const writer={id:actor,decisionId:'guide-trace:'+seal,scope:['PUBLIC']}
+  if(!writable){
+    // Catch unreadable references before taking the graph-wide write lock.
+    await store.authorizeWrite(c,writer,[...changed.values()].map(s=>s.record))
+    return response
+  }
   assert.equal(expected,seal)
-  const graph=await store.loadGraph(c)
+  graph??=await store.loadGraph(c)
   for(const [i,key] of parents.entries())assert.equal(hash(graph.get(key)),before[i])
-  await store.persistGraph(c,{id:actor,decisionId:'guide-trace:'+seal,scope:['PUBLIC']},mutation,graph,changed,new Map(),'MEDIA')
+  await store.persistGraph(c,writer,mutation,graph,changed,new Map(),'MEDIA')
   assert.deepEqual([...changed.keys()],parents)
-  graph.clear()
+  for(const [key,state] of changed)graph.set(key,state)
   await c.query('INSERT INTO climbing.mutations(actor,mutation_id,request_sha256,response,request) VALUES($1,$2,$3,$4,$5)',
     [actor,mutation,seal,JSON.stringify(response),JSON.stringify(request)])
   const saved=new Map((await snapshot(parents)).map(r=>[r.id,r.state]))
   for(const [i,key] of parents.entries())assert.equal(hash(RecordStateSchema.parse(saved.get(key))),after[i])
   const changes=(await c.query('SELECT record_id FROM climbing.changes WHERE mutation_id=$1',[mutation])).rows
   assert.deepEqual(changes.map(r=>r.record_id).sort(),[...parents].sort())
-  // Rehearsal must prove the actual Explorer projection before COMMIT.
-  const index=await store.explorerSnapshot(c,['PUBLIC'],false,'trace')
-  for(const key of keys){
-    const page=index.item(key)
-    assert.ok(page?.details?.ownerTraces?.some(t=>t.version===mutation),'trace absent in Explorer: '+key)
-  }
+  checks.push({keys,mutation})
   return response
 }
 
 try{
   if(action==='verify'||action==='view'){
     const index=await store.explorer(['PUBLIC'])
-    const pages=[...new Set([source.parent,...source.climbs.map(l=>l.parent??source.parent),...source.climbs.map(l=>l.id)])].map(k=>{
-      const item=index.item(k),trace=edition.trace
-      assert.ok(item?.details?.ownerTraces?.some(t=>t.version===trace.version&&t.clean===trace.clean&&t.original===trace.original))
-      assert.ok([trace.clean,trace.original].every(h=>item.media.some(m=>m.sha256===h&&m.status==='READY')))
-      return action==='view'?item:{id:k,revision:item.revision}
+    const results=packets.map(({source,edition})=>{
+      const pages=[...new Set([source.parent,...source.climbs.map(l=>l.parent??source.parent),...source.climbs.map(l=>l.id)])].map(k=>{
+        const item=index.item(k),trace=edition.trace
+        assert.ok(item?.details?.ownerTraces?.some(t=>t.version===trace.version&&t.clean===trace.clean&&t.original===trace.original))
+        assert.ok([trace.clean,trace.original].every(h=>item.media.some(m=>m.sha256===h&&m.status==='READY')))
+        return action==='view'?item:{id:k,revision:item.revision}
+      })
+      return {version:edition.trace.version,pages}
     })
-    console.log(JSON.stringify({version:edition.trace.version,pages}))
+    console.log(JSON.stringify(batch?results:results[0]))
   }else{
     await c.query(writable?'BEGIN':'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY')
     if(writable)await c.query("SELECT pg_advisory_xact_lock(hashtextextended('climbing:write',0))")
-    const result=await run()
+    const results=[]
+    for(const packet of packets)results.push(await run(packet))
+    if(writable){
+      assert.equal(checks.length,packets.length,'unexpected replay during publication')
+      graph.clear()
+      // One final projection must contain every approved trace before COMMIT.
+      const index=await store.explorerSnapshot(c,['PUBLIC'],false,'trace')
+      for(const {keys,mutation} of checks)for(const key of keys){
+        const page=index.item(key)
+        assert.ok(page?.details?.ownerTraces?.some(t=>t.version===mutation),'trace absent in Explorer: '+key)
+      }
+    }
     await c.query(action==='apply'?'COMMIT':'ROLLBACK')
-    console.log(JSON.stringify(result))
+    console.log(JSON.stringify(batch?results:results[0]))
   }
 }catch(e){
   await c.query('ROLLBACK').catch(()=>{})

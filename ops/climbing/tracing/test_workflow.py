@@ -8,6 +8,13 @@ from unittest.mock import patch
 import workflow as w
 
 
+class Capacity(unittest.TestCase):
+    def test_headroom(self):
+        for mb,limit in [(2800,2),(3200,3),(3700,4),(16000,4)]:
+            with patch.object(Path,'read_bytes',return_value=w.encode(dict(availableMiB=mb)).encode()):
+                self.assertEqual(w.visual_capacity(),limit)
+
+
 class Workflow(unittest.TestCase):
     def setUp(self):
         tmp=tempfile.TemporaryDirectory()
@@ -23,7 +30,7 @@ class Workflow(unittest.TestCase):
         self.committed=False
         self.actions=[]
         self.page=dict(through=3,ids=['p'],rows=[self.row])
-        for obj,value in [('STATE',self.state),('ROOT',self.state),('invoke',self.invoke),('release_lock',lambda:(self.state/'lock').open('a')),('ensure_runtimes',lambda **_:None)]:
+        for obj,value in [('STATE',self.state),('ROOT',self.state),('REVIEWERS',2),('visual_capacity',lambda:w.REVIEWERS),('invoke',self.invoke),('release_lock',lambda:(self.state/'lock').open('a')),('ensure_runtimes',lambda **_:None)]:
             p=patch.object(w,obj,value)
             p.start()
             self.addCleanup(p.stop)
@@ -43,6 +50,73 @@ class Workflow(unittest.TestCase):
             raise OSError('lost acknowledgement')
         if action=='lookup':return dict(committed=self.committed)
         return {}
+
+    def publication_jobs(self):
+        for i in range(1,6):
+            name=str(i)
+            row={**self.row,'id':name,'sha':w.sha(name.encode()),'members':[name],'parent':'rock'+name}
+            self.page['rows'].append(row)
+            self.page['ids'].append(name)
+        w.scan(self.db)
+        jobs=self.db.execute('select * from job order by key').fetchall()
+        for job in jobs:
+            w.advance(self.db,job['key'],'ready')
+            root=self.state/job['key']
+            root.mkdir()
+            w.write(root/'approved.json',dict(asset=dict(sha256=w.sha(b'clean'))))
+            w.write(root/'edition.json',dict(receipt={},trace=dict(version=job['photo'])))
+        return self.db.execute('select * from job order by key').fetchall()
+
+    def test_publication_coalesces_disjoint_subjects_and_checks_each_receipt(self):
+        jobs=self.publication_jobs()
+        group=w.publication_group(self.db,jobs[0],{jobs[1]['photo']})
+        self.assertEqual(len(group['companions']),3)
+        self.assertNotIn(jobs[1],group['companions'])
+        actions=[]
+        def invoke(role,**data):
+            action=data.get('action')
+            if 'batch' in data:
+                batch=data['batch']
+                actions.append((action,len(batch)))
+                if action=='verify':
+                    return [dict(version=p['edition']['trace']['version']) for p in batch]
+                for packet in batch:
+                    self.assertEqual(packet['expected'],'same')
+                if action=='apply':
+                    self.committed=True
+                return [dict(seal='same') for p in batch]
+            return self.invoke(role,**data)
+        with patch.object(w,'invoke',invoke):
+            w.process(self.db,group,False)
+        self.assertEqual(actions,[('rehearse',4),('apply',4),('verify',4)])
+        self.assertEqual(self.actions.count('lookup'),8)
+        self.assertEqual(w.summary(self.db)['counts'],{'verified':4,'ready':2})
+        for row in [group,*group['companions']]:
+            self.assertTrue((self.state/row['key']/'verified.json').exists())
+
+    def test_lost_batch_ack_never_reapplies_the_primary(self):
+        jobs=self.publication_jobs()
+        group=w.publication_group(self.db,jobs[0],set())
+        def invoke(role,**data):
+            if 'batch' in data:
+                if data['action']=='rehearse':
+                    return [dict(seal='same') for p in data['batch']]
+                self.committed=True
+                raise RuntimeError('lost response')
+            return self.invoke(role,**data)
+        with patch.object(w,'invoke',invoke):
+            w.process(self.db,group,False)
+        self.assertNotIn('apply',self.actions)
+        self.assertEqual(w.summary(self.db)['counts'],{'verified':1,'ready':5})
+
+    def test_no_batch_shares_a_parent_or_bypasses_owner_scope(self):
+        for job in self.enqueue(3):
+            w.advance(self.db,job['key'],'ready')
+        first=w.select_job(self.db,w.PUBLICATION)
+        self.assertIs(w.publication_group(self.db,first,set()),first)
+        with patch.object(w,'publish',side_effect=RuntimeError('owner: Error: Record unavailable')):
+            w.process(self.db,first,False)
+        self.assertEqual(w.summary(self.db)['counts'],{'waiting-owner':1,'ready':2})
 
     def test_priority_is_not_authority(self):
         second={**self.row,'sha':w.sha(b'other'),'id':'q','members':['q'],'compare':True}
@@ -256,14 +330,14 @@ class Workflow(unittest.TestCase):
         memo=json.loads(state.read_bytes())
         del memo['plan']  # pre-upgrade deferral
         w.write(state,memo)
-        self.db.execute('pragma user_version=3')
+        self.db.execute('pragma user_version=4')
         with patch.object(w,'invoke',wraps=self.invoke) as calls:
             w.tick(self.db)
             w.tick(self.db)
         requests=[c for c in calls.call_args_list if c.args==('vision',)]
         self.assertEqual(len(requests),1)
         self.assertEqual(len(requests[0].kwargs['images']),4)
-        self.assertIn('textureFrom',requests[0].kwargs['prompt'])
+        self.assertIn('feather',requests[0].kwargs['prompt'])
         self.assertIn('edge damage',requests[0].kwargs['prompt'])
         self.assertEqual(w.summary(self.db)['counts'],{'deferred':1})
         self.assertNotIn('apply',self.actions)

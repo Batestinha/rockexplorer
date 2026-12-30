@@ -66,12 +66,17 @@ def prepare(image, plan):
             x,y,r,b=cv.boundingRect(region)
             if not (type(dx) is int and type(dy) is int and 0<=x+dx<=w-r and 0<=y+dy<=h-b):
                 raise ValueError('copy offset leaves original')
-            clones.append((x,y,r,b,dx,dy,texture,region[y:y+b,x:x+r].copy()))
+            feather=mask.get('feather',0)
+            if type(feather) is not int or not 0<=feather<=64:
+                raise ValueError('feather must be 0 to 64 pixels')
+            clones.append((x,y,r,b,dx,dy,texture,feather,region[y:y+b,x:x+r].copy()))
+        elif 'feather' in mask:
+            raise ValueError('feather needs a clone or texture source')
         stencil |= region
     if not np.any(stencil) or np.all(stencil):
         raise ValueError('empty mask or missing background')
     base = cv.inpaint(image,stencil,3,cv.INPAINT_TELEA)
-    for x,y,r,b,dx,dy,texture,region in clones:
+    for x,y,r,b,dx,dy,texture,feather,region in clones:
         if not r or not b:
             continue
         donor=image[y+dy:y+b+dy,x+dx:x+r+dx]
@@ -81,6 +86,13 @@ def prepare(image, plan):
             # the mask boundary instead of copying a differently lit patch.
             detail=cv.subtract(donor,cv.GaussianBlur(donor,(0,0),1.6),dtype=cv.CV_16S)
             donor=cv.add(target,detail,dtype=cv.CV_8U)
+        if feather:
+            # Fade against the inpainted surface, never the printed ink.
+            # Pad tight rectangles so even solid regions have a boundary.
+            distance=cv.distanceTransform(cv.copyMakeBorder(region,1,1,1,1,cv.BORDER_CONSTANT,value=0),
+                                          cv.DIST_L2,5)[1:-1,1:-1]
+            weight=np.minimum(distance/(feather+1),1)
+            donor=cv.blendLinear(donor,target,weight,1-weight)
         cv.copyTo(donor,region,target)
     return jpeg(base),hashlib.sha256(stencil.tobytes()).hexdigest()
 

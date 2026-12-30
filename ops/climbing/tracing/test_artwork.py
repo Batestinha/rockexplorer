@@ -38,6 +38,19 @@ class Artwork(unittest.TestCase):
             with self.assertRaises(ValueError):
                 prepare(image,dict(erase=[dict(mask,**override)]))
 
+    def test_feather_blends_only_inside_mask_without_restoring_baked_ink(self):
+        image=np.zeros((100,100,3),np.uint8)
+        image[:,50:]=120
+        image[20:40,10:30]=255
+        mask=dict(points=[[10,20],[29,20],[29,39],[10,39]],width=0,copyFrom=[50,0],feather=5)
+        clean,_=prepare(image,dict(erase=[mask]))
+        result=decoded(clean)
+        self.assertAlmostEqual(float(result[30,20,0]),120,delta=4)
+        self.assertAlmostEqual(float(result[30,10,0]),20,delta=5)
+        self.assertLess(float(result[30,9,0]),5)
+        with self.assertRaises(ValueError):
+            prepare(image,dict(erase=[dict(mask,feather=-1)]))
+
     def test_badge_and_stroke_leave_grade_gap(self):
         line=dict(label='B',points=[[50,90],[50,70],[50,30],[50,10]],anchor=0,badge=[65,90],gaps=[1])
         out=decoded(preview(np.zeros((100,100,3),np.uint8),[line]))

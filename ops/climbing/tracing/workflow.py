@@ -30,9 +30,16 @@ RUNNERS={
 }
 
 
-# The two disposable model homes fit in the vision runtime together.
-# Bound peak image scratch memory by taking turns only for OpenCV work.
-REVIEWERS=2
+# Reserve room for the publisher and a single OpenCV operation. Scale
+# admissions down as host headroom falls, without interrupting active calls.
+REVIEWERS=4
+
+
+def visual_capacity():
+    available=json.loads(Path('/run/topomare/pressure-state.json').read_bytes())['availableMiB']
+    return min(REVIEWERS,2+int(available>=3200)+int(available>=3600))
+
+
 artwork_lock=threading.Lock()
 cooldown_lock=threading.Lock()
 
@@ -210,13 +217,13 @@ def scan(db):
                     source=json.loads(raw)
                     if source['parent'] in changed or any(c.get('parent') in changed for c in source['climbs']):
                         db.execute('update job set due=0,attempts=0 where key=?',(key,))
-    if version<4:
+    if version<5:
         # Only the old fourth-draw pause used exactly an hour in review.
         # Failures use exponential backoff and owner waits have their own stage.
         with db:
             if version<3:
                 db.execute("update job set due=updated where stage='review' and due-updated=3600 and due>unixepoch()")
-            # The texture transfer tool provides a new repair option for
+            # Feathered texture transfer provides a new repair option for
             # previously deferred drawings. Offer that evidence once. A
             # deferral without a drawing has nothing new to inspect.
             for row in db.execute("select key from job where live=1 and stage='deferred'").fetchall():
@@ -225,7 +232,7 @@ def scan(db):
                     memo=json.loads((root/'review.json').read_bytes())
                     if deferred_plan(root,memo):
                         db.execute("update job set due=0 where key=?",(row[0],))
-            db.execute('pragma user_version=4')
+            db.execute('pragma user_version=5')
     # Reconsider retained partial copies as soon as the worker understands
     # their bindings, without re-reading or editing any records.
     for row in db.execute("select source from job where live=1 and stage='binding-review'").fetchall():
@@ -508,8 +515,7 @@ Return just JSON {"equivalent":[1,2],"reason":"visual evidence for each extra im
     return True
 
 
-def publish(db,job,source,root):
-    key=job['key']
+def prepare_packet(source,root):
     if (ROOT/'review-only').exists():
         raise Pause('private review')
     path=root/'paired.json'
@@ -526,28 +532,59 @@ def publish(db,job,source,root):
     packet=json.loads(proof.read_bytes())
     if packet['receipt']!=invoke('catalog',action='check',source=source,asset=asset):
         raise ValueError('catalogue receipt drift')
-    args=dict(source=source,edition=packet)
-    receipt=invoke('owner',action='lookup',**args)
-    if not receipt['committed']:
+    return dict(source=source,edition=packet)
+
+
+def owner_pass(action,packets):
+    if len(packets)==1:
+        return [invoke('owner',action=action,**packets[0])]
+    results=invoke('owner',action=action,batch=packets)
+    if not isinstance(results,list) or len(results)!=len(packets):
+        raise ValueError('incomplete owner response')
+    return results
+
+
+def publish(db,job,source,root):
+    group=[(job,source,root)]
+    for peer in dict(job).get('companions',()):
+        binding=json.loads(peer['source'])
+        if digest(binding)!=peer['key']:
+            raise ValueError('source drift')
+        group.append((peer,binding,STATE/peer['key']))
+    packets=[prepare_packet(binding,path) for _,binding,path in group]
+    receipts=[invoke('owner',action='lookup',**packet) for packet in packets]
+    todo=[i for i,receipt in enumerate(receipts) if not receipt['committed']]
+    if todo:
         with release_lock():
             ensure_runtimes(busy=True)
-            preview=invoke('owner',action='preview',**args)
-            write(root/'preview.json',preview)
-            args['expected']=preview['seal']
-            if invoke('owner',action='rehearse',**args)!=preview:
+            pending=[packets[i] for i in todo]
+            previews=[]
+            for i,packet in zip(todo,pending):
+                preview=invoke('owner',action='preview',**packet)
+                write(group[i][2]/'preview.json',preview)
+                packet['expected']=preview['seal']
+                previews.append(preview)
+            if owner_pass('rehearse',pending)!=previews:
                 raise ValueError('rehearsal mismatch')
-            write(root/'rehearsal.json',preview)
-            invoke('owner',action='apply',**args)
-        receipt=invoke('owner',action='lookup',**args)
-    if not receipt['committed']:
-        raise ValueError('publication has no owner receipt')
-    write(root/'commit.json',receipt)
-    if job['stage']!='committed':
-        advance(db,key,'committed')
+            for i,preview in zip(todo,previews):
+                write(group[i][2]/'rehearsal.json',preview)
+            if owner_pass('apply',pending)!=previews:
+                raise ValueError('commit mismatch')
+        for i in todo:
+            receipts[i]=invoke('owner',action='lookup',**packets[i])
+    for (record,_,path),receipt in zip(group,receipts):
+        if not receipt['committed']:
+            raise ValueError('publication has no owner receipt')
+        write(path/'commit.json',receipt)
+        if record['stage']!='committed':
+            advance(db,record['key'],'committed')
     with release_lock():
-        result=invoke('owner',action='verify',**args)
-    write(root/'verified.json',result)
-    advance(db,key,'verified')
+        results=owner_pass('verify',packets)
+    for (record,_,path),packet,result in zip(group,packets,results):
+        if len(group)>1 and result.get('version')!=packet['edition']['trace']['version']:
+            raise ValueError('wrong public trace')
+        write(path/'verified.json',result)
+        advance(db,record['key'],'verified')
 
 
 VISUAL=('pending','review','approved','deferred','waiting-owner')
@@ -599,7 +636,19 @@ def process(db,job,private):
             if private:
                 advance(db,key,'ready')
             else:
-                publish(db,job,source,root)
+                try:
+                    publish(db,job,source,root)
+                except Pause:
+                    raise
+                except Exception as error:
+                    if not dict(job).get('companions'):
+                        raise
+                    # A declined or stale peer must never stall an unrelated
+                    # drawing. Recheck durable receipts even after a lost ACK.
+                    print('retry separately',key,str(error)[:160],flush=True)
+                    primary=dict(job)
+                    primary.pop('companions')
+                    publish(db,primary,source,root)
     except Pause:
         # Contention is shared by the whole lane. Keep ready drawings and
         # committed readbacks eligible as soon as the release lock clears.
@@ -608,7 +657,7 @@ def process(db,job,private):
         with db:
             db.execute('update job set attempts=attempts+1 where key=?',(key,))
         delay=min(86400,120*2**min(10,job['attempts']))
-        if str(error).startswith(('owner: Error: inactive formation','owner: Error: protected ',
+        if str(error).startswith(('owner: Error: Record unavailable','owner: Error: inactive formation','owner: Error: protected ',
                                   'owner: Error: stale ','owner: Error: source already published')):
             # An authority change must be observed before this can be used.
             advance(db,key,'waiting-owner',str(error).splitlines()[0],3600)
@@ -627,6 +676,32 @@ def worker(job,visual):
         return process(db,job,private=visual)
 
 
+def publication_group(db,first,excluded):
+    # Keep one writer. Share a rehearsal and projection only for independent
+    # subjects and only when work is already queued. Never wait to fill a batch.
+    def subjects(row):
+        source=json.loads(row['source'])
+        return {source['parent'],*(c['id'] for c in source['climbs']),
+                *(c.get('parent',source['parent']) for c in source['climbs'])}
+    if first['attempts']:
+        return first
+    used=subjects(first)
+    seen=set(excluded)|{first['photo']}
+    peers=[]
+    for _ in range(12):
+        peer=select_job(db,(first['stage'],),seen)
+        if not peer:
+            break
+        seen.add(peer['photo'])
+        if peer['attempts'] or used.intersection(subjects(peer)):
+            continue
+        peers.append(peer)
+        used.update(subjects(peer))
+        if len(peers)==3:
+            break
+    return dict(first,companions=peers) if peers else first
+
+
 def drain(db,stop):
     # The outer file lock gives a single dispatcher ownership of all claims.
     # Exclude the photo itself across lanes, even when a scan changes its key.
@@ -640,8 +715,9 @@ def drain(db,stop):
                 scan(db)
                 next_scan=time.monotonic()+120
             blocked=False
-            claimed={job['photo'] for job,visual in active.values()}
-            for visual,capacity,stages in ((False,1,PUBLICATION),(True,REVIEWERS,VISUAL)):
+            claimed={record['photo'] for job,_ in active.values()
+                     for record in [job,*dict(job).get('companions',())]}
+            for visual,capacity,stages in ((False,1,PUBLICATION),(True,visual_capacity(),VISUAL)):
                 if (visual and cooling_down()) or (not visual and (ROOT/'review-only').exists()):
                     continue
                 free=capacity-sum(lane==visual for job,lane in active.values())
@@ -664,8 +740,10 @@ def drain(db,stop):
                         except Pause:
                             blocked=True
                             break
+                        job=publication_group(db,job,claimed)
+                        claimed.update(p['photo'] for p in dict(job).get('companions',()))
                     claimed.add(job['photo'])
-                    print('start','visual' if visual else 'publication',job['key'],job['stage'],flush=True)
+                    print('start','visual' if visual else 'publication',job['key'],job['stage'],*(p['key'] for p in dict(job).get('companions',())),flush=True)
                     active[pool.submit(worker,job,visual)]=(job,visual)
             if not active:
                 if blocked:
