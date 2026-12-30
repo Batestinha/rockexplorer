@@ -268,6 +268,15 @@ def scan(db):
                     if deferred_plan(root,memo):
                         db.execute("update job set due=0 where key=?",(row[0],))
             db.execute('pragma user_version=5')
+    if version<6:
+        # Offer prior gallery-level refusals to the scoped owner once. Keep
+        # their stages, evidence and approvals. An unrelated pending owner
+        # decision must not be made eligible by this upgrade.
+        with db:
+            db.execute("""update job set due=0,attempts=0 where live=1 and stage='waiting-owner'
+                       and (reason like 'owner: Error: Record unavailable%'
+                         or reason like 'owner: Error: protected holder%')""")
+            db.execute('pragma user_version=6')
     # Reconsider retained partial copies as soon as the worker understands
     # their bindings, without re-reading or editing any records.
     for row in db.execute("select source from job where live=1 and stage='binding-review'").fetchall():
@@ -689,7 +698,7 @@ def select_job(db,stages,excluded=(),photo=None,early=False):
     return db.execute(query+"""
         order by stage='committed' desc, key in (select key from priority) desc,
           case stage when 'ready' then 1 when 'approved' then 2
-          when 'review' then 3 else 4 end,
+          when 'review' then 3 when 'waiting-owner' then 4 else 5 end,
           attempts, photo in (select sha from comparison_queue) desc, updated, key limit 1""",params).fetchone()
 
 

@@ -6,8 +6,9 @@ import {execFileSync,spawnSync} from 'node:child_process'
 import {mkdtempSync,readFileSync,readdirSync,rmSync} from 'node:fs'
 import {fileURLToPath} from 'node:url'
 import pg from 'pg'
-import {persistFrames} from './trace-store.mjs'
-import {newSourceRecord} from '../../../dist/climbing/record-state.js'
+import {authorizeFrames,persistFrames} from './trace-store.mjs'
+import {ClimbingStore} from '../../../services/climbing-api/dist/store.js'
+import {newSourceRecord,resolveRecordState} from '../../../dist/climbing/record-state.js'
 import {emptySourceFields} from '../../../services/climbing-api/dist/source-record.js'
 import {canonicalHash as hash} from '../../../services/climbing-api/dist/canonical-hash.js'
 
@@ -37,6 +38,19 @@ async function record(id,kind,parentId,patch={}){
   const state=newSourceRecord(id,{key:'fixture:'+id,revision:1,withdrawn:false,fields,claimIds:[]})
   await pool.query('INSERT INTO climbing.records(id,revision,state) VALUES($1,$2,$3)',[id,state.record.revision,state])
 }
+const photo=id=>({id,assetId:id,revision:1,kind:'PHOTO',status:'READY',provider:'ROCKDEV',
+  sha256:hash(id),byteSize:123,mimeType:'image/jpeg',problemIds:['p']})
+async function gallery(){
+  const member=photo('member'),hidden=photo('suppressed'),personal=photo('personal')
+  const state=(await pool.query("SELECT state FROM climbing.records WHERE id='rockp'")).rows[0].state
+  state.providerMedia=[{provider:'ROCKDEV',placeId:'rockp',revision:'2',
+    assetIds:[member.id,hidden.id,personal.id],media:[member,hidden,personal]}]
+  state.suppressedMediaIds=[hidden.id]
+  // A stale saved correction can differ from the current provider bytes.
+  state.corrections.media=[{...member,sha256:hash('old'),visibility:'MEMBERS'},{...personal,visibility:'PRIVATE'}]
+  state.record=resolveRecordState(state)
+  await pool.query("UPDATE climbing.records SET revision=$1,state=$2 WHERE id='rockp'",[state.record.revision,state])
+}
 async function fixture(id){
   const parent='rock'+id,original=hash(id),clean=hash(parent),asset='asset'+id,origin='guide-photo:'+original
   const label='12',revision=1
@@ -44,6 +58,7 @@ async function fixture(id){
   await record(id,'PROBLEM',parent,{grade:{system:'Font',value:'6A'},printedLabel:label,
     climb:{schemaVersion:1,ownership:'ROCK',rockId:parent,sectorId:'sector',areaId:'area',regionId:'region',routeId:null,omissions:[],drawings:[]},
     media:[{kind:'PHOTO',status:'READY',provider:'CATALOG',id:origin,sha256:original,assetId:asset,revision,byteSize:123,mimeType:'image/jpeg',problemIds:[id]}]})
+  if(id==='p')await gallery()
   const source={photo:original,parent,origin,asset,climbs:[{id,name:id,label,revision,kind:'PROBLEM'}]}
   const trace={contract:'rockexplorer.trace.v2',original,clean,version:randomUUID(),origin,asset,parent,
     lines:[{climbId:id,label,revision,points:[{x:.1,y:.3},{x:.2,y:.1}],placement:{x:.5,y:.6,point:1}}],
@@ -72,6 +87,15 @@ try{
   await record('sector','SECTOR','area')
   const a=await fixture('p'),b=await fixture('q'),batch=[a,b]
   const before=await snapshot()
+  for(const name of ['member','personal','suppressed','old']){
+    const collision=structuredClone(a)
+    collision.edition.trace.clean=hash(name)
+    run('preview',collision,/protected frame/)
+    collision.source.photo=hash(name)
+    run('current',{source:collision.source},/protected source/)
+  }
+  run('current',{source:{...a.source,asset:'suppressed'}},/protected source/)
+  assert.deepEqual(run('current',a).comparisons,[])
   run('rehearse',{batch})
   run('apply',{batch:[a,{...b,expected:a.expected}]},/AssertionError/)
   assert.deepEqual(await snapshot(),before)
@@ -99,6 +123,38 @@ try{
   assert.deepEqual(others(await snapshot()),others(before))
   const raw=before.find(r=>r.id==='rockp').state
   const state=(await snapshot()).find(r=>r.id==='rockp').state
+  const strip=structuredClone(state)
+  strip.record.revision=raw.record.revision
+  const frame='guide-frame:'+a.edition.trace.clean
+  strip.record.media=strip.record.media.filter(m=>m.id!==frame)
+  strip.corrections.media=strip.corrections.media.filter(m=>m.id!==frame)
+  strip.record.presentation.mediaOrder=strip.record.presentation.mediaOrder.filter(id=>id!==frame)
+  assert.deepEqual(strip,raw)
+  const store=new ClimbingStore(pool)
+  for(const audience of [['PUBLIC'],['PUBLIC','MEMBERS'],['PUBLIC','MEMBERS','PRIVATE']]){
+    const index=await store.explorer(audience)
+    const page=index.item('rockp')
+    assert.ok(page.details.ownerTraces.some(t=>t.version===a.edition.trace.version))
+    const ids=page.media.map(m=>m.id)
+    assert.ok(ids.includes(frame))
+    assert.equal(ids.includes('member'),audience.includes('MEMBERS'))
+    assert.equal(ids.includes('personal'),audience.includes('PRIVATE'))
+    assert.ok(!ids.includes('suppressed'))
+    assert.equal(!!index.media(hash('member')),audience.includes('MEMBERS'))
+    assert.equal(!!index.media(hash('personal')),audience.includes('PRIVATE'))
+    assert.ok(!index.media(hash('suppressed')))
+  }
+  console.log('Passed protected identity and hash checks, raw preservation and public/member/private projection')
+  const author={id:'service:rockexplorer:guide-trace',scope:['PUBLIC']}
+  for(const tamper of [s=>s.record.media.find(m=>m.id==='member').visibility='PUBLIC',
+                       s=>s.corrections.media.splice(0,1),s=>s.suppressedMediaIds=[],
+                       s=>s.record.name='different',s=>s.providerMedia=[]]){
+    const modified=structuredClone(state)
+    tamper(modified)
+    await assert.rejects(authorizeFrames(pool,store,author,[{raw,state:modified}],a.edition.trace),
+      {code:'ERR_ASSERTION'})
+  }
+  await assert.rejects(store.authorizeWrite(pool,author,[state.record]),/Record unavailable/)
   const writer={id:'fixture',decisionId:'fixture'}
   await assert.rejects(persistFrames(pool,writer,randomUUID(),[{raw,state}]),/stale holder/)
   await pool.query(`UPDATE climbing.records SET state=jsonb_set(state,'{record,stage}','"ARCHIVED"') WHERE id='area'`)

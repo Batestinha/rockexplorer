@@ -4,10 +4,10 @@ import assert from 'node:assert/strict'
 import pg from 'pg'
 import {ClimbingExplorerIndex} from '../dist/climbing/explorer.js'
 import {ClimbingRecordSchema} from '../dist/climbing/model.js'
-import {frameState,persistFrames,traceIndex} from './trace-store.mjs'
+import {authorizeFrames,protectedMedia,frameState,persistFrames,traceIndex} from './trace-store.mjs'
 import {ClimbingStore} from '../services/climbing-api/dist/store.js'
 import {canonicalHash as hash} from '../services/climbing-api/dist/canonical-hash.js'
-import {editRecord,RecordStateSchema} from '../dist/climbing/record-state.js'
+import {editRecord,RecordStateSchema,resolveRecordState} from '../dist/climbing/record-state.js'
 
 const actor='service:rockexplorer:guide-trace'
 const pool=new pg.Pool({connectionString:read('/run/secrets/api-database-url','utf8').trim(),max:2,
@@ -68,10 +68,14 @@ async function run({source,edition,expected}){
   const keys=[...parents,...ids]
   const raw=new Map((await snapshot(keys)).map(({id,state})=>[id,state]))
   const states=new Map([...raw].map(([id,state])=>[id,RecordStateSchema.parse(state)]))
+  const protectedAsset=protectedMedia(raw.values())
+  if(protectedAsset(origin,asset,photo))throw Error('protected source')
+  if(edition&&protectedAsset('guide-frame:'+edition.trace.clean,edition.receipt.assetId,edition.trace.clean))
+    throw Error('protected frame')
   for(const key of parents){
     const holder=states.get(key)
     if(!holder||!publicRecord(holder)||!['CLIFF','BOULDER','SECTOR'].includes(holder.record.kind))throw Error('inactive formation')
-    if(holder.createdByHuman||holder.suppressedMediaIds?.length)throw Error('protected holder')
+    if(holder.createdByHuman)throw Error('protected holder')
     if(published(holder.record,photo))throw Error('source already published')
   }
   for(const claim of climbs){
@@ -86,7 +90,7 @@ async function run({source,edition,expected}){
   // Shared climb IDs only nominate comparisons. A second photograph can
   // show the exact same climbs. Only a visual decision can consolidate it.
   const media=[...states.values()].flatMap(s=>s.record.media).filter(m=>m.status==='READY'&&
-    (!m.visibility||m.visibility==='PUBLIC')&&!m.documentaryPhoto)
+    (!m.visibility||m.visibility==='PUBLIC')&&!m.documentaryPhoto&&!protectedAsset(m.id,m.assetId,m.sha256))
   const photos=media.filter(m=>m.kind==='PHOTO'&&m.provider==='CATALOG')
   const candidates=new Map()
   // Older full-page publications live on the sector, while their
@@ -94,7 +98,7 @@ async function run({source,edition,expected}){
   const sectors=[...new Set(parents.map(k=>states.get(k).record.parentId).filter(Boolean))]
   const inherited=(await snapshot(sectors)).flatMap(({state})=>publicRecord(state)?state.record.media:[])
   for(const m of [...media,...inherited]){
-    if(m.status!=='READY'||m.visibility&&m.visibility!=='PUBLIC')continue
+    if(m.status!=='READY'||m.visibility&&m.visibility!=='PUBLIC'||protectedAsset(m.id,m.assetId,m.sha256))continue
     const p=m.publication
     if(!p||m.kind!=='TOPO'||p.imageSha256!==m.sha256||p.revisionId!==m.versionId||
       !ids.every(id=>p.routes.some(line=>line.climbId===id)))continue
@@ -152,6 +156,8 @@ async function run({source,edition,expected}){
       problemIds:ids,revision:1,sha256:trace.clean,byteSize:receipt.byteSize,mimeType:receipt.mimeType,
       attribution:states.get(ids[0]).record.media.find(m=>m.id===origin).attribution??''}
     const previous=rock.media.find(m=>m.id===id)
+    if(!previous&&holder.corrections.media?.some(m=>m.id===id))throw Error('protected frame')
+    if(holder.providerMedia?.some(p=>p.assetIds.includes(id)))throw Error('protected frame')
     if(previous){
       // Reuse only an earlier version of this owner's exact same binding.
       const prior=(await c.query('SELECT request FROM climbing.mutations WHERE actor=$1 AND mutation_id=$2',[actor,previous.versionId])).rows[0]?.request?.edition?.trace
@@ -177,6 +183,11 @@ async function run({source,edition,expected}){
     const state=frameState(raw.get(parent),next,id)
     const resolved=RecordStateSchema.parse(state)
     assert.equal(hash(resolved.record),hash(next.record))
+    // Prove the retained corrections still reproduce this exact gallery
+    // when the owner next resolves the provider and source snapshots.
+    const replay=resolveRecordState({...resolved,record:rock})
+    assert.equal(hash(replay.media),hash(next.record.media))
+    assert.deepEqual(replay.presentation,next.record.presentation)
     updates.push({raw:raw.get(parent),state})
     before.push(hash(holder))
     after.push(hash(resolved))
@@ -185,7 +196,7 @@ async function run({source,edition,expected}){
   const seal=hash(request)
   const response={mutation,seal,parents,revisions:updates.map(({state})=>state.record.revision)}
   const writer={id:actor,decisionId:'guide-trace:'+seal,scope:['PUBLIC']}
-  await store.authorizeWrite(c,writer,updates.map(({state})=>state.record))
+  await authorizeFrames(c,store,writer,updates,trace)
   if(!writable)return response
   assert.equal(expected,seal)
   await persistFrames(c,writer,mutation,updates)

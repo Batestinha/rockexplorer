@@ -2,6 +2,14 @@
 
 RockExplorer owns visual decisions and publishes reviewed revisions. Rockingest supplies record provenance. The viewer can always show the marked original. The prepared background is an input to an overlay and has no separate gallery entry. Camera uploads, documentary photos, maps and unrelated assets are outside this workflow.
 
+## Public guide frames
+
+The private owner authorizes a reviewed guide frame and its public subjects separately from a gallery replacement. The actor keeps PUBLIC scope. The source and frame must be independent of suppressed or restricted gallery items by identity and content hash. Other items can share the same climb. A human-created holder, a pending contribution or a collision with protected content remains on hold.
+
+The owner reconstructs the permitted change from the stored snapshot before authorizing it. Only the guide frame, its correction, its ordering entry and the holder revision may change. The existing provider snapshots, visibility choices, suppressed IDs, corrections and relative order must survive unchanged. The owner resolves the result again, checks the publicly readable subjects, rehearses the sealed transaction, then checks the public view before and after commit. A regular gallery edit still requires authority over the complete replacement.
+
+On first startup with this operation the dispatcher makes prior gallery refusals eligible once. It retains existing approvals and Catalog receipts. Missing approvals still go through visual review. The owner reevaluates each publication independently.
+
 ## Testing
 
 Run `python3 -B -m unittest test_workflow test_runtime` here for dispatcher and lock coverage. After building the core and climbing API, run `node test_owner.mjs` as a non-root user with local PostgreSQL tools and PostGIS installed. It creates a private Unix socket cluster, runs the migrations and compares incremental results with the full Explorer projection. It removes its temporary cluster when finished.

@@ -190,6 +190,27 @@ class Workflow(unittest.TestCase):
             w.process(self.db,first,False)
         self.assertEqual(w.summary(self.db)['counts'],{'waiting-owner':1,'ready':2})
 
+    def test_frame_upgrade_reoffers_only_gallery_refusals_once(self):
+        a,b,c,d,*_=self.publication_jobs()
+        for job,reason in [(a,'Record unavailable'),(b,'protected holder'),(c,'inactive formation')]:
+            w.advance(self.db,job['key'],'waiting-owner','owner: Error: '+reason+' [',3600)
+        w.advance(self.db,d['key'],'pending')
+        self.db.execute('pragma user_version=5')
+        w.scan(self.db)
+        def due(job):
+            return self.db.execute('select due from job where key=?',(job['key'],)).fetchone()[0]
+        self.assertEqual((due(a),due(b)),(0,0))
+        self.assertGreater(due(c),0)
+        self.assertEqual(w.select_job(self.db,w.VISUAL)['stage'],'waiting-owner')
+        w.advance(self.db,a['key'],'waiting-owner','owner: Error: Record unavailable [',3600)
+        w.scan(self.db)
+        self.assertGreater(due(a),0)
+        self.assertEqual(w.summary(self.db)['counts']['waiting-owner'],3)
+        w.process(self.db,w.select_job(self.db,w.VISUAL),True)
+        self.assertEqual(w.summary(self.db)['counts']['waiting-owner'],2)
+        self.assertNotIn('apply',self.actions)
+        self.assertNotIn('vision',self.actions)
+
     def test_priority_is_not_authority(self):
         second={**self.row,'sha':w.sha(b'other'),'id':'q','members':['q'],'compare':True}
         self.page.update(rows=[self.row,second],ids=['p','q'])

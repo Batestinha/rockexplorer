@@ -3,6 +3,32 @@
 // even if parsing an older record would normalize unrelated fields.
 import assert from 'node:assert/strict'
 
+// Build the exclusion set before any comparison images leave the owner.
+// A provider may expose a suppressed asset only in its immutable snapshot.
+// Use all versions of restricted identities, including retained corrections.
+export function protectedMedia(states){
+  const ids=new Set(),hashes=new Set(),media=[]
+  for(const s of states){
+    for(const id of s.suppressedMediaIds??[])ids.add(id)
+    media.push(...s.record.media,...(s.corrections.media??[]))
+    for(const provider of s.providerMedia??[])media.push(...provider.media)
+  }
+  for(const m of media)if(m.visibility&&m.visibility!=='PUBLIC')ids.add(m.id)
+  for(const m of media)if(ids.has(m.id)){
+    if(m.assetId)ids.add(m.assetId)
+    if(m.sha256)hashes.add(m.sha256)
+  }
+  return (id,asset,sha)=>ids.has(id)||ids.has(asset)||hashes.has(sha)
+}
+
+function correctionBase(raw){
+  if(raw.corrections.media)return raw.corrections.media
+  // Provider-owned versions stay in the provider snapshot. The first
+  // correction needs only the independent existing media and new frame.
+  const managed=new Set(raw.providerMedia?.flatMap(p=>p.assetIds))
+  return raw.record.media.filter(m=>!managed.has(m.id))
+}
+
 export function frameState(raw,next,frameId){
   const before=raw.record,after=next.record
   assert.equal(after.id,before.id)
@@ -21,7 +47,40 @@ export function frameState(raw,next,frameId){
     assert.deepEqual(order.filter(id=>id!==frameId),before.presentation.mediaOrder.filter(id=>id!==frameId))
     record.presentation={...before.presentation,mediaOrder:order}
   }
-  return {...raw,record,corrections:{...raw.corrections,media:next.corrections.media}}
+  // editRecord resolves the live provider snapshot. Never copy those
+  // resolved versions over saved visibility choices or other corrections.
+  assert.deepEqual(next.suppressedMediaIds??[],raw.suppressedMediaIds??[])
+  const existing=correctionBase(raw)
+  const corrected=existing.some(m=>m.id===frameId)?
+    existing.map(m=>m.id===frameId?frame:m):[...existing,frame]
+  return {...raw,record,corrections:{...raw.corrections,media:corrected}}
+}
+
+// Only this operation can request authorization for a single public frame.
+// The sealed edit is built from the locked snapshot. It must leave the
+// existing gallery and every other correction intact. General edits still
+// require authorization for their complete replacement media list.
+export async function authorizeFrames(client,store,writer,updates,trace){
+  assert.equal(writer.id,'service:rockexplorer:guide-trace')
+  assert.deepEqual(writer.scope,['PUBLIC'])
+  const id='guide-frame:'+trace.clean
+  const subjects=new Set(trace.lines.map(l=>l.climbId))
+  const changes=updates.map(({raw,state})=>{
+    const {record}=state
+    subjects.add(record.id)
+    // Reconstruct from the original persisted state, so no additional
+    // change can ride along with authorization of the new public frame.
+    assert.deepEqual(state,frameState(raw,state,id))
+    const frame=record.media.find(m=>m.id===id)
+    assert.ok(frame&&frame.versionId===trace.version&&frame.sha256===trace.clean&&!frame.visibility)
+    assert.deepEqual(frame.problemIds,trace.lines.map(l=>l.climbId))
+    assert.deepEqual(state.corrections.media.filter(m=>m.id===id),[frame])
+    return {...record,media:[frame]}
+  })
+  const visible=await client.query(`SELECT id FROM climbing.records WHERE id=ANY($1::text[])
+    AND climbing.record_audiences(id) && ARRAY['PUBLIC']::text[]`,[[...subjects]])
+  if(visible.rowCount!==subjects.size)throw Error('Record unavailable')
+  await store.authorizeWrite(client,writer,changes)
 }
 
 // A frame adds projection references to existing climbs, never structural
