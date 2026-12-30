@@ -90,6 +90,7 @@ def preview(base, lines,solid=False):
         if not 0<=line['anchor']<len(pts) or len(pts)<2 or np.all(pts==pts[0]):
             raise ValueError('invalid leader index or line')
         anchors.append(((x,y),pts[line['anchor']],line['label']))
+        strokes=[]
         phase = 0.
         gaps=set(line.get('gaps',[]))
         for index,(a,b) in enumerate(zip(pts,pts[1:])):
@@ -97,8 +98,7 @@ def preview(base, lines,solid=False):
                 phase=0.
                 continue
             if solid:
-                mark(a,b,(14,18,24),2)
-                mark(a,b,(107,244,255),1.25)
+                strokes.append((a,b))
                 continue
             length = math.dist(a,b)
             s = 0.
@@ -106,14 +106,19 @@ def preview(base, lines,solid=False):
                 ink = phase<2.7
                 t = min(length,s+((2.7 if ink else 4.7)-phase)*u)
                 if ink:
-                    for color,size in [((255,255,255),1.55),((189,0,220),.95)]:
-                        mark(a+(b-a)*s/length,a+(b-a)*t/length,color,size)
+                    strokes.append((a+(b-a)*s/length,a+(b-a)*t/length))
                 phase = (phase+(t-s)/u)
                 if phase>=4.7-1e-6:
                     phase=0.
                 elif abs(phase-2.7)<1e-6:
                     phase=2.7
                 s=t
+        # The viewer paints a complete outline, then the foreground. An
+        # outline at each vertex would introduce seams in a smooth curve.
+        pens=(((14,18,24),2),((107,244,255),1.25)) if solid else (((255,255,255),1.55),((189,0,220),.95))
+        for color,size in pens:
+            for a,b in strokes:
+                mark(a,b,color,size)
     for pos,target,_ in anchors:
         mark(pos,target,(20,20,20),1.15)
         mark(pos,target,(255,255,255),.65)
