@@ -183,7 +183,7 @@ export function Detail({ ctx, item, showMap, guide }: { guide:GuideActions; ctx:
     </div>
     {['REGION','AREA','SECTOR'].includes(kind) && asksForClimbs(filters(ctx.params)) && ctx.params.get('within') !== id &&
       <Button onClick={() => navigate('explore',{within:id,show:'climbs',selected:null,view:'list',offset:null})}>{t('Show matching climbs here','Mostrar escaladas correspondentes')}</Button>}
-    {guidePlace(item) && <PlaceMaps key={id} item={item} ctx={ctx} />}
+    {guidePlace(item) && <PlaceMaps key={'maps-'+id} item={item} ctx={ctx} />}
     {details.originals?.length && ctx.openOriginal ? <div className="rx-actions">
       {details.originals.map(ref=><Button key={ref.book+'/'+ref.page} icon={<BookOpen />} title={ref.title}
         onClick={()=>ctx.openOriginal?.(ref.book,ref.page)}>
