@@ -17,6 +17,6 @@ case "$1" in
   catalog)
     exec "${common[@]}" --network topomare-rockdb-database-v1 --user 62006:62006 --memory 420m --memory-swap 420m -v /etc/topomare/rockdb/secrets/api-database-url:/run/read:ro -v /etc/topomare/rockdb/secrets/publisher-database-url:/run/stage:ro -v "$code/assets.mjs:/app/services/api/trace-assets.mjs:ro" -w /app/services/api --entrypoint sleep "$CATALOG" infinity;;
   owner)
-    exec "${common[@]}" --network rockexplorer-climbing-database --user 62014:62014 --memory 1600m --memory-swap 1600m -v /etc/topomare/rockexplorer-climbing/secrets/api-database-url:/run/secrets/api-database-url:ro -v "$code/owner.mjs:/workspace/ops/trace-owner.mjs:ro" -w /workspace --entrypoint sleep "$OWNER" infinity;;
+    exec "${common[@]}" --network rockexplorer-climbing-database --user 62014:62014 --memory 1600m --memory-swap 1600m -v /etc/topomare/rockexplorer-climbing/secrets/api-database-url:/run/secrets/api-database-url:ro -v "$code/trace-store.mjs:/workspace/ops/trace-store.mjs:ro" -v "$code/owner.mjs:/workspace/ops/trace-owner.mjs:ro" -w /workspace --entrypoint sleep "$OWNER" infinity;;
   *) exit 2;;
 esac

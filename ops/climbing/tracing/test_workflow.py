@@ -1,4 +1,5 @@
 import base64
+import fcntl
 import json
 from pathlib import Path
 import tempfile
@@ -13,6 +14,23 @@ class Capacity(unittest.TestCase):
         for mb,limit in [(2800,2),(3200,3),(3700,4),(16000,4)]:
             with patch.object(Path,'read_bytes',return_value=w.encode(dict(availableMiB=mb)).encode()):
                 self.assertEqual(w.visual_capacity(),limit)
+
+
+class HostLocks(unittest.TestCase):
+    def test_publication_shares_with_readers_but_excludes_runtime_switch(self):
+        with tempfile.TemporaryDirectory() as root:
+            heavy=Path(root)/'heavy'
+            with patch.object(w,'RELEASES',Path(root)),patch.object(w,'HEAVY',heavy):
+                with heavy.open('w') as peer:
+                    fcntl.flock(peer,fcntl.LOCK_EX)
+                    with w.release_lock(),w.release_lock():
+                        pass
+                    with self.assertRaisesRegex(w.Pause,'runtime switch busy'),w.runtime_lock():
+                        self.fail()
+                with w.release_lock(),self.assertRaisesRegex(w.Pause,'release active'),w.runtime_lock():
+                    self.fail()
+                with w.runtime_lock(),self.assertRaisesRegex(w.Pause,'release active'),w.release_lock():
+                    self.fail()
 
 
 class Workflow(unittest.TestCase):
@@ -305,13 +323,66 @@ class Workflow(unittest.TestCase):
         self.assertEqual(w.summary(self.db)['counts'],{'verified':4})
         self.assertEqual(self.db.execute('select sum(attempts) from job').fetchone()[0],0)
 
+    def test_pressure_recovery_does_not_wait_for_systemd(self):
+        stop=threading.Event()
+        with patch.object(w,'drain',side_effect=[w.Pause('pressure'),w.Pause('operator hold'),
+                w.Pause('following new owner release'),w.Pause('following new catalog release'),None]) as run, \
+                patch.object(stop,'wait') as wait:
+            w.serve(self.db,stop)
+        self.assertEqual(run.call_count,5)
+        self.assertEqual(wait.call_count,2)
+        wait.assert_called_with(3)
+
+    def test_shutdown_interrupts_host_pause(self):
+        stop=threading.Event()
+        with patch.object(w,'drain',side_effect=w.Pause('pressure')) as run, \
+                patch.object(stop,'wait',side_effect=lambda _:stop.set()):
+            w.serve(self.db,stop)
+        run.assert_called_once()
+
+    def test_committed_verification_does_not_need_publication_slot(self):
+        job=self.publication_jobs()[0]
+        w.advance(self.db,job['key'],'committed')
+        self.committed=True
+        with patch.object(w,'release_lock',side_effect=AssertionError('unexpected write gate')):
+            w.tick(self.db,photo=job['photo'])
+        self.assertIn('verify',self.actions)
+        self.assertNotIn('stage',self.actions)
+        self.assertEqual(w.summary(self.db)['counts']['verified'],1)
+
+    def test_pin_change_after_verification_preserves_commit_for_fresh_read(self):
+        job=self.publication_jobs()[0]
+        w.advance(self.db,job['key'],'committed')
+        self.committed=True
+        def check(**_):
+            if 'verify' in self.actions:
+                raise w.Pause('deployment in progress')
+        with patch.object(w,'ensure_runtimes',check),self.assertRaises(w.Pause):
+            w.tick(self.db,photo=job['photo'])
+        root=self.state/job['key']
+        self.assertTrue((root/'commit.json').exists())
+        self.assertFalse((root/'verified.json').exists())
+        self.assertEqual(w.summary(self.db)['counts']['committed'],1)
+        w.tick(self.db,photo=job['photo'])
+        self.assertEqual(self.actions.count('verify'),2)
+        self.assertNotIn('apply',self.actions)
+        self.assertTrue((root/'verified.json').exists())
+
+    def test_unconfirmed_commit_is_never_blindly_reapplied(self):
+        job=self.publication_jobs()[0]
+        w.advance(self.db,job['key'],'committed')
+        with self.assertRaisesRegex(ValueError,'committed mutation missing'):
+            w.tick(self.db,photo=job['photo'])
+        self.assertNotIn('apply',self.actions)
+        self.assertNotIn('stage',self.actions)
+
     def test_busy_publisher_yields_to_reviews_and_resumes_without_job_delay(self):
         a,b=self.enqueue(2)
         w.advance(self.db,a['key'],'ready')
         events=[]
         def lock():
             if not events:
-                raise w.Pause('release or heavy work active')
+                raise w.Pause('release active')
             return (self.state/'lock').open('a')
         def review(db,job,source,root):
             events.append('review')
@@ -320,7 +391,7 @@ class Workflow(unittest.TestCase):
             events.append(job['stage'])
             if job['stage']=='ready':
                 w.advance(db,job['key'],'committed')
-                raise w.Pause('release or heavy work active')
+                raise w.Pause('release active')
             w.advance(db,job['key'],'verified')
         with patch.object(w,'release_lock',lock),patch.object(w,'review',review),patch.object(w,'publish',publish):
             w.drain(self.db,threading.Event())
@@ -331,7 +402,7 @@ class Workflow(unittest.TestCase):
         job=self.enqueue(1)[0]
         w.advance(self.db,job['key'],'ready')
         stop=threading.Event()
-        with patch.object(w,'release_lock',side_effect=w.Pause('release or heavy work active')),patch.object(stop,'wait',side_effect=lambda _:stop.set()):
+        with patch.object(w,'release_lock',side_effect=w.Pause('release active')),patch.object(stop,'wait',side_effect=lambda _:stop.set()):
             w.drain(self.db,stop)
         self.assertNotIn('stage',self.actions)
         self.assertEqual(w.select_job(self.db,w.PUBLICATION)['key'],job['key'])

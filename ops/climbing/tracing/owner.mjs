@@ -2,6 +2,9 @@
 import {readFileSync as read} from 'node:fs'
 import assert from 'node:assert/strict'
 import pg from 'pg'
+import {ClimbingExplorerIndex} from '../dist/climbing/explorer.js'
+import {ClimbingRecordSchema} from '../dist/climbing/model.js'
+import {frameState,persistFrames,traceIndex} from './trace-store.mjs'
 import {ClimbingStore} from '../services/climbing-api/dist/store.js'
 import {canonicalHash as hash} from '../services/climbing-api/dist/canonical-hash.js'
 import {editRecord,RecordStateSchema} from '../dist/climbing/record-state.js'
@@ -26,8 +29,7 @@ if(batch!==undefined){
   }
 }
 const c=await pool.connect()
-let graph
-const checks=[]
+const scopedIndex=()=>traceIndex(c,store,packets,actor,{hash,ClimbingExplorerIndex,ClimbingRecordSchema})
 const writable=new Set(['apply','rehearse']).has(action)
 const snapshot=async ids=>(await c.query('SELECT id,state FROM climbing.records WHERE id=ANY($1::text[])',[ids])).rows
 const publicRecord=s=>s.record.visibility==='PUBLIC'&&s.record.stage!=='ARCHIVED'&&s.record.review!=='PENDING'&&
@@ -64,7 +66,8 @@ async function run({source,edition,expected}){
   assert.ok(ids.length&&ids.length<=256&&new Set(ids).size===ids.length&&!ids.includes(parent))
   const parents=[...new Set([parent,...climbs.map(m=>m.parent??parent)])]
   const keys=[...parents,...ids]
-  const states=new Map((await snapshot(keys)).map(({id,state})=>[id,RecordStateSchema.parse(state)]))
+  const raw=new Map((await snapshot(keys)).map(({id,state})=>[id,state]))
+  const states=new Map([...raw].map(([id,state])=>[id,RecordStateSchema.parse(state)]))
   for(const key of parents){
     const holder=states.get(key)
     if(!holder||!publicRecord(holder)||!['CLIFF','BOULDER','SECTOR'].includes(holder.record.kind))throw Error('inactive formation')
@@ -73,7 +76,7 @@ async function run({source,edition,expected}){
   }
   for(const claim of climbs){
     const state=states.get(claim.id),r=state?.record
-    if(!state||!publicRecord(state)||r.parentId!==(claim.parent??parent)||r.kind!==claim.kind||r.revision!==claim.revision||
+    if(!state||!publicRecord(state)||r.parentId!==(claim.parent??parent)||!['PROBLEM','ROUTE','PITCH'].includes(r.kind)||r.kind!==claim.kind||r.revision!==claim.revision||
       r.name!==claim.name||r.printedLabel!==claim.label||!claim.label||published(r,photo))
       throw Error('stale climb binding')
     const m=r.media.find(m=>original(m)&&m.id===origin&&m.sha256===photo&&m.assetId===asset)
@@ -141,7 +144,7 @@ async function run({source,edition,expected}){
   }
   if(action==='lookup')return {committed:false}
   assert.ok(['preview','rehearse','apply'].includes(action))
-  const before=[],after=[],changed=new Map()
+  const before=[],after=[],updates=[]
   for(const parent of parents){
     const holder=states.get(parent),rock=holder.record
     const id='guide-frame:'+trace.clean
@@ -171,47 +174,47 @@ async function run({source,edition,expected}){
     assert.deepEqual(withoutFrame(next.record),withoutFrame(rock))
     assert.deepEqual(next.contributions,holder.contributions)
     assert.deepEqual(next.confirmations,holder.confirmations)
-    changed.set(parent,next)
+    const state=frameState(raw.get(parent),next,id)
+    const resolved=RecordStateSchema.parse(state)
+    assert.equal(hash(resolved.record),hash(next.record))
+    updates.push({raw:raw.get(parent),state})
     before.push(hash(holder))
-    after.push(hash(next))
+    after.push(hash(resolved))
   }
   const request={operation:'PUBLISH_OWNER_TRACE',edition,parents,before,after}
   const seal=hash(request)
-  const response={mutation,seal,parents,revisions:[...changed.values()].map(s=>s.record.revision)}
+  const response={mutation,seal,parents,revisions:updates.map(({state})=>state.record.revision)}
   const writer={id:actor,decisionId:'guide-trace:'+seal,scope:['PUBLIC']}
-  if(!writable){
-    // Catch unreadable references before taking the graph-wide write lock.
-    await store.authorizeWrite(c,writer,[...changed.values()].map(s=>s.record))
-    return response
-  }
+  await store.authorizeWrite(c,writer,updates.map(({state})=>state.record))
+  if(!writable)return response
   assert.equal(expected,seal)
-  graph??=await store.loadGraph(c)
-  for(const [i,key] of parents.entries())assert.equal(hash(graph.get(key)),before[i])
-  await store.persistGraph(c,writer,mutation,graph,changed,new Map(),'MEDIA')
-  assert.deepEqual([...changed.keys()],parents)
-  for(const [key,state] of changed)graph.set(key,state)
+  await persistFrames(c,writer,mutation,updates)
   await c.query('INSERT INTO climbing.mutations(actor,mutation_id,request_sha256,response,request) VALUES($1,$2,$3,$4,$5)',
     [actor,mutation,seal,JSON.stringify(response),JSON.stringify(request)])
   const saved=new Map((await snapshot(parents)).map(r=>[r.id,r.state]))
   for(const [i,key] of parents.entries())assert.equal(hash(RecordStateSchema.parse(saved.get(key))),after[i])
   const changes=(await c.query('SELECT record_id FROM climbing.changes WHERE mutation_id=$1',[mutation])).rows
   assert.deepEqual(changes.map(r=>r.record_id).sort(),[...parents].sort())
-  checks.push({keys,mutation})
   return response
+}
+
+function checkPages(index){
+  return packets.map(({source,edition})=>{
+    const pages=[...new Set([source.parent,...source.climbs.map(l=>l.parent??source.parent),...source.climbs.map(l=>l.id)])].map(k=>{
+      const item=index.item(k),trace=edition.trace
+      assert.ok(item?.details?.ownerTraces?.some(t=>t.version===trace.version&&t.clean===trace.clean&&t.original===trace.original))
+      assert.ok([trace.clean,trace.original].every(h=>item.media.some(m=>m.sha256===h&&m.status==='READY')))
+      return action==='view'?item:{id:k,revision:item.revision}
+    })
+    return {version:edition.trace.version,pages}
+  })
 }
 
 try{
   if(action==='verify'||action==='view'){
-    const index=await store.explorer(['PUBLIC'])
-    const results=packets.map(({source,edition})=>{
-      const pages=[...new Set([source.parent,...source.climbs.map(l=>l.parent??source.parent),...source.climbs.map(l=>l.id)])].map(k=>{
-        const item=index.item(k),trace=edition.trace
-        assert.ok(item?.details?.ownerTraces?.some(t=>t.version===trace.version&&t.clean===trace.clean&&t.original===trace.original))
-        assert.ok([trace.clean,trace.original].every(h=>item.media.some(m=>m.sha256===h&&m.status==='READY')))
-        return action==='view'?item:{id:k,revision:item.revision}
-      })
-      return {version:edition.trace.version,pages}
-    })
+    if(action==='verify')await c.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY')
+    const results=checkPages(action==='view'?await store.explorer(['PUBLIC']):await scopedIndex())
+    if(action==='verify')await c.query('ROLLBACK')
     console.log(JSON.stringify(batch?results:results[0]))
   }else{
     await c.query(writable?'BEGIN':'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY')
@@ -219,14 +222,8 @@ try{
     const results=[]
     for(const packet of packets)results.push(await run(packet))
     if(writable){
-      assert.equal(checks.length,packets.length,'unexpected replay during publication')
-      graph.clear()
-      // One final projection must contain every approved trace before COMMIT.
-      const index=await store.explorerSnapshot(c,['PUBLIC'],false,'trace')
-      for(const {keys,mutation} of checks)for(const key of keys){
-        const page=index.item(key)
-        assert.ok(page?.details?.ownerTraces?.some(t=>t.version===mutation),'trace absent in Explorer: '+key)
-      }
+      assert.ok(results.every(result=>!result.committed),'unexpected replay during publication')
+      checkPages(await scopedIndex())
     }
     await c.query(action==='apply'?'COMMIT':'ROLLBACK')
     console.log(JSON.stringify(batch?results:results[0]))

@@ -22,6 +22,8 @@ from prompts import prompt
 ROOT=Path('/var/lib/topomare/rockexplorer-climbing/digitize')
 RESIDENT=Path('/var/lib/topomare/rockingest/resident')
 STATE=ROOT/'state'
+RELEASES=Path('/var/lib/topomare/release-receipts')
+HEAVY=Path('/run/topomare/heavy-work.lock')
 RUNNERS={
     'owner':['node','--max-old-space-size=1200','ops/trace-owner.mjs'],
     'catalog':['node','trace-assets.mjs'],
@@ -93,7 +95,7 @@ def ensure_runtimes(*,busy=False):
                 raise Pause('draining for runtime update')
             if (ROOT/'review-only').exists():
                 raise Pause('private review waits for release')
-            with release_lock():
+            with runtime_lock():
                 check()
                 subprocess.run(['systemctl','restart','topomare-rockexplorer-digitize@'+role+'.service'],check=True)
             raise Pause('following new '+role+' release')
@@ -448,19 +450,30 @@ def review(db,job,source,root):
 
 
 @contextlib.contextmanager
-def release_lock():
-    # Keep graph-wide rehearsal out of a competing build or live switch.
-    with open('/run/topomare/heavy-work.lock','r') as heavy:
-        fd=os.open('/var/lib/topomare/release-receipts',os.O_RDONLY|os.O_DIRECTORY)
+def release_lock(*,exclusive=False):
+    # A bounded media update can coexist with other readers. An actual
+    # release still holds this directory exclusively across a pin change.
+    fd=os.open(RELEASES,os.O_RDONLY|os.O_DIRECTORY)
+    try:
         try:
-            try:
-                for lock in (heavy,fd):
-                    fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-            except BlockingIOError:
-                raise Pause('release or heavy work active') from None
+            fcntl.flock(fd,(fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH)|fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise Pause('release active') from None
+        yield
+    finally:
+        os.close(fd)
+
+
+@contextlib.contextmanager
+def runtime_lock():
+    # Container replacement still yields to builds and other heavy jobs.
+    with HEAVY.open('r') as heavy:
+        try:
+            fcntl.flock(heavy,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise Pause('runtime switch busy') from None
+        with release_lock(exclusive=True):
             yield
-        finally:
-            os.close(fd)
 
 
 def compare(db,job,source,root):
@@ -556,9 +569,20 @@ def publish(db,job,source,root):
         if digest(binding)!=peer['key']:
             raise ValueError('source drift')
         group.append((peer,binding,STATE/peer['key']))
-    packets=[prepare_packet(binding,path) for _,binding,path in group]
+    if job['stage']=='committed':
+        # A committed receipt may only be read back, never staged again.
+        if any(not (path/'edition.json').exists() for _,_,path in group):
+            raise ValueError('missing committed edition')
+        ensure_runtimes(busy=True)
+        packets=[prepare_packet(binding,path) for _,binding,path in group]
+    else:
+        with release_lock():
+            ensure_runtimes(busy=True)
+            packets=[prepare_packet(binding,path) for _,binding,path in group]
     receipts=[invoke('owner',action='lookup',**packet) for packet in packets]
     todo=[i for i,receipt in enumerate(receipts) if not receipt['committed']]
+    if todo and job['stage']=='committed':
+        raise ValueError('committed mutation missing from owner')
     if todo:
         with release_lock():
             ensure_runtimes(busy=True)
@@ -602,8 +626,11 @@ def publish(db,job,source,root):
         write(path/'commit.json',receipt)
         if record['stage']!='committed':
             advance(db,record['key'],'committed')
-    with release_lock():
-        results=owner_pass('verify',packets)
+    # A public readback is a repeatable-read transaction. If a release
+    # overlaps it, keep the receipt pending until the new pins agree.
+    ensure_runtimes(busy=True)
+    results=owner_pass('verify',packets)
+    ensure_runtimes(busy=True)
     for (record,_,path),packet,result in zip(group,packets,results):
         if len(group)>1 and result.get('version')!=packet['edition']['trace']['version']:
             raise ValueError('wrong public trace')
@@ -759,7 +786,7 @@ def drain(db,stop):
                         job=select_job(db,stages,claimed)
                     if not job or stop.is_set():
                         break
-                    if not visual:
+                    if not visual and job['stage']!='committed':
                         # Avoid Catalog calls and staging while a release owns
                         # the lane. publish() locks again for each actual write.
                         try:
@@ -768,6 +795,7 @@ def drain(db,stop):
                         except Pause:
                             blocked=True
                             break
+                    if not visual:
                         job=publication_group(db,job,claimed)
                         claimed.update(p['photo'] for p in dict(job).get('companions',()))
                     claimed.add(job['photo'])
@@ -775,20 +803,20 @@ def drain(db,stop):
                     active[pool.submit(worker,job,visual)]=(job,visual)
             if not active:
                 if blocked:
-                    stop.wait(10)
+                    stop.wait(3)
                     continue
                 return
             # Refill each slot on completion. Wake for changes and expired
             # retries even when both visual decisions are long-running.
             timeout=max(0,next_scan-time.monotonic())
-            done,_=wait(active,timeout=min(timeout,10) if blocked else timeout,return_when=FIRST_COMPLETED)
+            done,_=wait(active,timeout=min(timeout,3) if blocked else timeout,return_when=FIRST_COMPLETED)
             for future in done:
                 job,visual=active.pop(future)
                 try:
                     if future.result():
                         yielded.add(job['photo'])
                 except Pause as pause:
-                    if str(pause) not in ('release or heavy work active','model cooldown','private review'):
+                    if str(pause) not in ('release active','model cooldown','private review'):
                         raise
                     print('waiting:',pause,flush=True)
                 except Exception as error:
@@ -798,6 +826,22 @@ def drain(db,stop):
                     if not attempts or attempts[0]<=job['attempts']:
                         raise
                     print('retry',job['key'],str(error)[:160],flush=True)
+
+
+def serve(db,stop):
+    # Keep one dispatcher alive across temporary pauses. drain() joins all
+    # active calls before a runtime change. Idle queues still use the timer.
+    last=None
+    while not stop.is_set():
+        try:
+            return drain(db,stop)
+        except Pause as pause:
+            reason=str(pause)
+            if reason!=last:
+                print('waiting:',reason,flush=True)
+                last=reason
+            if reason not in ('following new owner release','following new catalog release','draining for runtime update'):
+                stop.wait(3)
 
 
 def prioritize(db,photo):
@@ -844,7 +888,7 @@ def main():
             if args.drain:
                 stop=threading.Event()
                 signal.signal(signal.SIGTERM,lambda *_:stop.set())
-                drain(db,stop)
+                serve(db,stop)
             elif args.scan:
                 ensure_runtimes()
                 scan(db)
