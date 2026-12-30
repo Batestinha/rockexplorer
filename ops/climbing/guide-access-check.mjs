@@ -125,4 +125,4 @@ assert.equal(encode([...graph]),baseline)
 console.log('PASS physical access scope, file subject, typed conditions, preservation, corrections and holds')
 const grant={contract:'platform.guide-revision.v1',kind:'SERVICE',actor:randomUUID(),id:randomUUID(),
   destination:'rockdb',request:accessPacket.request,scope:accessPacket.scope,original,importer,operation:'AMEND',sector:sectorId,actions:1}
-export {graph,id,grant,accessPacket as p,revised as created}
+export {graph,child,sectorId,id,grant,accessPacket as p,revised as created}

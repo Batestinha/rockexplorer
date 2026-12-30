@@ -15,3 +15,23 @@ Read the current sector, cliff and routes with rock record. Use only a public ac
 3. First target the cliff with field formation. Supply value {sectorRevision,panels,estimate:null,remove:[]}. Each panel is {hash,original,members}. Use the staged JPEG sha256 as hash and {page,crop,receipt,assetId,byteSize} as original. Use the PNG digest for crop and copy the remaining asset fields exactly. Each member is {id,revision,number} where number is the route's exact printedLabel string. The 1–32 panels and 1–64 members per panel are in reviewed display order. A route or mark occurs only once per panel. Repeat the same route UUID and revision wherever the mark continues onto adjacent panels.
 4. Follow with exactly one action per distinct route, field markedPanel and value {parent,hashes}. Use the cliff UUID and the ordered subsequence of JPEG hashes containing that route. The entire packet must fit the 128-action limit. Existing views and explicit presentation order remain intact. This is additive and rejects already linked images, removal, citation substitution and coordinate changes.
 5. Check projection.rows and the ordered cliffPlates preview before rock publish with the same body. Retain the receipt and verify current records, plate order, labels and images. A receipt lookup by delivery digest resolves uncertain outcomes before further action. Never replay a possibly committed packet. Use rock photo with the holder UUID and JPEG digest to retrieve exact public bytes.
+
+## Documentary photographs on climbs and places
+
+Use one authenticated PDF and one public SECTOR, BOULDER, CLIFF, PROBLEM, ROUTE or PITCH in its sector. The photograph belongs to that record only. Use its active file contribution's sourceId, guide and subjectId. A caption cannot attach a route legend. Use the marked panel procedure above for actual marked illustrations.
+
+Follow the guide-revision AMEND envelope and digest rules above with plan.subject = "documentaryPhoto", one action at the current record revision and exactly one edit. Use a fresh assessment digest, request and scope. Use the current sectorRevision even when targeting the sector itself. For an existing unchanged signed sourcePhoto, use decision "correct", field "classifyPhoto" and this value shape. Substitute exact current fields and the assessed caption. No stage or re-upload is needed.
+
+```json
+{"role":"DOCUMENTARY","subjectId":"<file subject UUID>","sectorRevision":12,"hash":"<JPEG SHA256>","page":8,"assetId":"<catalogue UUID>","byteSize":12345,"caption":"<caption and credit>","mediaRevision":1}
+```
+
+For a new image stage as above. Use decision "enrich", field "sourcePhoto" and this value shape.
+
+```json
+{"role":"DOCUMENTARY","subjectId":"<file subject UUID>","sectorRevision":12,"hash":"<JPEG SHA256>","page":8,"assetId":"<catalogue UUID>","byteSize":12345,"caption":"<caption and credit>","crop":"<PNG SHA256>","receipt":"<stage receipt SHA256>"}
+```
+
+Use rock preview with {"packets":[packet],"staged":[]} for reuse or include the stage run UUID for a new image. Check projection.rows[].documentaryPhoto, then rock publish with the identical body only after review. Check the typed documentaryPhoto in the preview and publication receipt. The owner stores the signed bindings at state.documentaryPhotos alongside the unchanged V2 record layout. Use rock record to check the asset identity, caption and media revision. Read the citation from Explorer view.media or the short list details.documentaryPhotos, matched by id and sha256. Raw record.media alone does not assert a role. The original guide-photo ID, catalogue ID and JPEG remain intact. The media revision increments on reuse. The caption includes the guide and PDF sheet. The documentaryPhoto citation binds the source and subject, request UUID, assessment digest and original JPEG. Its sourceDocumentId is a UUIDv8 from the first 32 hex digits of SHA256 of UTF-8 "rockingest:pdf:" followed by the lowercase original PDF digest, replacing hex positions 13 and 17 (one-based) with 8 and a. The signed mutation retains the full digest and the original import retains the stage proof.
+
+Missing unique signed photo history means the last 512 revisions cannot prove an uninterrupted import with its preceding revision. Do not restage or relabel linked, changed, hidden or protected images. Resolve an uncertain outcome by receipt lookup before any further decision.

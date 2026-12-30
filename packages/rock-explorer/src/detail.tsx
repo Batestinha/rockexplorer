@@ -185,7 +185,7 @@ export function Detail({ ctx, item, showMap, guide }: { guide:GuideActions; ctx:
     {details.originals?.length && ctx.openOriginal ? <div className="rx-actions">
       {details.originals.map(ref=><Button key={ref.book} icon={<BookOpen />} title={ref.title}
         onClick={()=>ctx.openOriginal?.(ref.book,ref.page)}>
-        {details.originals!.length===1?t('Original topo','Croqui original'):ref.title}
+        {details.originals!.length===1?t('Guide reference','Referência do guia'):ref.title}
       </Button>)}
     </div> : null}
     {history && <Alert tone="warning" title={history.status==='DESTROYED'
@@ -198,7 +198,7 @@ export function Detail({ ctx, item, showMap, guide }: { guide:GuideActions; ctx:
     {['BOULDER','CLIFF','AREA','SECTOR','REGION'].includes(kind) && !item.geometry && !item.extent &&
       <Alert tone="info" title={t('Position unknown','Posição desconhecida')}
         detail={t('A dotted pin is for browsing only. Do not use it for directions.','O marcador pontilhado serve apenas para consulta. Não o use para navegação.')} />}
-    {isClimb(kind) && item.view?.ancestors.at(-1)?.kind==='SECTOR' && !details.climb?.rockId &&
+    {!history && isClimb(kind) && item.view?.ancestors.at(-1)?.kind==='SECTOR' && !details.climb?.rockId &&
       <Alert tone="info" title={t('Exact rock pending','Rocha por identificar')} />}
     {kind !== 'APPROACH' && details.approximate && (item.extent || item.geometry) && <Alert tone="info" title={details.certainty==='UNKNOWN'
       ? t('Location unknown','Localização desconhecida') : details.veryRough || details.certainty==='VERY_UNCERTAIN'

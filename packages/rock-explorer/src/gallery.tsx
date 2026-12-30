@@ -10,7 +10,7 @@ import { Mark } from './entries'
 import { grade, isClimb, label, marked, useRead, type Entry, type Item, type PageData } from './records'
 
 import { climbNotes, legendPath, type Note } from './legend'
-import { guideKey, pairedOriginal, fullFrames, originalFallback, printedPhoto, printedMembers, printedNumber, guideAlbum, guidePlace, photos, photoPanels, splitPhoto, preferPanels, linkedSheet, coversNumbering, sameNumbering, type Slide, type Sheet } from './album'
+import { markedView, guideKey, pairedOriginal, fullFrames, originalFallback, printedPhoto, printedMembers, printedNumber, guideAlbum, guidePlace, photos, photoPanels, splitPhoto, preferPanels, linkedSheet, coversNumbering, sameNumbering, type Slide, type Sheet } from './album'
 
 function inspect(img: HTMLImageElement, image: Slide): Sheet {
   const width=img.naturalWidth, height=img.naturalHeight
@@ -42,9 +42,11 @@ function useAlbum(item: Item, rows?: Item[], preview?: Context['originalPreview'
     const extra=panels.filter(m=>!excluded.has(m.sha256!)&&!item.media.some(local=>local.sha256===m.sha256)
       && !available.some(local=>local.layer&&m.replaces?.includes(local.sha256!)))
     const covered=new Set(extra.flatMap(m=>m.replaces??[]))
-    available=[...extra,...available.filter(m=>!covered.has(m.sha256!))]
+    available=[...extra,...available.filter(m=>m.documentaryPhoto||!covered.has(m.sha256!))]
   }
-  const views = groupOriginal(item,preview ? fullFrames(item,available,failed) : available)
+  const documentary=available.filter(m=>m.documentaryPhoto)
+  const gallery=available.filter(m=>!m.documentaryPhoto)
+  const views = groupOriginal(item,preview ? fullFrames(item,gallery,failed) : gallery)
   const media = preferPanels(views.flatMap(m => {
     const sheet = m.inspect && sheets.get(m.sha256!)
     return sheet ? splitPhoto(item,m,sheet) : [m]
@@ -88,7 +90,7 @@ function useAlbum(item: Item, rows?: Item[], preview?: Context['originalPreview'
       {layer && <GuideOverlay lines={layer} crop={box} size={image.size!} active={active}/>}
     </span>
   }
-  return {media,render,tone,failed:new Set([...failed,...unloaded.keys()]),sheets,retry:()=>{setUnavailable(new Set());setFailed(new Set());setUnloaded(new Map())}}
+  return {documentary,media,render,tone,failed:new Set([...failed,...unloaded.keys()]),sheets,retry:()=>{setUnavailable(new Set());setFailed(new Set());setUnloaded(new Map())}}
 }
 
 export function Cover({item,fallback}:{item:Item;fallback:React.ReactNode}) {
@@ -174,10 +176,11 @@ export function Gallery({ctx,item,rows=[],panels,overview,guide,childrenHere}:Ga
   const frames=all.filter(m=>m.kind!=='SOURCE_MAP')
   const tabs=!stack && guidePlace(item) && maps.length>0 && frames.length>0
   const media=tabs ? (section==='maps'?maps:frames) : all
-  const originalLabel=t('Original topo','Croqui original')
   const [showPhotos,setShowPhotos] = useState(false)
   const [broken,setBroken] = useState<string>()
-  const original = ctx.openOriginal && ctx.originalPreview ? originalFallback(item,media) : undefined
+  // A reader reference without a bound mark is still reachable from
+  // detail. Never pick its first page as the selected climb's picture.
+  const original = !isClimb(item.kind) && !album.documentary.length && ctx.openOriginal && ctx.originalPreview ? originalFallback(item,media) : undefined
   const preview = original?.raster && original.raster !== broken && ctx.originalPreview?.(original.raster)
   const showingOriginal = !!preview && (!showPhotos || !media.length) && (!panels || !media.length)
   const [position,setPosition]=useState(0)
@@ -198,7 +201,7 @@ export function Gallery({ctx,item,rows=[],panels,overview,guide,childrenHere}:Ga
     options={[{value:'original',label:t('Guide','Guia')},{value:'photos',label:t('Photos','Fotos')+' ('+media.length+')'}]}
     onChange={value=>setShowPhotos(value==='photos')} />
   if (showingOriginal && preview && original) {
-    const title = original.section ? t('Sector gallery','Galeria do setor')+' · '+original.section : originalLabel
+    const title = original.section ? t('Sector gallery','Galeria do setor')+' · '+original.section : t('Guide reference','Referência do guia')
     return <>{toggle}<figure className="rx-gallery">
       <button className="rx-original" type="button" aria-label={t('Open in reader','Abrir no leitor')+' · '+original.title}
         onClick={()=>ctx.openOriginal?.(original.book,original.page)}>
@@ -211,6 +214,8 @@ export function Gallery({ctx,item,rows=[],panels,overview,guide,childrenHere}:Ga
     </figure>{unmatched}</>
   }
   return <>{toggle}
+    {isClimb(item.kind)&&!media.some(m=>markedView(item,m))&&failed.size===0&&
+      <p className="rx-dim">{t('No linked topo for this climb','Sem croqui associado a esta escalada')}</p>}
     {tabs && <Segmented<'maps'|'photos'> size="small" aria-label={t('Guide images','Imagens do guia')}
       value={section} options={[
         {value:'maps',label:t('Maps','Mapas')+' ('+maps.length+')'},
@@ -223,6 +228,8 @@ export function Gallery({ctx,item,rows=[],panels,overview,guide,childrenHere}:Ga
     {(stack?media:media.slice(index,index+1)).map(current=>
       <Photo key={stack?JSON.stringify([current.id,current.sha256,current.background?.sha256,current.crop]):section} {...{ctx,item,rows,guide,album,current,index,stack,setPosition,siblings,count:media.length}}/>)}
     {unmatched}
+    {album.documentary.map(current=><Photo key={'documentary-'+current.id}
+      {...{ctx,item,rows,guide,album,current,index:0,stack:true,setPosition,siblings,count:1}} />)}
   </>
 }
 
@@ -284,7 +291,7 @@ function Photo({ctx,item,rows,guide,album,current,index,stack,setPosition,siblin
   const currentLine=legend?.find(l=>l.climbId===active)
   const currentName=notes.get(active)?.name??image.presentation?.routes.find(l=>l.problemId===active)?.name
   const printed=printedPhoto(image)
-  const kind = original || image.frame || image.beforeCleanup ? originalLabel : image.id==='guide-plate:'+image.sha256 ? t('Marked illustration','Ilustração marcada') : printed ? t('Guide photo','Foto do guia') : label(t, image.kind)
+  const kind = image.documentaryPhoto ? t('Documentary photo','Fotografia documental') : image.frame || image.beforeCleanup ? t('Guide reference','Referência do guia') : original ? originalLabel : image.id==='guide-plate:'+image.sha256 ? t('Marked illustration','Ilustração marcada') : printed ? t('Guide photo','Foto do guia') : label(t, image.kind)
   const references=guideKey(item,image,rows)
   const mapLinks=image.kind==='SOURCE_MAP' && <>
     <p className="rx-dim">{t('Guide illustration. Paths shown here may be unverified.','Ilustração do guia. Os caminhos assinalados podem estar por verificar.')}</p>

@@ -100,7 +100,7 @@ export function mediaForRecord(record:ClimbingRecord,records:ReadonlyMap<string,
     const original=index.originalDrawings.get(t);
     if(original&&!photos.includes(original))photos.push(original);
   }
-  const bound=(r:ClimbingRecord)=>r.media.map(m=>r.climb&&['PHOTO','TOPO'].includes(m.kind)&&!m.publication&&!m.documentaryPhoto?{...m,problemIds:[...new Set([...m.problemIds,r.id])]}:m);
+  const bound=(r:ClimbingRecord)=>r.media.map(m=>r.climb&&['PHOTO','TOPO'].includes(m.kind)&&!m.publication&&!m.documentaryPhoto&&m.id!=='guide-photo:'+m.sha256?{...m,problemIds:[...new Set([...m.problemIds,r.id])]}:m);
   const children=index.children.get(record.id)?.filter(r=>r.climb)??[];
   const owned=[...bound(record),...children.flatMap(r=>bound(r).filter(m=>!m.documentaryPhoto))];
   // A verified guide sheet can be published on the sector. A rock only
@@ -118,9 +118,14 @@ export function mediaForRecord(record:ClimbingRecord,records:ReadonlyMap<string,
   // inputs are private to the presentation until the signed decision resolves.
   const frames=holders.filter(h=>h.id===record.parentId).flatMap(h=>h.media.filter(m=>
     m.provider==='CATALOG'&&m.kind==='PHOTO'&&m.id==='guide-frame:'+m.sha256&&m.status==='READY'));
+  // Only an explicit link can promote a holder's original into a climb gallery.
+  const plates=record.climb?holders.filter(h=>h.stage!=='ARCHIVED'&&h.visibility==='PUBLIC'&&
+    (h.id===record.climb!.sectorId||h.id===record.climb!.rockId)).flatMap(h=>h.media.filter(m=>m.kind==='PHOTO'&&m.status==='READY'&&
+    m.provider==='CATALOG'&&(!m.visibility||m.visibility==='PUBLIC')&&!m.documentaryPhoto&&!m.preparation&&!m.publication&&!m.imageView&&
+    (m.id==='guide-photo:'+m.sha256||m.id==='guide-plate:'+m.sha256)&&m.problemIds.includes(record.id))):[];
   const drawings=holders.flatMap(holder=>holder.media.filter(m=>m.kind==='GUIDE_DRAWING'&&m.status!=='ARCHIVED'&&m.problemIds.some(id=>climbIds.has(id))));
   const unique=new Map<string,ClimbingRecord['media'][number]>();
-  for(const m of [...owned,...topos,...photos,...drawings,...frames]){if(m.kind==='SOURCE_MAP'&&!record.media.includes(m))continue;const old=unique.get(m.id);unique.set(m.id,old&&old!==m?{...m,problemIds:[...new Set([...old.problemIds,...m.problemIds])]}:m);}
+  for(const m of [...owned,...topos,...photos,...drawings,...plates,...frames]){if(m.kind==='SOURCE_MAP'&&!record.media.includes(m))continue;const old=unique.get(m.id);unique.set(m.id,old&&old!==m?{...m,problemIds:[...new Set([...old.problemIds,...m.problemIds])]}:m);}
   return publishedMedia([...unique.values()],records);
 }
 

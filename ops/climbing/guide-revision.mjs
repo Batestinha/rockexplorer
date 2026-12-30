@@ -2100,7 +2100,121 @@ function originalMaps(graph,p,core){
   return new Map([[r.id,next]])
 }
 
+// Reuse requires the exact signed import and an uninterrupted, unchanged
+// asset through the current head. Never turn a later human edit into a proof.
+export const documentarySQL=`WITH events AS (
+ SELECT r.id,r.revision head,h.revision,h.actor,h.operation,h.decision_id,h.mutation_id,
+ (SELECT photo FROM jsonb_array_elements(h.state#>'{record,media}') photo
+    WHERE photo->>'id'=$2) photo
+ FROM climbing.records r JOIN climbing.changes h ON h.record_id=r.id
+ WHERE r.id=$1 AND h.revision>r.revision-512
+), audit AS (
+ SELECT *,lag(photo) OVER (ORDER BY revision) previous FROM events
+)
+SELECT a.id,a.head::integer head,a.revision::integer introduced,a.photo,
+ m.request#>>'{p,original}' original,m.request#>>'{p,sourceId}' source,m.request#>>'{p,guide}' guide,
+ e.edit->'value' AS asset
+FROM audit a JOIN climbing.mutations m ON m.actor=a.actor AND m.mutation_id=a.mutation_id
+CROSS JOIN LATERAL jsonb_array_elements(m.request#>'{p,edits}') WITH ORDINALITY AS e(edit,n)
+WHERE a.actor='service:rockingest' AND a.operation='EDIT'
+ AND m.request#>>'{p,contract}'='rockingest.guide-revision.v1'
+ AND m.request#>>'{p,request}'=a.mutation_id::text AND m.request#>>'{grant,id}'=a.decision_id
+ AND m.request#>>'{grant,kind}'='SERVICE' AND m.request#>>'{grant,manifest}'=m.request_sha256
+ AND m.request#>'{p,plan,actions}'->(e.n::int-1)->>'recordId'=a.id
+ AND e.edit->>'field'='sourcePhoto' AND e.edit#>>'{value,hash}'=a.photo->>'sha256'
+ AND a.previous IS NULL AND EXISTS (SELECT 1 FROM events b WHERE b.revision=a.revision-1)
+ AND (SELECT count(*)=a.head-a.revision+1 AND bool_and(b.photo IS NOT DISTINCT FROM a.photo)
+      FROM events b WHERE b.revision>=a.revision)`
+
+// Content-addressed UUIDv8 in the signed PDF namespace. The mutation retains
+// the complete document digest, assessment and catalogue receipt.
+function documentKey(original){
+  const h=sha('rockingest:pdf:'+original)
+  return [h.slice(0,8),h.slice(8,12),'8'+h.slice(13,16),'a'+h.slice(17,20),h.slice(20,32)].join('-')
+}
+
+function documentary(graph,p,core,history){
+  assert(p.operation==='AMEND'&&p.edits.length===1,'One documentary decision per signed request')
+  const [a]=p.plan.actions,[e]=p.edits
+  const {field,assessment,value}=e
+  assert.deepEqual(e,{field,assessment,value,finding:a.finding})
+  assert(hex(assessment)&&a.finding===sha(JSON.stringify(sorted([assessment,value]))),'Photo assessment mismatch')
+  const sector=available(graph.get(p.plan.sectorId))
+  const state=graph.get(a.recordId),r=available(state)
+  const {hash,page,assetId,byteSize,caption,subjectId,sectorRevision,mediaRevision,crop,receipt}=value
+  const reuse=field==='classifyPhoto'
+  assert(reuse?a.decision==='correct':field==='sourcePhoto'&&a.decision==='enrich','Wrong documentary action')
+  assert.deepEqual(value,{role:'DOCUMENTARY',hash,page,assetId,byteSize,caption,subjectId,sectorRevision,
+    ...(reuse?{mediaRevision}:{crop,receipt})})
+  assert(r.id===a.recordId&&r.revision===a.revision&&sector.kind==='SECTOR'&&sectorRevision===sector.revision,'Stale photo scope')
+  assert(!r.generated&&!state.routeHistory&&['SECTOR','BOULDER','CLIFF','PROBLEM','ROUTE','PITCH'].includes(r.kind))
+  if(r.climb){
+    assert(r.climb.sectorId===sector.id&&r.parentId===(r.climb.rockId??sector.id),'Wrong climb scope')
+    if(r.climb.rockId)assert(available(graph.get(r.parentId)).parentId===sector.id,'Wrong formation')
+  }else assert(r.kind==='SECTOR'?r.id===sector.id:r.parentId===sector.id,'Outside signed sector')
+  const matches=s=>s.kind==='file'&&s.guide===p.guide&&s.sourceId===p.sourceId&&s.subjectId===subjectId
+  assert(uuid(subjectId)&&r.sources.filter(matches).length===1&&state.contributions.some(c=>!c.withdrawn&&!c.markedReview&&
+    !c.unverified?.some(m=>['media','sources'].includes(m.field))&&c.fields.sources?.some(matches)),
+    'Expected current file source and subject')
+  assert(!state.confirmations?.some(c=>c.field==='media')&&!r.sourceResolution?.unresolved?.includes('media')&&
+    !r.verification?.unverified?.some(m=>m.field==='media'),'Protected or unresolved media')
+  assert(hex(hash)&&uuid(assetId)&&Number.isSafeInteger(byteSize)&&byteSize>0&&Number.isSafeInteger(page)&&page>0)
+  assert(typeof caption==='string'&&caption.trim()===caption&&caption&&caption.length<=1800)
+  const id='guide-photo:'+hash
+  const old=r.media.find(m=>m.id===id)
+  const base={id,assetId,kind:'PHOTO',provider:'CATALOG',status:'READY',revision:1,problemIds:[],
+    sha256:hash,byteSize,mimeType:'image/jpeg'}
+  const credit=text=>text+' · '+p.guide+' · PDF p. '+page
+  if(reuse){
+    const proof=history.get(r.id)
+    assert(old&&mediaRevision===old.revision&&proof?.head===r.revision&&proof.original===p.original&&
+      proof.source===p.sourceId&&proof.guide===p.guide,'Missing unchanged signed sourcePhoto history')
+    const v=proof.asset
+    assert(hex(v.crop)&&hex(v.receipt)&&v.page===page&&v.hash===hash&&v.assetId===assetId&&v.byteSize===byteSize,
+      'Prior sourcePhoto receipt mismatch')
+    assert.deepEqual(old,proof.photo)
+    assert.deepEqual(old,{...base,attribution:credit(v.caption)},'Expected the unchanged, unlinked original')
+    assert.deepEqual(state.corrections.media?.find(m=>m.id===id),old,'Not a resident photo')
+  }else assert(!old&&hex(crop)&&hex(receipt),'Use the existing photo or a verified new crop')
+  assert(!state.suppressedMediaIds?.includes(id)&&!state.providerMedia?.some(s=>s.assetIds.includes(id)),'Managed or hidden photo')
+  // An alias of the bytes may be a digital background on another record.
+  for(const {record:t} of graph.values()){
+    const bound=x=>x===id||x===assetId
+    assert(!bound(t.presentation?.photoId)&&!t.climb?.drawings.some(d=>bound(d.photoId)||d.photoSha256===hash)&&
+      !t.media.some(m=>m!==old&&(bound(m.presentation?.photoId)||m.publication?.photoSha256===hash||
+        m.publication?.originalSha256===hash||m.preparation?.originalSha256===hash||m.imageView?.originalSha256===hash||
+        ((m.sha256===hash||m.assetId===assetId||m.id===id)&&!m.documentaryPhoto))),
+      'Asset already serves a gallery, drawing or topo')
+  }
+  assert(!state.documentaryPhotos?.some(m=>m.id===id),'Already classified')
+  const entry={...base,revision:reuse?mediaRevision+1:1,attribution:credit(caption),documentaryPhoto:{
+    sourceId:p.sourceId,sourceDocumentId:documentKey(p.original),sourceSubjectId:subjectId,
+    evidenceId:p.request,evidenceSha256:assessment,originalSha256:hash}}
+  // Keep visibility choices, suppressed items and historical corrections
+  // separate from the current provider projection.
+  const {documentaryPhoto:_,...image}=entry
+  const prior=state.corrections.media??r.media
+  assert(reuse||!prior.some(m=>m.id===id||m.assetId===assetId||m.sha256===hash),'Already in the media correction')
+  const media=old?prior.map(m=>m.id===id?image:m):[...prior,image]
+  const next={...state,documentaryPhotos:[...state.documentaryPhotos??[],entry],corrections:{...state.corrections,media}}
+  next.record=core.resolveRecordState(next)
+  assert.deepEqual(next.record.media.filter(m=>m.id===id),[image])
+  const expected={...r,revision:r.revision+1}
+  if(old)expected.media=r.media.map(m=>m===old?image:m)
+  else {
+    assert.deepEqual(next.record.media.filter(m=>m.id!==id),r.media,'Other media changed')
+    expected.media=next.record.media
+  }
+  if(!r.grouping&&next.record.grouping)expected.grouping={membership:'AUTOMATIC',nameComponents:[]}
+  if(state.providerMedia?.length&&!old&&r.presentation)
+    expected.presentation={...r.presentation,mediaOrder:[...r.presentation.mediaOrder,id]}
+  assert.deepEqual(next.record,expected,'Unexpected change outside the reviewed photo')
+  core.RecordStateSchema.parse(next)
+  return new Map([[r.id,next]])
+}
+
 export function revise(graph,p,core,histories=new Map()){
+  if(p.plan.subject==='documentaryPhoto')return documentary(graph,p,core,histories)
   if(p.plan.subject==='sourceMapSpread')return originalMaps(graph,p,core)
   if(spatialSubject(p.plan.subject))return geographyAmendment(graph,p,core,histories)
   if(p.plan.subject==='webGallery')return webGallery(graph,p,core)
@@ -2425,6 +2539,11 @@ async function run(){
         assert(!histories.has(row.id),'Ambiguous grade delivery')
         histories.set(row.id,row)
       }
+    }
+    if(p.plan.subject==='documentaryPhoto'&&p.edits[0].field==='classifyPhoto'){
+      const rows=(await query(documentarySQL,[ids[0],'guide-photo:'+p.edits[0].value.hash])).rows
+      assert.equal(rows.length,1,'Missing unique signed photo history')
+      histories.set(ids[0],rows[0])
     }
     const reviewing=p.plan.subject==='editorialReview'
     if(p.plan.subject==='topoRevision'||(p.edits[0].field==='guideGallery'&&p.edits[0].value.direct)){

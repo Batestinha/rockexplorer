@@ -9,7 +9,8 @@ import assert from 'node:assert/strict'
 import pg from 'pg'
 import * as core from '../dist/climbing/record-state.js'
 const access=process.argv[2]==='access'
-const {graph,id,p,grant,created}=access
+const doc=process.argv[2]==='documentary'
+const {graph,id,p,grant,created,seed}=doc?await import('./guide-documentary-check.mjs'):access
   ? await import('./guide-access-check.mjs')
   : await import('./guide-parent-check.mjs')
 const connectionString='postgresql://postgres@127.0.0.1/review_fixture'
@@ -30,6 +31,7 @@ try{
   await query('UPDATE climbing.contract_activation SET active=true WHERE version=2')
   for(const [key,state] of graph){
     await query('INSERT INTO climbing.records(id,revision,state) VALUES($1,$2,$3)',[key,state.record.revision,state])
+    if(doc&&key===id){await seed(query,actor);continue}
     await query("INSERT INTO climbing.changes(record_id,revision,state,operation,actor,decision_id,mutation_id) VALUES($1,$2,$3,'CREATE',$4,$5,$6)",
       [key,state.record.revision,state,actor,randomUUID(),randomUUID()])
   }
@@ -61,7 +63,27 @@ try{
   assert.deepEqual(after.filter(x=>x.id!==id),before.filter(x=>x.id!==id))
   const actual=after.find(x=>x.id===id).state
   assert.deepEqual(actual,created)
-  assert.equal((await query('SELECT 1 FROM climbing.changes WHERE record_id=$1',[id])).length,access?2:1)
+  if(doc){
+    const {ClimbingStore}=await import('../services/climbing-api/dist/store.js')
+    const pool=new pg.Pool({connectionString,max:2})
+    try{
+      const owner=new ClimbingStore(pool)
+      const index=await owner.explorer(['PUBLIC'])
+      const item=index.item(id)
+      assert.deepEqual(item.view.media.find(m=>m.id===created.documentaryPhotos[0].id),created.documentaryPhotos[0])
+      assert.deepEqual(item.details.documentaryPhotos[0].documentaryPhoto,created.documentaryPhotos[0].documentaryPhoto)
+      assert.deepEqual(item.view.record.media,actual.record.media)
+      assert.deepEqual(index.item(item.parentId).media,[])
+      if(process.argv[3]==='compat'){
+        const legacy=await import('./compat/dist/climbing/explorer.js')
+        legacy.ClimbingExplorerItemSchema.parse(item)
+        legacy.ClimbingExplorerSnapshotSchema.parse(index.snapshot({}))
+        legacy.ClimbingExplorerExportPageSchema.parse(index.exportPage({}))
+        console.log('PASS pinned API detail, snapshot and export')
+      }
+    }finally{await pool.end()}
+  }
+  assert.equal((await query('SELECT 1 FROM climbing.changes WHERE record_id=$1',[id])).length,doc?3:access?2:1)
   assert.equal((await query('SELECT 1 FROM climbing.aliases')).length,0)
   console.log('PASS locked',p.plan.subject,'rehearsal, late rollback, isolated signed commit, immutable children, no aliases and receipt')
 }finally{server?.close();await db.end()}

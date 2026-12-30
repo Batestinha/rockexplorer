@@ -283,12 +283,14 @@ export const ClimbingRecordSchema=z.object({
       const citation=media.documentaryPhoto;
       const assetIds=new Set([media.id,media.assetId]);
       const hashes=new Set([media.sha256,citation.originalSha256]);
-      if(!isClimb(record.kind)||media.kind!=='PHOTO'||media.provider!=='CATALOG'||media.status!=='READY'||
-        media.id!==media.assetId||!media.sha256||!media.byteSize||media.mimeType!=='image/jpeg'||!media.attribution?.trim()||
+      const guide=media.id==='guide-photo:'+media.sha256&&citation.originalSha256===media.sha256&&
+        citation.sourceDocumentId[14]==='8'&&(isClimb(record.kind)||['SECTOR','BOULDER','CLIFF'].includes(record.kind));
+      if((!guide&&(!isClimb(record.kind)||media.id!==media.assetId))||media.kind!=='PHOTO'||media.provider!=='CATALOG'||media.status!=='READY'||
+        !media.sha256||!media.byteSize||media.mimeType!=='image/jpeg'||!media.attribution?.trim()||
         media.problemIds.length||media.versionId||media.source||media.imageView||media.preparation||media.presentation||media.publication||
         !record.sources.some(s=>s.sourceId===citation.sourceId&&s.subjectId===citation.sourceSubjectId))
-        issue('A documentary photograph is a ready, separately cited Catalog photo of its own climb');
-      if(record.climb?.drawings.some(d=>assetIds.has(d.photoId)||hashes.has(d.photoSha256))||
+        issue('A documentary photograph is a ready, separately cited Catalog photo of its own climb or place');
+      if((record.presentation?.photoId&&assetIds.has(record.presentation.photoId))||record.climb?.drawings.some(d=>assetIds.has(d.photoId)||hashes.has(d.photoSha256))||
         record.media.some((other,i)=>i!==mediaIndex&&(assetIds.has(other.id)||assetIds.has(other.assetId)||
           Boolean(other.sha256&&hashes.has(other.sha256))||Boolean(other.imageView&&hashes.has(other.imageView.originalSha256))||
           Boolean(other.preparation&&hashes.has(other.preparation.originalSha256))||

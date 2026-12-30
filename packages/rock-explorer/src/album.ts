@@ -20,6 +20,21 @@ function prepared(m: Media) {
     && verified(m.preparation,m.sha256) && (!m.imageView || m.imageView.originalSha256===m.preparation!.originalSha256)
 }
 
+// Older saved lists can omit the citation that is present in the full view.
+// Use both keys. A matching filename or a missing legend proves no role.
+function cited(item:Item):Item {
+  const citations=item.view?.media??item.details.documentaryPhotos??[]
+  const proofs=new Map(citations.filter(m=>m.documentaryPhoto).map(m=>[m.id,m]))
+  const media=proofs.size?item.media.map(m=>{
+    const ref=proofs.get(m.id)
+    return ref&&ref.sha256===m.sha256 ? {...m,documentaryPhoto:ref.documentaryPhoto} : m
+  }):item.media
+  // A stale saved render may still point at an explicitly classified original.
+  const excluded=new Set(media.filter(m=>m.documentaryPhoto&&m.sha256&&m.id==='guide-photo:'+m.sha256).map(m=>m.sha256!))
+  if(!excluded.size)return proofs.size?{...item,media}:item
+  return {...item,media:media.filter(m=>m.documentaryPhoto||![m.sha256,m.publication?.photoSha256,m.publication?.originalSha256,
+    m.imageView?.originalSha256,m.preparation?.originalSha256].some(h=>h&&excluded.has(h)))}
+}
 function eligible(m: Media) {
   // A signed gallery's assets are inputs, even after its decision goes stale.
   if (m.status !== 'READY' || !hash(m.sha256) || m.id.startsWith('guide-frame:')) return false
@@ -39,7 +54,8 @@ export function photos(item: Item, failed = new Set<string>()): Slide[] {
 // Rebuild the legend from the current authorized publication. Page crops carry
 // only the precise climb and number bindings, never a cached name or grade.
 export function guideAlbum(item: Item, rows: Item[], failed = new Set<string>()): Slide[] {
-  const available = new Map(item.media.filter(eligible).map(m=>[m.sha256!,m]))
+  item=cited(item)
+  const available = new Map(item.media.filter(m=>eligible(m)&&!m.documentaryPhoto).map(m=>[m.sha256!,m]))
   const visuals = item.details.guideVisuals ?? []
   const hidden = new Set(visuals.map(v=>v.sha))
   const joined = new Set<string>()
@@ -94,7 +110,7 @@ export function guideAlbum(item: Item, rows: Item[], failed = new Set<string>())
   const seen=new Set<string>()
   function add(m: Slide) {
     // Several distinct views can belong to the same signed sheet.
-    const key = m.layer ? JSON.stringify([m.sha256,m.background?.sha256,m.crop]) : m.sha256!
+    const key = m.documentaryPhoto ? m.id : m.layer ? JSON.stringify([m.sha256,m.background?.sha256,m.crop]) : m.sha256!
     if (!seen.has(key)) { frames.push(m); seen.add(key) }
   }
   for (const [id,m] of [...maps].sort(([,a],[,b])=>(a.source?.order??0)-(b.source?.order??0))) {
@@ -107,12 +123,12 @@ export function guideAlbum(item: Item, rows: Item[], failed = new Set<string>())
   }
   const show=(m:Slide)=>m.kind!=='SOURCE_MAP' && !hidden.has(m.sha256!) && !covered.has(m.sha256!)
     && !hidden.has(m.publication?.originalSha256 ?? m.imageView?.originalSha256 ?? '')
-  for (const m of standardPhotos(item,failed).filter(show)) add(m)
+  for (const m of standardPhotos(item,failed).filter(m=>m.documentaryPhoto||show(m))) add(m)
   const byRock=new Map<string,Slide[]>()
   const local=new Map<string,Slide>()
   for (const row of rows) {
     if (row.parentId!==item.id || !['BOULDER','CLIFF'].includes(row.kind)) continue
-    const slides=standardPhotos(row,failed).map(m=>({...m,rock:row.id}))
+    const slides=standardPhotos(row,failed).filter(m=>!m.documentaryPhoto).map(m=>({...m,rock:row.id}))
     for (const m of slides) if (m.publication && covered.has(m.sha256!)) local.set(m.sha256!,m)
     byRock.set(row.id,slides.filter(show))
   }
@@ -176,6 +192,7 @@ export function printedNumber(problem: Item | undefined, parent: string, image: 
 export function markedView(item: Item, image: Slide) {
   const holder = item.kind === 'BOULDER' || item.kind === 'CLIFF'
   const depicts = (ids: string[]) => holder ? ids.length > 0 : ids.includes(item.id)
+  if (image.documentaryPhoto)return false
   if (image.layer) return depicts(image.layer.map(l=>l.climbId))
   if (image.publication) return depicts(image.publication.routes.map(r => r.climbId))
   if (image.kind === 'GUIDE_DRAWING') {
@@ -187,6 +204,7 @@ export function markedView(item: Item, image: Slide) {
 
 export function originalFallback(item: Item, slides: Slide[]) {
   if (!['BOULDER','CLIFF','PROBLEM','ROUTE','PITCH'].includes(item.kind)) return
+  if(slides.some(m=>m.documentaryPhoto))return
   if (slides.some(image => markedView(item,image))) return
   const ref = item.details.originals?.find(ref => ref.raster)
   if (slides.some(image => image.frame || image.beforeCleanup) &&
@@ -229,7 +247,7 @@ function completeRender(m: Media, ids: string[]) {
 }
 
 export function pairedOriginal(slide: Slide | undefined): Slide | undefined {
-  if (!slide?.originalPhoto) return
+  if (!slide?.originalPhoto||slide.documentaryPhoto||slide.originalPhoto.documentaryPhoto) return
   return {...slide.originalPhoto,beforeCleanup:true,
     ...(slide.crop?{crop:slide.crop,size:slide.size}:{}),...(slide.rock!==undefined?{rock:slide.rock}:{})}
 }
@@ -256,6 +274,7 @@ function originalPairs(item:Item) {
 }
 
 function standardPhotos(item: Item, failed: Set<string>): Slide[] {
+  item=cited(item)
   const pairs=originalPairs(item)
   const ready = item.media.filter(m => (eligible(m)||pairs.has(m)) && !failed.has(m.sha256!))
   // The reader can explicitly pair alternate crops with a complete ordered set.

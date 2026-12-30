@@ -99,7 +99,7 @@ export const ClimbingExplorerExportPageSchema=z.object({schemaVersion:z.literal(
 export const ClimbingExplorerResolutionSchema=z.object({revision:z.string(),items:z.array(z.object({
   id:RecordIdSchema,record:ClimbingExplorerItemSchema.nullable()}).strict()).max(40)}).strict();
 import type {RecordState} from './record-state.js';
-export type ClimbingExplorerEntry={routeHistory?:RecordState['routeHistory'];topoPanels?:unknown[];ownerTraces?:unknown[];record:ClimbingRecord;updatedAt:string;createdByHuman?:boolean;humanEdited?:boolean;sourceReferences?:ClimbingRecord['sources']};
+export type ClimbingExplorerEntry={documentaryPhotos?:ClimbingRecord['media']|undefined;routeHistory?:RecordState['routeHistory'];topoPanels?:unknown[];ownerTraces?:unknown[];record:ClimbingRecord;updatedAt:string;createdByHuman?:boolean;humanEdited?:boolean;sourceReferences?:ClimbingRecord['sources']};
 export class ClimbingExplorerBoundError extends Error{}
 
 /** Saved application projections carried producer-local references. New owner
@@ -193,7 +193,17 @@ export class ClimbingExplorerIndex{
   constructor(entries:readonly ClimbingExplorerEntry[],private readonly aliases:ReadonlyMap<string,string>,readonly revision:string,private readonly originalPhotos?:ReadonlyMap<string,string>){
     if(entries.length>EXPLORER_RECORD_LIMIT||aliases.size>250000)throw Error('Climbing explorer exceeds its bound');
     const readable=new Set(entries.map(e=>e.record.id));
-    entries=entries.map(e=>({...e,record:projectRopedRecord(e.record,readable)}));
+    // Join only after visibility filtering. Neither the decision nor a
+    // sibling's photograph can make a suppressed asset readable.
+    entries=entries.map(e=>{
+      const record=projectRopedRecord(e.record,readable);
+      if(!e.documentaryPhotos?.length)return {...e,record};
+      const media=record.media.map(m=>{
+        const match=e.documentaryPhotos!.find(p=>p.id===m.id&&p.sha256===m.sha256&&p.assetId===m.assetId&&p.revision===m.revision);
+        return match?.documentaryPhoto?{...m,documentaryPhoto:match.documentaryPhoto}:m;
+      });
+      return {...e,record:{...record,media}};
+    });
     this.entries=new Map(entries.map(entry=>[entry.record.id,entry]));
     if(this.entries.size!==entries.length)throw Error('Duplicate explorer identity');
     this.records=new Map(entries.map(({record})=>[record.id,record]));
@@ -430,11 +440,16 @@ export class ClimbingExplorerIndex{
           if(climb.kind==='PITCH')c.pitches++;else{c.climbs++;if(climb.kind==='PROBLEM')c.problems++;else c.routes++;}counts.set(id,c);}
       }this.counts=counts;
     }
+    // Older consumers require id === assetId on a producer citation.
+    // V2 view.media supports the full citation and short lists carry
+    // the same binding in details, without changing record or replica IDs.
+    const guideRole=(m:ClimbingRecord['media'][number])=>m.documentaryPhoto&&m.id!==m.assetId;
+    const documentaryPhotos=resolvedMedia.filter(guideRole).map(({id,sha256,documentaryPhoto})=>({id,sha256,documentaryPhoto}));
     const media=resolvedMedia.filter(m=>m.status!=='ARCHIVED').map(m=>({id:m.id,kind:m.kind,sha256:m.sha256??null,
       byteSize:m.byteSize??null,mimeType:m.mimeType??null,status:m.status==='READY'&&m.sha256&&m.byteSize&&m.mimeType?'READY' as const:'PENDING' as const,
       revisionId:m.versionId??null,attribution:m.attribution??'',...(m.provider?{provider:m.provider,assetId:m.assetId}:{}),...(m.source?{source:m.source}:{}),
       ...(m.publication?{publication:m.publication}:{}),...(m.imageView?{imageView:m.imageView}:{}),...(m.preparation?{preparation:m.preparation}:{}),
-      ...(m.documentaryPhoto?{documentaryPhoto:m.documentaryPhoto}:{}),
+      ...(m.documentaryPhoto&&!guideRole(m)?{documentaryPhoto:m.documentaryPhoto}:{}),
       ...(m.presentation?{presentation:currentPresentation(m.presentation)}:{})}));
     const summary=r.kind==='ROUTE'?routeSummary(r,id=>this.records.get(id)):null,grade=summary?.grade??r.grade;
     const history=this.history(id);
@@ -452,6 +467,7 @@ export class ClimbingExplorerIndex{
       ...(this.openingBeyondOutline(r)?{openingBounds:this.openingBounds.get(r.id)}:{}),
       // Awaiting an update from its producer: shown, marked (obsolete records, 2026-11-19).
       ...(r.obsolete?{obsolete:r.obsolete}:{}),
+      ...(documentaryPhotos.length?{documentaryPhotos}:{}),
       ...(r.review==='MARKED_PENDING'?{review:r.review}:{}),
       // Unverified readings (2026-11-20): the record's marks, and whether its name (the map label) is one.
       ...(r.verification?{verification:r.verification,unverifiedName:Boolean(fieldVerification(r,'name')??(r.name?undefined:fieldVerification(r,'printedLabel')))}:{}),
@@ -504,7 +520,10 @@ export class ClimbingExplorerIndex{
     for(const a of [...access,...(r.kind==='APPROACH'?[r]:[])])if(a.kind==='APPROACH'){
       const route=approachPresentation(a,this.records);if(route)walks[a.id]=guideWalk(route);
     }
-    const view:RecordViewV2={contract:'rocksuite.record-view.v2',record:{...r,media:publishedMedia(r.media,this.records),...(r.climb?{climb:{...r.climb,processing:remainingClimbProcessing(r,resolvedMedia,traces.length>0)}}:{})},
+    const view:RecordViewV2={contract:'rocksuite.record-view.v2',record:{...r,media:publishedMedia(r.media,this.records).map(m=>{
+        if(!guideRole(m))return m;
+        const {documentaryPhoto:_,...recordPhoto}=m;return recordPhoto;
+      }),...(r.climb?{climb:{...r.climb,processing:remainingClimbProcessing(r,resolvedMedia,traces.length>0)}}:{})},
       credits:sourceCredits({source,provenance:{owner:'ROCKEXPLORER',sources:sourceReferences??r.sources,createdByHuman,humanEdited}}),
       media:resolvedMedia.map(m=>({...m,...(m.presentation?{presentation:currentPresentation(m.presentation)}:{})})),
       ancestors:path.filter(p=>p.id!==r.id).map(p=>({...p,kind:this.records.get(p.id)!.kind})),counts:this.counts.get(r.id)??{climbs:0,problems:0,routes:0,pitches:0},

@@ -1,0 +1,57 @@
+--- a/authorize.py
++++ b/authorize.py
+@@ -126,3 +126,5 @@
+         chart[a['recordId']]['state']['record']['kind'] in ('BOULDER','CLIFF') for a in packet['plan']['actions'])
+-    if packet['plan']['subject']=='physicalParent' or physicalAccess:
++    if packet['plan']['subject']=='documentaryPhoto':
++        check(chapter not in read(root/'library.json')['web'],'Use an authenticated PDF')
++    if packet['plan']['subject'] in ('physicalParent','documentaryPhoto') or physicalAccess:
+         check((root/'authorized').read_text().splitlines()==[chapter],'Use one authorized formation source')
+@@ -187,3 +189,3 @@
+             asset=read(Path('assets.json'))[value['crop']]
+-            if packet['plan']['subject']=='sourceMapSpread':
++            if packet['plan']['subject'] in ('sourceMapSpread','documentaryPhoto'):
+                 check((root/'authorized').read_text().splitlines()==[chapter] and asset['mimeType']=='image/jpeg','Use one PDF and its staged images')
+@@ -402,3 +404,3 @@
+     check(original['edits'][0].get('field')!='guideGallery','Use receipt lookup and a fresh reviewed request')
+-    check(original['plan']['subject'] not in ('physicalParent','placeTree','hierarchy','editorialReview','placeAccess','topoRevision','routeHistory','webGallery','walkingNetwork','cartography'),'Use receipt lookup and a fresh reviewed request')
++    check(original['plan']['subject'] not in ('documentaryPhoto','physicalParent','placeTree','hierarchy','editorialReview','placeAccess','topoRevision','routeHistory','webGallery','walkingNetwork','cartography'),'Use receipt lookup and a fresh reviewed request')
+     return dict(original,**{k:str(uuid.uuid5(uuid.UUID(original[k]),str(n))) for k in ('scope','request')})
+@@ -509,2 +511,8 @@
+                          revision=after[rid]['revision'],decision=a['decision']))
++        if packet['plan']['subject']=='documentaryPhoto':
++            photo=projected[rid]['documentaryPhoto']
++            snapshot,=[x['state'] for x in read(folder/'after.json') if x['state']['record']['id']==rid]
++            check(photo in snapshot['documentaryPhotos'] and digest(snapshot)==projected[rid]['after'],
++                  'Documentary media readback drift')
++            done[-1]['documentaryPhoto']=photo
+         if packet['plan']['subject']=='editorialReview':
+--- a/project.py
++++ b/project.py
+@@ -143,2 +143,14 @@
+         history.setdefault(row['record_id'],[]).append(row)
++if any(p.get('plan',{}).get('subject')=='documentaryPhoto' for p in packets):
++    import re
++    check(len(packets)==1 and len(packets[0]['edits'])==len(packets[0]['plan']['actions'])==1,'One documentary decision')
++    e=packets[0]['edits'][0]
++    if e.get('field')=='classifyPhoto':
++        rid=packets[0]['plan']['actions'][0]['recordId']
++        digest=e['value']['hash']
++        check(re.fullmatch('[a-f0-9]{64}',digest),'Expected an exact asset hash')
++        sql="WITH events AS (\n SELECT r.id,r.revision head,h.revision,h.actor,h.operation,h.decision_id,h.mutation_id,\n (SELECT photo FROM jsonb_array_elements(h.state#>'{record,media}') photo\n    WHERE photo->>'id'=$2) photo\n FROM climbing.records r JOIN climbing.changes h ON h.record_id=r.id\n WHERE r.id=$1 AND h.revision>r.revision-512\n), audit AS (\n SELECT *,lag(photo) OVER (ORDER BY revision) previous FROM events\n)\nSELECT a.id,a.head::integer head,a.revision::integer introduced,a.photo,\n m.request#>>'{p,original}' original,m.request#>>'{p,sourceId}' source,m.request#>>'{p,guide}' guide,\n e.edit->'value' AS asset\nFROM audit a JOIN climbing.mutations m ON m.actor=a.actor AND m.mutation_id=a.mutation_id\nCROSS JOIN LATERAL jsonb_array_elements(m.request#>'{p,edits}') WITH ORDINALITY AS e(edit,n)\nWHERE a.actor='service:rockingest' AND a.operation='EDIT'\n AND m.request#>>'{p,contract}'='rockingest.guide-revision.v1'\n AND m.request#>>'{p,request}'=a.mutation_id::text AND m.request#>>'{grant,id}'=a.decision_id\n AND m.request#>>'{grant,kind}'='SERVICE' AND m.request#>>'{grant,manifest}'=m.request_sha256\n AND m.request#>'{p,plan,actions}'->(e.n::int-1)->>'recordId'=a.id\n AND e.edit->>'field'='sourcePhoto' AND e.edit#>>'{value,hash}'=a.photo->>'sha256'\n AND a.previous IS NULL AND EXISTS (SELECT 1 FROM events b WHERE b.revision=a.revision-1)\n AND (SELECT count(*)=a.head-a.revision+1 AND bool_and(b.photo IS NOT DISTINCT FROM a.photo)\n      FROM events b WHERE b.revision>=a.revision)"
++        rows=query("SELECT coalesce(json_agg(h),'[]') FROM ("+sql.replace('$1',literal(rid)).replace('$2',"'guide-photo:"+digest+"'")+") h")
++        check(len(rows)==1,'Missing unique signed photo history')
++        history[rid]=rows[0]
+ if any(p.get('plan',{}).get('subject')=='placeAccess' for p in packets):
+--- a/ops/project.mjs
++++ b/ops/project.mjs
+@@ -7,3 +7,3 @@
+ const [documents,states,isolate,combined,history={},delivery]=JSON.parse(read(0,'utf8'))
+-const graph=new Map(states.map(s=>[s.record.id,(delivery||['placeAccess','routeHistory','webGallery','cartography','walkingNetwork','placeTree'].includes(documents[0]?.plan?.subject))?core.RecordStateSchema.parse(s):s]))
++const graph=new Map(states.map(s=>[s.record.id,(delivery||['documentaryPhoto','placeAccess','routeHistory','webGallery','cartography','walkingNetwork','placeTree'].includes(documents[0]?.plan?.subject))?core.RecordStateSchema.parse(s):s]))
+ const origins=delivery?evidenceMap(delivery):new Map(Object.entries(history))
+@@ -63,2 +63,4 @@
+       ...(p.plan.subject==='routeHistory'?{routeHistory:next.routeHistory}:{}),
++      ...(p.plan.subject==='documentaryPhoto'?{documentaryPhoto:next.documentaryPhotos.find(m=>
++        m.sha256===p.edits[i].value.hash&&m.documentaryPhoto)}:{}),
+       ...(p.edits[i].field==='guideGallery'?{guideGallery:p.edits[i].value}:{}),

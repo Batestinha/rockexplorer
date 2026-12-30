@@ -27,6 +27,24 @@ const index=(records:ClimbingRecord[])=>new ClimbingExplorerIndex(records.map(re
 const root=()=>ClimbingRecordSchema.parse({...record('climb','ROUTE'),sources:[{sourceId:uuid(2),subjectId:uuid(4)}],media:[documentary]});
 
 describe('documentary source photos retain provenance in the common short reader',()=>{
+  it('preserves the original guide id and exact citation on public places without widening producer scope',()=>{
+    const media={...documentary,id:'guide-photo:'+documentary.sha256,documentaryPhoto:{...documentary.documentaryPhoto!,
+      originalSha256:documentary.sha256!,sourceDocumentId:'00000000-0000-8000-a000-000000000003'}};
+    for(const kind of ['SECTOR','BOULDER','CLIFF'] as const){
+      const holder={...record('place',kind),sources:root().sources,media:[media]};
+      expect(ClimbingRecordSchema.safeParse({...holder,media:[documentary]}).success).toBe(false);
+      expect(ClimbingRecordSchema.safeParse({...holder,media:[{...media,problemIds:['member']}]}).success).toBe(false);
+      const {documentaryPhoto:_,...raw}=media;
+      const native=ClimbingRecordSchema.parse({...holder,media:[raw]});
+      const reader=new ClimbingExplorerIndex([{record:native,updatedAt:at,documentaryPhotos:[media]}],new Map(),'1');
+      const item=ClimbingExplorerItemSchema.parse(reader.item(holder.id));
+      expect(item.media[0]?.documentaryPhoto).toBeUndefined();
+      expect(item.view?.record.media[0]?.documentaryPhoto).toBeUndefined();
+      expect(item.view?.media[0]?.documentaryPhoto).toEqual(media.documentaryPhoto);
+      expect(item.details.documentaryPhotos).toEqual([{id:media.id,sha256:media.sha256,documentaryPhoto:media.documentaryPhoto}]);
+      expect(item.view?.media[0]?.problemIds).toEqual([]);
+    }
+  });
   it('keeps strict detail/list/snapshot/export provenance and never inherits it to the cliff',()=>{
     const route=root(),cliff=record('cliff','CLIFF'),reader=index([cliff,{...route,parentId:cliff.id}]),item=reader.item(route.id)!;
     const actual=item.media.find(m=>m.id===documentary.id)!;

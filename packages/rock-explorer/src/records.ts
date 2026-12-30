@@ -70,6 +70,7 @@ interface Facts {
   ownerTraces?: Array<{contract:'rockexplorer.trace.v2';version:string;origin:string;original:string;clean:string;size:Point;memberIds?:string[];lines:GuideLine[];equivalents?:Array<{photo:string;asset:string;background:string;render:string;revision:string}|{photo:string;asset:string;origin:string}>}>
   guidePanels?: Array<{imageSha256:string;box:number[];imageSize:number[];links:{id:string;number:number}[];duplicates?:string[]}>
   disciplineMix?: unknown
+  documentaryPhotos?: Array<{id:string;sha256:string;documentaryPhoto:unknown}>
   originals?: Array<{book:string;page:number;title:string;raster?:string;section?:string;panels?:string[];duplicates?:string[];frames?:Record<string,OriginalFrame>}>
   gradeDerived?: boolean
   gradeConversion?: { source: { system: string; value: string }; status: 'NATIVE'|'CONVERTED'|'UNRESOLVED' }
@@ -154,7 +155,7 @@ export interface Item extends Entry {
   view?: {
     record?: { sources?:Array<{sourceId:string;guide?:string;title?:string}>; visibility?:string; review?:string; printedLabel?: string; spatial?: { precision?: string; point?: Shape; footprint?: Shape } }
     children: Entry[]
-    media?: Array<{ id: string; sha256?: string; problemIds?: string[] }>
+    media?: Array<{ id: string; sha256?: string; problemIds?: string[]; documentaryPhoto?: unknown }>
     access: Entry[]
     ancestors: Entry[]
     located?: boolean

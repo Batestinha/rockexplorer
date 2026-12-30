@@ -14,7 +14,7 @@ import {PhotoOrderCommandSchema} from './topo-numbering.js';
 import {assertClimbingCharacteristics} from './characteristic-registry.js';
 import {CharacteristicMutationValueSchema} from './characteristics.js';
 import {PositionCommandSchema,StageCommandSchema,GeometryCommandSchema,ReparentCommandSchema,RadiusCommandSchema,ExplorationCommandSchema,CreatePlaceCommandSchema} from './place-command.js';
-import {ClimbingRecordSchema,RecordFieldsSchema,EditableRecordFieldsSchema,RecordIdSchema,RecordPatchSchema,RevisionSchema,
+import {MediaReferenceSchema,ClimbingRecordSchema,RecordFieldsSchema,EditableRecordFieldsSchema,RecordIdSchema,RecordPatchSchema,RevisionSchema,
   PointSchema,PolygonSchema,DevelopmentStageSchema,type ClimbingRecord,type RecordFields,type RecordPatch,type Obsolete} from './model.js';
 import {isLegacyContribution,ProducerMarkSchema,type ProducerMark} from './obsolete.js';
 import {canonicalValue} from './canonical-value.js';
@@ -71,7 +71,9 @@ export const RouteHistorySchema=z.object({
   original:z.string().regex(/^[0-9a-f]{64}$/),assessment:z.string().regex(/^[0-9a-f]{64}$/),
   request:z.string().uuid()
 }).strict();
-export type RecordState={routeHistory?:z.infer<typeof RouteHistorySchema>|undefined;record:ClimbingRecord;createdByHuman:boolean;generatedByOwner?:boolean|undefined;derivedAccessId?:string|undefined;
+// Private owner decisions are independent of producer contributions. A V2
+// replica retains the original photo identity even on older strict readers.
+export type RecordState={documentaryPhotos?:ClimbingRecord['media']|undefined;routeHistory?:z.infer<typeof RouteHistorySchema>|undefined;record:ClimbingRecord;createdByHuman:boolean;generatedByOwner?:boolean|undefined;derivedAccessId?:string|undefined;
  hierarchyBasis?:string|undefined;
  ratingAuthority?:RatingAuthority|undefined;startingGrade?:StatedGrade|null|undefined;
  contributions:Contribution[];priorEditions?:Contribution[]|undefined;derivations?:OptionalRecordFields|undefined;corrections:OptionalRecordFields;
@@ -93,6 +95,7 @@ export type RecordState={routeHistory?:z.infer<typeof RouteHistorySchema>|undefi
  /** People's confirmations of unverified shown values (Rockdev CONFIRM), each bound to the value it confirmed. */
  confirmations?:Confirmation[]|undefined};
 export const RecordStateSchema:z.ZodType<RecordState,z.ZodTypeDef,unknown>=z.preprocess(publicRecordState,z.object({
+  documentaryPhotos:z.array(MediaReferenceSchema).min(1).max(4096).optional(),
   routeHistory:RouteHistorySchema.optional(),
   record:ClimbingRecordSchema,createdByHuman:z.boolean(),
   ratingAuthority:RatingAuthoritySchema.optional(),startingGrade:StatedGradeSchema.nullable().optional(),
@@ -115,7 +118,26 @@ export const RecordStateSchema:z.ZodType<RecordState,z.ZodTypeDef,unknown>=z.pre
   facilityCorrections:z.array(FacilityDetailsSchema.innerType().keyof()).max(32).optional(),
   producerMarks:z.array(ProducerMarkSchema).max(4096).optional(),
   confirmations:z.array(ConfirmationSchema).max(100).optional(),
-}).strict());
+}).strict().superRefine((state,ctx)=>{
+  const role=(m:ClimbingRecord['media'][number])=>m.documentaryPhoto&&m.id!==m.assetId;
+  if(state.record.media.some(role)||state.corrections.media?.some(role))ctx.addIssue({code:'custom',message:'Guide roles require separate owner evidence'});
+  if(!state.documentaryPhotos)return;
+  const ids=new Set<string>();
+  const media=[...state.record.media];
+  for(const entry of state.documentaryPhotos){
+    const {documentaryPhoto,visibility:_,...original}=entry;
+    const i=media.findIndex(m=>m.id===entry.id);
+    const {visibility:choice,...current}=media[i]??{};
+    if(!role(entry)||ids.has(entry.id)||i<0||canonicalValue(original)!==canonicalValue(current)) {
+      ctx.addIssue({code:'custom',message:'Unmatched documentary asset'});
+      return;
+    }
+    ids.add(entry.id);
+    media[i]={...media[i]!,documentaryPhoto};
+  }
+  if(!ClimbingRecordSchema.safeParse({...state.record,media}).success)
+    ctx.addIssue({code:'custom',message:'Invalid documentary binding or overlapping topo'});
+}));
 const validateEdit=(edit:{patch:RecordPatch;reset:(keyof RecordFields)[]},ctx:z.RefinementCtx)=>{
   if(!Object.keys(edit.patch).length&&!edit.reset.length)ctx.addIssue({code:'custom',message:'An edit must change a field'});
   if(new Set(edit.reset).size!==edit.reset.length||edit.reset.some(key=>Object.hasOwn(edit.patch,key)))

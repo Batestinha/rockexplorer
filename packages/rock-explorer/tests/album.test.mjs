@@ -1,6 +1,6 @@
 const { test } = process.env.VITEST ? await import('vitest') : await import('node:test')
 import assert from 'node:assert/strict'
-import {guideKey,pairedOriginal,fullFrames,originalFallback,guideAlbum,printedMembers,printedNumber,printedPhoto,photos,photoPanels,splitPhoto,preferPanels,linkedSheet,sameNumbering,coversNumbering} from '../src/album.ts'
+import {markedView,guideKey,pairedOriginal,fullFrames,originalFallback,guideAlbum,printedMembers,printedNumber,printedPhoto,photos,photoPanels,splitPhoto,preferPanels,linkedSheet,sameNumbering,coversNumbering} from '../src/album.ts'
 
 const raw='a'.repeat(64), output='b'.repeat(64), published='c'.repeat(64)
 const original={kind:'PHOTO',id:'raw',status:'READY',sha256:raw,provider:'CATALOG'}
@@ -521,4 +521,27 @@ test('two exports of the same guide view resolve to one topo only with an exact 
   assert.equal(ids().length,2)
   trace.equivalents=[]
   assert.equal(ids().length,2)
+})
+
+test('documentary images are independent of marked plates, guide fallback and sector overviews',()=>{
+  const action={...original,id:'guide-photo:'+raw,documentaryPhoto:{evidenceId:'proof'}}
+  const plate={...original,id:'guide-plate:'+output,sha256:output,problemIds:['other']}
+  const route={...item,kind:'ROUTE',view:{media:[action,plate]},media:[action,plate]}
+  const slides=photos(route)
+  assert.deepEqual(slides.map(m=>m.id),[plate.id,action.id])
+  assert.deepEqual(photos({...route,media:[action,clean,render]}).map(m=>m.id),[action.id])
+  assert.equal(markedView(route,slides[0]),true)
+  assert.equal(markedView(route,slides[1]),false)
+  assert.deepEqual(printedMembers(route,slides[1]),[])
+  assert.equal(pairedOriginal({...action,originalPhoto:plate}),undefined)
+  const alone={...route,media:[{...action,documentaryPhoto:undefined}]}
+  assert.deepEqual(photos(alone)[0].documentaryPhoto,action.documentaryPhoto)
+  assert.equal(photos(alone)[0].inspect,undefined)
+  assert.equal(originalFallback(alone,photos(alone)),undefined)
+  const sector={...alone,id:'s',kind:'SECTOR'}
+  assert.deepEqual(guideAlbum(sector,[]).map(m=>m.id),[action.id])
+  assert.deepEqual(guideAlbum({...sector,media:[]},[{...alone,parentId:'s',kind:'CLIFF'}]),[])
+  assert.equal(photos({...alone,view:undefined})[0].documentaryPhoto,undefined)
+  const list={...alone,view:undefined,details:{documentaryPhotos:[action]}}
+  assert.deepEqual(photos(list)[0].documentaryPhoto,action.documentaryPhoto)
 })

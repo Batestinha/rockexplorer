@@ -26,6 +26,7 @@ export async function readSector(path:string, read:(url:string)=>Promise<PageDat
 }
 
 export function depicted(item:Item, image:Slide):string[] {
+  if(image.documentaryPhoto)return []
   if(image.layer)return image.layer.map(l=>l.climbId)
   if(image.publication)return image.publication.routes.map(r=>r.climbId)
   if(printedPhoto(image))return printedMembers(item,image)

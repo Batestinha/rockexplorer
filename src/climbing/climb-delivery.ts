@@ -466,7 +466,7 @@ export function validateCurrentClimbDelivery(raw:unknown):RockSuiteClimbDelivery
     for(const media of r.media)if(media.kind==='PHOTO'){
       if(media.documentaryPhoto){
         const citation=media.documentaryPhoto;
-        require(id===delivery.climbId&&citation.sourceId===delivery.sourceId&&citation.sourceDocumentId===delivery.sourceDocumentId&&
+        require(media.id===media.assetId&&id===delivery.climbId&&citation.sourceId===delivery.sourceId&&citation.sourceDocumentId===delivery.sourceDocumentId&&
           evidenceIds.includes(citation.evidenceId),'documentary_photo_source_binding');
         continue;
       }
