@@ -485,6 +485,29 @@ test('separate printed ink on one photograph is selectable on the holder and exa
   assert.equal(photos({...holder,media:member.media.slice(0,-1)})[0].background.sha256,output)
 })
 
+test('three ink variants share one digital slide even when the default is the middle line',()=>{
+  const assets=['d','e','f','9'].map(c=>({...original,id:'guide-frame:'+c.repeat(64),sha256:c.repeat(64)}))
+  const lines=['third','one','other'].map((climbId,i)=>({climbId,label:String(i+5),points:[{x:.2,y:.6},{x:.3,y:.1}],originalSha256:assets[i+1].sha256}))
+  const frame={clean:assets[0].sha256,original:assets[2].sha256,size:[900,600],lines}
+  const layer={revisionId:'r',imageSha256:published,photoSha256:output,lines,frames:[frame]}
+  const sheet={...render,publication:{...render.publication,routes:[...render.publication.routes,{climbId:'third',start:[40,400],number:3}]}}
+  const entry={...item,media:[original,clean,sheet,...assets.toReversed()],details:{guideLayers:[layer]}}
+  const holder={...entry,id:'holder',kind:'CLIFF',view:{children:lines.map(l=>({id:l.climbId}))}}
+  const views=photos(holder)
+  assert.equal(views.length,1)
+  assert.equal(pairedOriginal(views[0]).sha256,frame.original)
+  assert.deepEqual(views[0].originals.map(v=>[v.photo.sha256,v.climbIds,v.labels]),
+    lines.map(l=>[l.originalSha256,[l.climbId],[l.label]]))
+  for(const l of lines){
+    const slides=photos({...entry,id:l.climbId})
+    assert.equal(slides.length,1)
+    assert.equal(slides[0].background.sha256,frame.clean)
+    assert.equal(slides[0].layer.length,3)
+    assert.equal(pairedOriginal(slides[0]).sha256,l.originalSha256)
+    assert.deepEqual(slides[0].originals.map(v=>v.climbIds),[[l.climbId]])
+  }
+})
+
 test('owner trace pairs only its current frame and never shows the clean frame alone',()=>{
   const marked={...original,id:'guide-photo:'+raw,problemIds:['other']}
   const frame={...original,id:'guide-frame:'+output,sha256:output,revisionId:'trace'}

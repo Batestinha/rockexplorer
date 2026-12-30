@@ -8,14 +8,13 @@ const sorted=v=>Array.isArray(v)?v.map(sorted):v&&typeof v==='object'?
   Object.fromEntries(Object.keys(v).sort().map(k=>[k,sorted(v[k])])):v
 const hash=v=>createHash('sha256').update(JSON.stringify(sorted(v))).digest('hex')
 
-function fixture(){
+function fixture(ids=['a','b']){
   const sourceId=randomUUID(),sourceDocumentId=randomUUID(),guide='Fixture',original=hash('file')
   const proof={schemaVersion:1,owner:'ROCKINGEST',recipe:'topo-cleanup-v1',sourceId,sourceDocumentId,
     originalSha256:hash('printed'),outputSha256:hash('clean'),sourcePages:[1],cleanupId:randomUUID(),
     verificationId:randomUUID(),outcome:'CLEANED',reason:'fixture',lineMatchingSha256:hash('match')}
   const asset=(id,sha256,provider='ROCKDEV',kind='PHOTO')=>({id,assetId:id,revision:1,sha256,provider,
     kind,status:'READY',byteSize:100,problemIds:[]})
-  const ids=['a','b']
   function topo(id,viewId,photoSha256){
     const sha=hash(id)
     return {...asset(id,sha,'ROCKDEV','TOPO'),versionId:id,publication:{contract:'rocksuite.topo-publication.v2',
@@ -89,8 +88,8 @@ for(const [reason,alter] of Object.entries({
   archived:({graph})=>graph.get('b').record.stage='ARCHIVED'
 }))test('refuse '+reason,()=>{const f=fixture();alter(f);assert.throws(f.project)})
 
-function gallery(){
-  const {graph,p,value:panel}=fixture(),origins=new Map()
+function gallery(ids){
+  const {graph,p,value:panel}=fixture(ids),origins=new Map()
   function input(key){
     const sha256=hash(key)
     const assetId=sha256.slice(0,32).replace(/^(........)(....).(...).(...)(............)$/,'$1-$2-5$3-a$4-$5')
@@ -108,7 +107,7 @@ function gallery(){
     p.edits=[{field:'guideGallery',value,assessment,finding}]
     return revise(graph,p,{editRecord:(state,{patch})=>({...state,record:{...state.record,...patch,revision:5}})},origins)
   }
-  return {graph,value,frame,project,p,origins}
+  return {graph,value,frame,project,p,origins,input}
 }
 
 test('signed frame geometry and both assets reach the holder and each member together',()=>{
@@ -150,6 +149,33 @@ test('one exposure can retain an independently checked original for each line',(
   assert.equal(layer('b').frames,undefined)
   frame.lines[1].original=frame.clean
   assert.throws(project)
+})
+
+test('three marked versions stay bound by member across reordering and readback',()=>{
+  const {graph,frame,value,project,input}=gallery(['a','b','c'])
+  const prior=structuredClone(graph)
+  const ink=new Map([['a',input('first')],['b',frame.original],['c',input('third')]])
+  for(const line of frame.lines)if(line.climbId!=='b')line.original=ink.get(line.climbId)
+  const changes=project()
+  assert.deepEqual(graph,prior)
+  assert.deepEqual([...changes.keys()],['h'])
+  const records=new Map([...graph,...changes].map(([id,s])=>[id,s.record]))
+  const old=prior.get('h').record.media,current=records.get('h').media
+  assert.deepEqual(current.slice(0,old.length),old)
+  assert.deepEqual(new Set(current.slice(old.length).map(m=>m.sha256)),
+    new Set([frame.clean,...ink.values()].map(m=>m.sha256)))
+  for(const id of ['h',...ink.keys()]){
+    const r=records.get(id)
+    const layer=media.guideLayers(r,media.mediaForRecord(r,records),records,[value])[0]
+    assert.equal(layer.frames.length,1)
+    const [f]=layer.frames
+    assert.equal(f.clean,frame.clean.sha256)
+    assert.equal(f.original,(ink.get(id)??frame.original).sha256)
+    assert.deepEqual(f.lines,frame.lines.map(({original,...l})=>({...l,originalSha256:ink.get(l.climbId).sha256})))
+    for(const marked of ink.values())assert(!JSON.stringify(layer).includes(marked.receipt))
+  }
+  frame.lines.find(l=>l.climbId==='b').original=ink.get('a')
+  assert.throws(project,/default original/)
 })
 
 function direct(){
