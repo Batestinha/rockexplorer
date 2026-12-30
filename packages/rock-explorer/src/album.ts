@@ -436,18 +436,28 @@ function standardPhotos(item: Item, failed: Set<string>): Slide[] {
         }
         continue
       }
-      const previous=resolved.find(m=>{
+      // Resolve an equivalent panel before requesting a multi-formation
+      // render. A failed request has no pixels to split and would otherwise
+      // expose its entire marked page beside the reviewed local view.
+      const matches=(m:Slide)=>{
         const p=m.publication
-        return p&&m.sha256===same.render&&m.revisionId===same.revision&&p.revisionId===same.revision&&
-          p.imageSha256===same.render&&p.originalSha256===same.photo&&p.photoSha256===same.background&&
-          (!m.layer||m.originalPhoto?.sha256===same.photo)&&p.routes.length===trace.lines.length&&trace.lines.every(l=>p.routes.some(r=>r.climbId===l.climbId))
-      })
+        if(!p||m.sha256!==same.render||m.revisionId!==same.revision||p.revisionId!==same.revision||
+          p.imageSha256!==same.render||p.originalSha256!==same.photo||p.photoSha256!==same.background||
+          (m.layer&&m.originalPhoto?.sha256!==same.photo)||
+          !trace.lines.every(l=>p.routes.some(r=>r.climbId===l.climbId)))return false
+        if(p.routes.length===trace.lines.length)return true
+        const local=['PROBLEM','ROUTE','PITCH'].includes(item.kind)?[item.id]:
+          ['BOULDER','CLIFF'].includes(item.kind)?item.view?.children?.map(c=>c.id):undefined
+        if(!local?.length)return false
+        const relevant=p.routes.filter(r=>local.includes(r.climbId))
+        return relevant.length>0&&relevant.every(r=>trace.lines.some(l=>l.climbId===r.climbId))
+      }
+      const previous=resolved.find(matches)
       const raw=resolved.find(m=>m.kind==='PHOTO'&&m.provider==='CATALOG'&&!m.documentaryPhoto&&
         m.sha256===same.photo&&m.id===same.asset&&m.imageView?.role==='ORIGINAL')
       if(chosen){
         if(previous)replaced.add(previous)
-        if(raw&&failed.has(same.render)&&!item.media.some(m=>m.sha256===same.render&&
-            m.publication?.routes.some(r=>!trace.lines.some(l=>l.climbId===r.climbId))))replaced.add(raw)
+        if(raw&&failed.has(same.render)&&item.media.some(m=>eligible(m)&&matches(m)))replaced.add(raw)
       }else if(previous&&failed.has(trace.clean)&&previous.originalPhoto?.sha256===same.photo){
         const printed=resolved.find(m=>printedPhoto(m)&&m.id===trace.origin&&m.sha256===trace.original)
         if(printed)replaced.add(printed)

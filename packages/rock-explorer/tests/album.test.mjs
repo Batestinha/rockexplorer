@@ -506,6 +506,23 @@ test('two exports of the same guide view resolve to one topo only with an exact 
   assert.equal(pairedOriginal(photos(page)[0]).sha256,marked.sha256)
   assert.deepEqual(ids([frame.sha256]),[render.id])
   assert.deepEqual(ids([published]),[marked.id])
+  // The legacy JPEG covers several formations. Its failed render used
+  // to fall back to the full marked page before the gallery could split it.
+  const sheet={...render,publication:{...render.publication,routes:[...render.publication.routes,{climbId:'elsewhere',number:3}]}}
+  const detail={...page,media:[prior,clean,sheet,marked,frame],view:{media:[marked],children:[{id:'one'},{id:'other'}]}}
+  const show=(it,failed=[])=>photos(it,new Set(failed)).map(m=>m.id)
+  for(const entry of [detail,{...detail,kind:'PROBLEM',id:'other'}]){
+    assert.deepEqual(show(entry),[marked.id])
+    assert.deepEqual(show(entry,[published]),[marked.id])
+    assert.ok(show(entry,[frame.sha256]).includes(render.id))
+    assert.ok(show(entry,[frame.sha256,published]).includes(prior.id))
+  }
+  assert.ok(show({...detail,view:{...detail.view,children:[...detail.view.children,{id:'elsewhere'}]}}).includes(render.id))
+  assert.ok(show({...detail,view:page.view}).includes(render.id))
+  pair.revision='stale'
+  assert.ok(show(detail).includes(render.id))
+  assert.ok(show(detail,[published]).includes(prior.id))
+  pair.revision='r'
   const current=photos(page)[0]
   const panel={...render,sourceRender:published,sha256:'2'.repeat(64),publication:{...render.publication,imageSha256:'2'.repeat(64)}}
   const sibling={...panel,publication:{...panel.publication,routes:[{climbId:'elsewhere',number:3}]}}
