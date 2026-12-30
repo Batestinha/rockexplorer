@@ -73,11 +73,12 @@ describe('shared editor place presentation',()=>{
   });
   it('publishes grouped map views in the editor-places.v1 node shape (a 400 on every grouped view, 2026-11-12)',()=>{
     const rows=records();
-    for(const [i,[x,y]] of [[-9,38],[-9.0001,38],[-9.0002,38.0001]].entries()){const r=record('area-'+i,'AREA','root');r.stage='DEVELOPMENT_ADVANCED';
+    for(const [i,[x,y]] of [[-9,38],[-9.0001,38],[-9.0002,38.0001]].entries()){const r=record('region-'+i,'REGION');r.stage='DEVELOPMENT_ADVANCED';
       r.spatial.point={type:'Point',coordinates:[x!,y!]};rows.push(r);}
     const page=index(rows).page({view:'VIEWPORT',west:-10,south:37,east:-8,north:39,zoom:6,limit:100},hash);
     const group=page.nodes.find(node=>node.kind==='COUNT_GROUP');
     expect(group).toBeDefined();
+    expect(group!.children.map(child=>child.placeId).sort()).toEqual(['region-0','region-1','region-2']);
     expect(group!.children.every(child=>!('family' in child))).toBe(true);
     expect(Number.isInteger(group!.nextExpansionZoom)).toBe(true);
   });
