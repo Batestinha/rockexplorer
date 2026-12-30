@@ -79,6 +79,8 @@ for (const input of inputs){
   assert.equal(c.withdrawn,false)
   const f=c.fields
   const place=branch&&container(ref.kind)
+  const formation=branch&&['BOULDER','CLIFF'].includes(ref.kind)
+  if(branch&&!formation)assert(!Object.hasOwn(ref,'positionEvidence'),'Position assessment requires a new branch formation')
   if(branch){
     assertNoPendingSourceAssessment(f)
     const [s]=f.sources
@@ -88,14 +90,20 @@ for (const input of inputs){
     assert(f.sectorId===null&&!f.sectorIds.length&&f.parkingId===null&&!f.segmentIds.length&&f.line===null)
     if(!ref.key)assert.deepEqual(f.grouping,{membership:'EXPLICIT',nameComponents:[]})
     const {point,footprint,precision,horizontalUncertaintyMetres,evidenceIds}=f.spatial
-    if(place&&Object.hasOwn(ref,'basis')){
+    if((place||formation)&&Object.hasOwn(ref,'basis')){
       assert(['documented','inferred','field-verified','unknown'].includes(ref.basis))
       assert((precision==='UNKNOWN')===(!point&&!footprint)&&(ref.basis==='unknown')===(precision==='UNKNOWN'))
       if(precision==='UNKNOWN')assert.equal(horizontalUncertaintyMetres,null)
-      assert.deepEqual(evidenceIds,['rockingest:cartography:v1','basis:'+ref.basis,ref.evidence,ref.sha256])
+      // A formation's membership digest establishes identity, not location.
+      const assessment=formation?hex.parse(ref.positionEvidence):ref.evidence
+      if(formation){
+        assert(assessment!==ref.evidence&&assessment!==ref.sha256,'Separate formation position assessment required')
+        assert(footprint===null&&(precision==='UNKNOWN'||point),'A located formation requires its own point only')
+      }
+      assert.deepEqual(evidenceIds,['rockingest:cartography:v1','basis:'+ref.basis,assessment,ref.sha256])
       positions.set(id,f.spatial)
     }else{
-      assert(!Object.hasOwn(ref,'basis'))
+      assert(!Object.hasOwn(ref,'basis')&&!Object.hasOwn(ref,'positionEvidence'))
       assert.deepEqual(f.spatial,{point:null,footprint:null,precision:'UNKNOWN',horizontalUncertaintyMetres:null,evidenceIds:[]})
     }
   }
@@ -159,7 +167,7 @@ for (const input of inputs){
     // sector's coordinates, or infer a map point from a photograph.
     const sector=expected.get(ref.parent)
     assert((ref.kind==='BOULDER'||listings&&ref.kind==='CLIFF')&&sector?.kind==='SECTOR'&&(sector.rev||branch)&&ref.name.trim())
-    assert(!f.spatial.point&&f.spatial.precision==='UNKNOWN'&&!f.spatial.evidenceIds.length)
+    if(!positions.has(id))assert(!f.spatial.point&&f.spatial.precision==='UNKNOWN'&&!f.spatial.evidenceIds.length)
     assert.equal(f.sources.length,1)
     assert.equal(f.sources[0].guide,ref.book)
     assert.equal(f.sources[0].kind,'file')

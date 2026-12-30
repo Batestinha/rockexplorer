@@ -58,6 +58,34 @@ function branch(parents=[],rockKind='CLIFF'){
     inventory:1,held:0,branch:{guide:book,sourceId,original},places,climbs},records}
 }
 
+// Independent spatial assessments, including a reviewed absence, in one
+// sector. Each rock retains its own listing-derived identity.
+function assessedBranch(){
+  const x=branch()
+  const parents=x.draft.places.slice(0,3)
+  for(const kind of ['BOULDER','CLIFF','BOULDER']){
+    const extra=branch(parents,kind)
+    x.draft.places.push(extra.draft.places.at(-1))
+    x.draft.climbs.push(...extra.draft.climbs)
+    x.draft.inventory++
+    x.records.push(...extra.records)
+  }
+  for(const [i,basis,precision,coordinates,uncertainty] of [
+    [3,'documented','PRECISE',[10.001,20.003],7],
+    [4,'inferred','APPROXIMATE',[10.002,20.004],42],
+    [5,'unknown','UNKNOWN',null,null],
+    [6,'inferred','SKETCH',[10.005,20.004],null]
+  ]){
+    const row=x.draft.places[i]
+    const assessment=digest([row.id,basis,coordinates,uncertainty])
+    Object.assign(row,{basis,positionEvidence:assessment})
+    const spatial=x.records.find(r=>r.id===row.id).contribution.fields.spatial
+    Object.assign(spatial,{point:coordinates?{type:'Point',coordinates}:null,precision,
+      horizontalUncertaintyMetres:uncertainty,evidenceIds:['rockingest:cartography:v1','basis:'+basis,assessment,original]})
+  }
+  return x
+}
+
 test('signed branch publication and separate first sector', {skip:!process.env.CHECK_SIGNED_BRANCH},async()=>{
   const url=new URL(process.env.CLIMBING_TEST_DATABASE_URL)
   assert(url.hostname==='127.0.0.1'&&url.pathname==='/climbing_test')
@@ -128,19 +156,59 @@ test('signed branch publication and separate first sector', {skip:!process.env.C
       assert.equal((await run('publish-machine')).replayed,true)
       assert.deepEqual(await snapshot(),after)
       const index=await store.explorer(['PUBLIC'])
-      const leaf=x.draft.climbs[0].id
-      assert.deepEqual(index.item(leaf).path.map(x=>x.id),[...x.draft.places.map(p=>p.id),leaf])
+      for(const leaf of x.draft.climbs){
+        const path=[leaf.id]
+        for(let id=leaf.rock;id;id=x.draft.places.find(p=>p.id===id).parent)path.unshift(id)
+        assert.deepEqual(index.item(leaf.id).path.map(p=>p.id),path)
+      }
+      const journal=(await db.query('SELECT request FROM climbing.mutations WHERE mutation_id=$1',[x.draft.idempotencyKey])).rows[0].request
       for(const {id,contribution} of x.records){
         const {state}=after.find(r=>r.state.record.id===id)
         assert.deepEqual(state.contributions,[contribution])
         assert.deepEqual(state.record.spatial,contribution.fields.spatial)
         assert.equal(state.record.revision,1)
+        if(['BOULDER','CLIFF'].includes(state.record.kind)){
+          assert.deepEqual(index.item(id).geometry,contribution.fields.spatial.point)
+          assert.deepEqual(index.item(id).view.record.spatial,contribution.fields.spatial)
+          assert.deepEqual(journal.positions[id],state.corrections.spatial)
+          assert.equal(!!state.corrections.spatial,!!x.draft.places.find(p=>p.id===id).basis)
+          assert.equal(state.record.line,null)
+        }
         if(state.corrections.spatial){
           assert.equal((await db.query(spatialSQL,[[id]])).rows[0].machine,true)
           assert.deepEqual(index.item(id).geometry,state.record.spatial.point)
         }
       }
     }
+    const assessed=assessedBranch()
+    for(const change of [
+      (row,s)=>delete row.positionEvidence,
+      (row,s)=>row.positionEvidence=s.evidenceIds[2]=row.evidence,
+      (row,s)=>row.positionEvidence=s.evidenceIds[2]=original,
+      (row,s)=>s.evidenceIds[2]=sha('unbound'),
+      (row,s)=>s.evidenceIds[3]=sha('another guide'),
+      (row,s)=>s.point=null,
+      (row,s)=>s.precision='UNKNOWN',
+      (row,s)=>s.horizontalUncertaintyMetres=null,
+      (row,s)=>s.footprint={type:'Polygon',coordinates:[[[10,20],[11,20],[10,21],[10,20]]]},
+      (row,s)=>row.gps=s.point.coordinates,
+      (row,s)=>s.measurement={method:'GPS',observedAt:null}
+    ]){
+      const x=structuredClone(assessed)
+      change(x.draft.places[3],x.records[3].contribution.fields.spatial)
+      bind(x)
+      await assert.rejects(run('validate'))
+    }
+    await publish(assessed)
+    const unchanged=await snapshot()
+    const changed=structuredClone(assessed)
+    changed.records[3].contribution.fields.spatial.point.coordinates[0]+=0.01
+    const signed=grant
+    bind(changed)
+    grant.id=signed.id
+    await assert.rejects(run('publish-machine'),/Conflicting branch replay/)
+    assert.deepEqual(await snapshot(),unchanged)
+    console.log('PASS signed independent formation positions, unknown, readback and replay')
     await publish(root)
     const parents=root.draft.places.slice(0,2).map(({id,kind,name,parent})=>({id,kind,name,parent,rev:1}))
     await publish(branch(parents.slice(0,1),'BOULDER'))
