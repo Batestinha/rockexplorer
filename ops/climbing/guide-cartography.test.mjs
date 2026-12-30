@@ -180,6 +180,41 @@ function viewer(g){
   setRecordViewLocation(true)
   return new ClimbingExplorerIndex([...g.values()].map(s=>({...s,updatedAt:'2026-01-01T00:00:00Z'})),new Map(),'1')
 }
+test('membership changes move only the camera and never become a boundary or navigation point',async()=>{
+  const legacy={...empty,point,footprint,precision:'APPROXIMATE'}
+  const manual={...legacy,point:null,measurement:{method:'MANUAL',observedAt:null}}
+  const frozen={query:async()=>assert.fail('read historical dependency geometry')}
+  for(const scope of [false,true,'pending']){
+    const originals=[...graph.values()].map(({record})=>({...record,spatial:legacy}))
+    const records=await sectorOutlines(frozen,originals,['PUBLIC'],scope)
+    for(const r of records){
+      assert.deepEqual(r.spatial,r.kind==='BOULDER'?legacy:empty)
+      assert.deepEqual(originals.find(o=>o.id===r.id).spatial,legacy)
+    }
+    for(const spatial of [manual,{...manual,point},{...empty,evidenceIds:['rockingest:cartography:v1']}]){
+      const exact=originals.map(r=>({...r,spatial}))
+      assert.deepEqual(await sectorOutlines(frozen,exact,['PUBLIC'],scope),exact)
+    }
+  }
+  for(const x of [10,11]){
+    const g=structuredClone(graph)
+    g.get(rock).record.spatial={...empty,precision:'APPROXIMATE',point:{type:'Point',coordinates:[x,20]}}
+    const index=viewer(g)
+    const saved=index.snapshot({within:region}).items
+    for(const id of [region,area,sectorId]){
+      const current=index.item(id)
+      assert.deepEqual(current.details.openingBounds,[[x,20],[x,20]])
+      for(const row of [current,saved.find(r=>r.id===id)]){
+        assert.equal(row.geometry,null)
+        assert.equal(row.extent,null)
+        assert.equal(row.view.record.spatial.point,null)
+      }
+    }
+    assert.equal(index.item(other).details.openingBounds,undefined)
+    assert(index.page({mode:'TREE'}).items.some(r=>r.id===region))
+  }
+})
+
 test('signed arrival scope survives independent rendering, closures and offline selection',async()=>{
   const all=compared(),index=viewer(all),result=index.item(walk)
   assert.deepEqual(result.geometry,line)

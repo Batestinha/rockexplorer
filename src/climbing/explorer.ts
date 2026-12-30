@@ -229,7 +229,13 @@ export class ClimbingExplorerIndex{
     // A container opens at the box its outline, sector parkings and child containers fill, so a parent's box always
     // holds its children's: a sector framed with its parkings never sits inside a closed area (user 2026-11-19).
     for(const {record} of entries){
-      if(!OPENING_CONTAINERS.has(record.kind)||record.stage==='ARCHIVED'||this.resolve(record.id)!==record.id)continue;
+      if(record.stage==='ARCHIVED'||this.resolve(record.id)!==record.id)continue;
+      if(record.kind==='BOULDER'){
+        // Boulders can be the only located members of an unplaced sector.
+        // Frame them for browsing without assigning their position to it.
+        const parent=record.parentId&&this.records.get(record.parentId);
+        if(!parent||parent.kind!=='SECTOR'||ownBox(parent))continue;
+      }else if(!OPENING_CONTAINERS.has(record.kind))continue;
       const {point,footprint,precision,horizontalUncertaintyMetres}=record.spatial;
       const frame=siteFrame(record.kind,point?.coordinates,footprint,
         precision==='APPROXIMATE'||precision==='SKETCH'?horizontalUncertaintyMetres:null);

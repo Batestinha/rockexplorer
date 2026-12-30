@@ -81,8 +81,7 @@ export async function signedCartography(db,store,url,packets){
       const index=await store.explorer(['PUBLIC']),item=index.item(id)
       const {point,footprint,horizontalUncertaintyMetres}=stored.record.spatial
       assert.deepEqual(item.extent,footprint)
-      if(point||!footprint)assert.deepEqual(item.geometry,point)
-      else assert.equal(item.geometry?.type,'Point')
+      assert.deepEqual(item.geometry,point)
       assert.equal(item.details.horizontalUncertaintyMetres,horizontalUncertaintyMetres)
       assert.equal(item.details.parkingBounds,undefined)
       assert(index.page({q:item.name,kind:item.kind}).items.some(r=>r.id===id))

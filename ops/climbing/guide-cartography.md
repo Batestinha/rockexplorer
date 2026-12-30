@@ -20,7 +20,7 @@ Use decision correct and the current revision. Targets may be the anchor SECTOR,
 {"sectorRevision":8,"kind":"AREA","basis":"inferred","precision":"APPROXIMATE","horizontalUncertaintyMetres":120,"point":{"type":"Point","coordinates":[10,20]},"footprint":null}
 ```
 
-All examples are synthetic. Supply WGS84 longitude then latitude. Use basis documented, inferred or field-verified and precision PRECISE, APPROXIMATE or SKETCH. Uncertainty may be null. Supply a valid GeoJSON Polygon or MultiPolygon with closed rings, or null. A footprint without a point receives a display label. A point without a footprint receives no generated border. For a deliberate unknown on a container set basis unknown, precision UNKNOWN and point, footprint and uncertainty all null. Physical rocks need their own supported point. Check source precision independently of the displayed basemap.
+All examples are synthetic. Supply WGS84 longitude then latitude. Use basis documented, inferred or field-verified and precision PRECISE, APPROXIMATE or SKETCH. Uncertainty may be null. Supply a valid GeoJSON Polygon or MultiPolygon with closed rings, or null. A footprint without a point retains null point and exact rings. Supply a separate point when a specific label position is supported. A point without a footprint receives no generated border. For a deliberate unknown on a container set basis unknown, precision UNKNOWN and point, footprint and uncertainty all null. Physical rocks need their own supported point. Check source precision independently of the displayed basemap.
 
 ### Correct an existing sector point or border
 
@@ -97,3 +97,9 @@ Synthetic APPROACH value for a gap follows. Replace all identifiers, coordinates
 ```
 
 Check projection.rows[].geography for spatial.evidenceIds, line, sectorId, parkingId, segmentIds and any rockIds. Compare joined coordinates against each leg in traversal order. After the signed receipt check the owner revision with rock record, then inspect Explorer details.journey and view.walks where available and verify each app and saved guide. Older walkingNetwork packets without status remain evidence only. Instructions require a continuous complete walk, field-verified OPEN decisions for the walk, legs and linked parking, and no blocking closure or withholding. UNVERIFIED legs carry the trace without turns. Legacy derived scores can remain in raw revision history. The compatibility geometry editor lists partial and reversed walks as unmapped.
+
+## Comparing owner and display geometry
+
+Use `rock coverage '{"id":"UUID","geometry":true}'` on containers and `rock record` for current facts. A resident cartography decision or MANUAL boundary is displayed exactly. Other historical container coordinates stay in the stored record. The previous public boundary and legacy candidate are evidence for review only. Never copy them into a decision without assessing their support. A member change cannot select, join or replace rings.
+
+A container may have neither geometry nor extent. It stays in the browse tree. The map can use a descendant as a dashed browsing reference and a box of visible members for framing. Neither supplies a position, boundary, route start or permission. Check markers[].displayAnchor, the selected identity and the screenshot separately. A branch without a positioned member can remain list-only. Check both the current detail and a fresh export with the viewer inspection in TOOLS.md. An older download can still contain an earlier projection.

@@ -34,7 +34,7 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
     await currentTestSchema(pool);store=new ClimbingStore(pool);await create(record('REGION',null,region));await create(record('AREA',region,area));
   });
   afterAll(async()=>{await pool?.end();if(admin&&database){await admin.query(`DROP DATABASE ${database}`);await admin.end();}});
-  it('derives prepared imported ancestors from positioned rocks, updates cliffs, and removes empty geometry',async()=>{
+  it('keeps ancestor geometry independent of positioned, moved and archived rocks',async()=>{
     const root=record('REGION',null),parent=record('AREA',root.id),sector=record('SECTOR',parent.id),sourceId=randomUUID();
     for(const r of [root,parent,sector]){
       r.sources=[{sourceId,subjectId:randomUUID()}];
@@ -48,7 +48,7 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
     await create(cliff);
     const assertBranch=async()=>{
       const records=await Promise.all([root,parent,sector].map(r=>store.record(r.id,scopes)));
-      for(const r of records){expect(r.spatial.point).not.toBeNull();expect(r.spatial.footprint).toBeNull();}
+      for(const r of records){expect(r.spatial.point).toBeNull();expect(r.spatial.footprint).toBeNull();}
       return records;
     };
     const before=await assertBranch();
@@ -57,7 +57,7 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
     const moved={...cliff.spatial,point:point(-9.49,38.793)};
     await store.edit(actor,cliff.id,{mutationId:randomUUID(),expectedRevision:1,reset:[],patch:{spatial:moved}});
     expect((await reconcileOutlines(pool)).bumped).toBeGreaterThanOrEqual(3);
-    const after=await assertBranch();after.forEach((r,i)=>expect(r.spatial).not.toEqual(before[i]!.spatial));
+    const after=await assertBranch();after.forEach((r,i)=>expect(r.spatial).toEqual(before[i]!.spatial));
     expect((await reconcileOutlines(pool,{force:true})).bumped).toBe(0);
     const retained=(await pool.query('SELECT state FROM climbing.records WHERE id=ANY($1::text[])',[[root.id,parent.id,sector.id]])).rows;
     for(const {state} of retained){expect(state.record.spatial.point).toBeNull();expect(state.contributions[0].fields.spatial.point).toBeNull();}
@@ -97,7 +97,7 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
     const located=await store.replica('rockdev-cache','0',250);
     for(const r of [root,parent,sector]){
       const shown=await store.record(r.id,scopes);expect(ClimbingRecordSchema.safeParse(shown).success).toBe(true);
-      expect(shown.spatial).toMatchObject({precision:'APPROXIMATE',horizontalUncertaintyMetres:null});
+      expect(shown.spatial).toMatchObject({point:null,precision:'UNKNOWN',horizontalUncertaintyMetres:null});
       expect(shown.spatial.point).not.toEqual(originals.get(r.id)!.point);
       expect(shown.spatial.measurement).toBeUndefined();
       expect(located.entries.find(e=>e.id===r.id)).toMatchObject({record:{spatial:shown.spatial}});
@@ -112,13 +112,13 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
     await pool.query(`${branchInputs('readable_ids')}
       INSERT INTO climbing.outline_shapes(scope,record_id,shape_sha256,point,footprint)
       SELECT $2,parent,fingerprint,anchor,$4 FROM branches WHERE parent=$3`,[scopes,legacyOutlineScope,s,polygon]);
-    expect((await store.record(s,scopes)).spatial.footprint).toEqual(polygon);
+    expect((await store.record(s,scopes)).spatial.footprint).toBeNull();
     const spatial={...boulder(s,-7).spatial};
     await store.edit(actor,rock,{mutationId:randomUUID(),expectedRevision:1,reset:[],patch:{spatial}});
-    expect((await store.record(s,scopes)).spatial).toMatchObject({point:point(-7),footprint:null});
+    expect((await store.record(s,scopes)).spatial).toMatchObject({point:null,footprint:null});
     expect((await store.record(rock,scopes)).spatial).toEqual(spatial);
   });
-  it('preserves public display across a rock edit until the resident decides the container',async()=>{
+  it('retains a frozen public candidate without displaying it before or after a member edit',async()=>{
     const s=await create(record('SECTOR',area)),rock=await create(boulder(s,-8));
     await pool.query(`${branchInputs('readable_ids')}
       INSERT INTO climbing.outline_shapes(scope,record_id,shape_sha256,point,footprint)
@@ -131,7 +131,7 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
     expect((await pool.query('SELECT record_id FROM climbing.outline_shapes WHERE scope=$1 AND record_id=$2',[publicOutlineScope,s])).rowCount).toBe(1);
     await reconcileOutlines(pool,{force:true});
     const old=(await store.record(s,['PUBLIC'])).spatial;
-    expect(old.footprint).toEqual(polygon);
+    expect(old).toMatchObject({point:null,footprint:null});
     await store.edit(actor,rock,{mutationId:randomUUID(),expectedRevision:1,reset:[],patch:{spatial:boulder(s,-7).spatial}});
     await reconcileOutlines(pool,{force:true});
     expect((await store.record(s,['PUBLIC'])).spatial).toEqual(old);
@@ -160,7 +160,7 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
     const replica=await store.replica('rockdev-cache','0',250);
     for(const id of [root,parent,a,b]){
       const r=await store.record(id,scopes);
-      expect(r.spatial).toMatchObject({point:{type:'Point'},footprint:id===b?polygon:multi,precision:'SKETCH',horizontalUncertaintyMetres:170});
+      expect(r.spatial).toMatchObject({point:null,footprint:id===b?polygon:multi,precision:'SKETCH',horizontalUncertaintyMetres:170});
       expect(replica.entries.find(e=>e.id===id)).toMatchObject({record:{spatial:r.spatial}});
     }
   });
@@ -172,6 +172,6 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
     const shown=(await store.record(rough.id,scopes)).spatial;
     expect(shown).toMatchObject({point:rough.spatial.point,footprint:null,horizontalUncertaintyMetres:1000});
     expect(shown).toEqual((await pool.query("SELECT state#>'{record,spatial}' s FROM climbing.records WHERE id=$1",[rough.id])).rows[0].s);
-    expect((await store.record(neighbour,scopes)).spatial).toMatchObject({point:point(-179.985),footprint:null});
+    expect((await store.record(neighbour,scopes)).spatial).toMatchObject({point:null,footprint:null});
   });
 });

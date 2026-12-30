@@ -1,6 +1,6 @@
 import {createHash} from 'node:crypto';
 import type {PoolClient} from 'pg';
-import {PointSchema,FootprintSchema,type ClimbingRecord,type Visibility} from '../../../dist/climbing/model.js';
+import {type ClimbingRecord,type Visibility} from '../../../dist/climbing/model.js';
 import {canonicalValue,type RecordState} from '../../../dist/climbing/record-state.js';
 
 import {isContainerKind,isPositionedRockKind} from '../../../dist/climbing/container-definitions.js';
@@ -10,10 +10,6 @@ type OutlineRow={id:string;point:unknown;footprint:unknown};
 // Retained for the source import policy, never used to publish borders.
 export const ROUGH_POSITION_METRES=100;
 export const PROVISIONAL_REACH_METRES=60;
-type OutlineEntry={key:string;rows:Promise<OutlineRow[]>};
-const fingerprints=new WeakMap<object,Map<string,{sequence:string;key:string}>>();
-const outlineCache=new WeakMap<object,Map<string,OutlineEntry>>();
-
 /** Include deliberate clearing on an otherwise empty branch. */
 export function outlinesMayChange(current:ReadonlyMap<string,RecordState>,changed:ReadonlyMap<string,RecordState>):boolean{
   const input=(s:RecordState|undefined)=>{
@@ -31,39 +27,26 @@ export async function markOutlinesDirty(db:Pick<PoolClient,'query'>,mutationId:s
   await db.query('INSERT INTO climbing.outline_dirty(mutation_id) VALUES($1)',[mutationId]);
 }
 
-export async function sectorOutlines(db:Pick<PoolClient,'query'>,records:readonly ClimbingRecord[],
-  visibilities:readonly Visibility[],includeArchived:OutlineMembers=false,cacheOwner:object=db):Promise<ClimbingRecord[]>{
-  const containers=records.filter(r=>isContainerKind(r.kind));
-  if(!containers.length)return [...records];
-  if(containers.length>50_000)throw Error('Place outlines exceed their input bound');
-  // A place in use has one outline everywhere. The editor also sees archived places, but what was archived
-  // never stretches or cuts a place in use, so those keep the outline every other reader gets; only a place
-  // whose every member was archived takes its outline from them, so the editor can still find it.
-  // Pending review is the opposite: the editor's live outline includes pending members, and the viewer outline does not.
-  const active=await outlineShapes(db,visibilities,false,cacheOwner);
-  const wantPending=includeArchived===true||includeArchived==='pending';
-  const pending=wantPending?await outlineShapes(db,visibilities,'pending',cacheOwner):active;
-  const editor=includeArchived===true?await outlineShapes(db,visibilities,true,cacheOwner):active;
+/** Render only owner decisions. The audience-filtered graph supplies camera
+ * bounds and display anchors separately. Never let a cached shape or label
+ * manufacture record geography, even when the member fingerprint still fits.
+ * Inputs have already passed the store's visibility and archive checks. */
+export async function sectorOutlines(_db:Pick<PoolClient,'query'>,records:readonly ClimbingRecord[],
+  _visibilities:readonly Visibility[],_includeArchived:OutlineMembers=false,_cacheOwner?:object):Promise<ClimbingRecord[]>{
   return records.map(record=>{
-    // A physical position never inherits a container label.
-    if(record.rock)return record;
-    const shape=record.stage==='ARCHIVED'?editor.get(record.id):(wantPending?pending.get(record.id):undefined)??active.get(record.id)??editor.get(record.id);
-    if(isContainerKind(record.kind)){
-      if(record.spatial.evidenceIds.includes('rockingest:cartography:v1')){
-        // Only the label of a footprint-only decision needs a representative point.
-        return !record.spatial.point&&record.spatial.footprint&&shape?
-          {...record,spatial:{...record.spatial,point:structuredClone(shape.point)}}:record;
-      }
-      const {measurement,...spatial}=record.spatial,drawn=shape&&measurement?.method==='MANUAL'&&record.spatial.footprint;
-      return {...record,spatial:{...spatial,point:shape?structuredClone(shape.point):null,
-        footprint:shape&&'footprint' in shape?structuredClone(shape.footprint):null,
-        precision:shape?'APPROXIMATE':'UNKNOWN',horizontalUncertaintyMetres:null,...(drawn?{measurement}:{})}};
-    }
-    return record;
+    if(!isContainerKind(record.kind))return record;
+    const s=record.spatial;
+    if(s.measurement?.method==='MANUAL'||s.evidenceIds.includes('rockingest:cartography:v1'))return record;
+    // Keep source evidence and all candidate coordinates in canonical history.
+    // A provider location by itself has never authorised a public container pin.
+    const {measurement:_,...spatial}=s;
+    return {...record,spatial:{...spatial,point:null,footprint:null,precision:'UNKNOWN' as const,horizontalUncertaintyMetres:null}};
   });
 }
-/** The displayed outline of every container,  for one
- * audience, computed from the records as they stand (no cache). */
+
+/** Historical dependency fingerprints drive the existing replica invalidation
+ * protocol. Keep these snapshots and scopes intact across the read cutover.
+ * They are not the public record, marker, offline shape or navigation target. */
 type OutlineMembers=boolean|'pending';
 function outlineMembers(includeArchived:OutlineMembers){
   return includeArchived==='pending'?'editor_outline_ids':includeArchived?'editor_readable_ids':'readable_ids';
@@ -127,46 +110,9 @@ const roundCoordinates=(value:unknown):unknown=>typeof value==='number'?Math.rou
 export const OUTLINE_TOLERANCE_DEGREES=1e-7;
 export type DisplayedShape={point:unknown;footprint:unknown;sha256:string};
 
-/** Every displayed shape for one audience, as published: a container's outline and label point,  with a hash of it rounded to 1e-7 degrees. Equal hashes are the same
- * shape; different hashes may still be within OUTLINE_TOLERANCE_DEGREES of each other. */
+/** Compatibility snapshot for change tracking only. */
 export async function displayedShapes(db:Pick<PoolClient,'query'>,visibilities:readonly Visibility[],includeArchived=false){
   const rows=await computeOutlineRows(db,visibilities,includeArchived);
   return new Map<string,DisplayedShape>(rows.map(row=>[row.id,{point:row.point,footprint:row.footprint,sha256:createHash('sha256').update(canonicalValue({
     kind:row.footprint===null?'drawn-point':'outline',point:roundCoordinates(row.point),footprint:roundCoordinates(row.footprint)})).digest('hex')}]));
-}
-
-async function outlineShapes(db:Pick<PoolClient,'query'>,visibilities:readonly Visibility[],includeArchived:OutlineMembers,cacheOwner:object){
-  const readable=outlineMembers(includeArchived),scope=JSON.stringify([[...visibilities].sort(),includeArchived]);
-  // Cache only display inputs. Source delivery receipts and unrelated metadata
-  // must not make every pan/detail request rebuild the same complete geometry.
-  // The fingerprint reads every container and boulder (about 165 ms of database time). Every record change writes a
-  // change row, so it can only differ when the change sequence has moved: compute it once per sequence and scope.
-  const memo=fingerprints.get(cacheOwner)??new Map<string,{sequence:string;key:string}>();fingerprints.set(cacheOwner,memo);
-  const fingerprint=async()=>{
-    const sequence=(await db.query<{sequence:string}>('SELECT coalesce(max(sequence),0)::text sequence FROM climbing.changes')).rows[0]!.sequence;
-    const known=memo.get(scope);if(known?.sequence===sequence)return known.key;
-    const key=await fullFingerprint();memo.set(scope,{sequence,key});return key;};
-  const fullFingerprint=async()=>(await db.query<{key:string}>(`WITH visible AS(
-    SELECT id,state->'record' r,state#>'{corrections,spatial}' correction FROM climbing.records WHERE id IN(SELECT id FROM climbing.${readable}($1::text[]))
-  ) SELECT md5(coalesce(jsonb_agg(jsonb_build_array(id,r->'kind',r->'parentId',r ? 'rock',
-    r->'spatial',correction) ORDER BY id)::text,'[]')) key
-    FROM visible WHERE r->>'kind' IN('SECTOR','AREA','REGION','BOULDER','CLIFF')`,[visibilities])).rows[0]!.key;
-  const key=await fingerprint(),cache=outlineCache.get(cacheOwner)??new Map<string,OutlineEntry>();outlineCache.set(cacheOwner,cache);
-  let entry=cache.get(scope);
-  if(entry?.key!==key){
-    const compute=()=>computeOutlineRows(db,visibilities,includeArchived);
-    const installed={key,rows:Promise.resolve([] as OutlineRow[])};
-    installed.rows=(async()=>{
-      try{
-        const rows=await compute();
-        if(await fingerprint()!==key&&cache.get(scope)===installed)cache.delete(scope);
-        return rows;
-      }catch(error){if(cache.get(scope)===installed)cache.delete(scope);throw error;}
-    })();
-    entry=installed;cache.set(scope,entry);
-    if(cache.size>16)cache.delete(cache.keys().next().value!);
-  }
-  const rows=await entry.rows;
-  return new Map(rows.map(row=>[row.id,row.footprint===null?{point:PointSchema.parse(row.point)}
-    :{point:PointSchema.parse(row.point),footprint:FootprintSchema.parse(row.footprint)}]));
 }
