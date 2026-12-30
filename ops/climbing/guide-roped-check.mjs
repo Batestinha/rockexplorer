@@ -190,7 +190,7 @@ console.log('PASS synthetic index, graph, source resolution, revisions, sequence
 
 // A typed cliff and a route can be created in the same constrained CREATE.
 // Supplying a revised child as evidence never puts that child in the write set.
-export let webFixture
+export let webFixture,webStandalone,webBinding
 const cliff=randomUUID()
 const {climb,information:info,route:structure,roped:equipment,printedLabel,...place}=records[0].contribution.fields
 const rockFields={...place,kind:'CLIFF',name:'Fixture cliff',sources:[{...place.sources[0],subjectId:cliff}]}
@@ -273,21 +273,26 @@ const source={key:'climbing_ingest:'+sourceId,revision:1,withdrawn:false,fields:
     const old={...changed.get(cliff).record.media[0],id:'older',assetId:randomUUID(),sha256:hash('old'),problemIds:[]}
     webRoutes.get(cliff).record.media=[old]
     webRoutes.get(cliff).corrections.media=[old]
-    function attach(change=()=>{},panel=true,graph=webRoutes){
+    function attach(change=()=>{},panel=true,graph=webRoutes,history=new Map()){
       const ids=panel?[second,id]:[id]
       const members=ids.map(uid=>({id:uid,subjectId:webRoutes.get(uid).record.sources[0].subjectId,
-        revision:1,number:webRoutes.get(uid).record.printedLabel}))
+        revision:graph.get(uid).record.revision,number:webRoutes.get(uid).record.printedLabel}))
       const inputs=structuredClone([{sectorRevision:1,parent:{id:cliff,revision:1},asset,caption:'Fixture',members},
         ...(panel?ids.map(uid=>({parent:cliff,hash:h,id:uid})):[])])
       change(...inputs)
-      const edits=inputs.map((value,i)=>({field:i?'webLink':panel?'webPanel':'webPhoto',assessment,value,
+      const edits=inputs.map((value,i)=>({field:i?(value.request?'webBind':'webLink'):panel?'webPanel':'webPhoto',assessment,value,
         finding:hash(encode([assessment,value]))}))
-      const actions=edits.map(({finding},i)=>({recordId:panel?[cliff,...ids][i]:id,revision:1,decision:'enrich',finding}))
+      const actions=edits.map(({finding},i)=>{
+        const recordId=panel?[cliff,...ids][i]:id
+        return {recordId,revision:graph.get(recordId).record.revision,decision:'enrich',finding}
+      })
       const plan={subject:'webGallery',sectorId,comparison:assessment,job:assessment,actions}
       const p={contract:'rockingest.guide-revision.v1',importer,original,plan,review:hash(encode(plan)),request:randomUUID(),
         scope:randomUUID(),operation:'AMEND',guide:book,sourceId,edits}
-      const projected=revise(graph,packet(Buffer.from(encode(p))),core)
+      const projected=revise(graph,packet(Buffer.from(encode(p))),core,history)
       if(!webFixture)webFixture=structuredClone({graph,p,projected})
+      if(!panel)webStandalone=structuredClone({graph,p,projected})
+      if(history.size&&!webBinding)webBinding=structuredClone({graph,p,projected})
       return projected
     }
     const result=attach()
@@ -299,9 +304,40 @@ const source={key:'climbing_ingest:'+sourceId,revision:1,withdrawn:false,fields:
     assert.match(photo.attribution,/example.test\/guide · Gallery 1 · Entry 2 · Original$/)
     assert(!photo.attribution.includes('PDF'))
     assertClimbingGraph([...webRoutes].map(([uid,s])=>(result.get(uid)??s).record))
-    const single=attach(undefined,false)
+    const managed=structuredClone(webRoutes)
+    const provider={...old,id:randomUUID(),provider:'ROCKDEV',problemIds:[second]}
+    const holder=managed.get(cliff)
+    holder.providerMedia=[{provider:'ROCKDEV',placeId:cliff,revision:'1',assetIds:[provider.id],media:[provider]}]
+    holder.record.media=[provider]
+    holder.record.presentation={mediaOrder:[provider.id],numberingRevision:0,numberingPending:false,
+      stableCode:null,photoId:null,documentId:null}
+    delete holder.corrections.media
+    const single=attach(undefined,false,managed)
     assert.equal(single.size,1)
-    assert.deepEqual(single.get(id).record.media[0].problemIds,[])
+    const standalone=single.get(id).record.media[0]
+    assert.deepEqual(standalone.problemIds,[])
+    const linked=new Map([...managed,...single]),prior=webStandalone.p
+    const proof=new Map([[id,{head:2,introduced:2,prior,manifest:hash(encode(prior))}]])
+    const bind=(_,other,link)=>Object.assign(link,{request:prior.request,mediaRevision:1})
+    const bound=attach(bind,true,linked,proof)
+    assert.deepEqual(bound.get(id).record.media,[photo])
+    assert.equal(standalone.assetId,photo.assetId)
+    assert.equal(standalone.attribution,photo.attribution)
+    assert.deepEqual(bound.get(cliff).record.media,[photo,provider])
+    assert.deepEqual(bound.get(cliff).record.presentation.mediaOrder,[provider.id,photo.id])
+    assert.deepEqual(bound.get(cliff).providerMedia,holder.providerMedia)
+    assert.throws(()=>attach(undefined,true,linked,proof),/Existing or suppressed/)
+    assert.throws(()=>attach(bind,true,linked),/signed standalone/)
+    for(const tamper of [v=>v.caption+='x',v=>v.asset.web.entry++,v=>v.asset.web.index=hash('other'),
+      (_,o,l)=>l.request=randomUUID(),(_,o,l)=>l.mediaRevision++])
+      assert.throws(()=>attach((...args)=>{bind(...args);tamper(...args)},true,linked,proof))
+    for(const tamper of [s=>s.reviewHold=true,s=>s.pendingCorrections={},s=>s.record.media[0].attribution+='!',
+      s=>s.suppressedMediaIds=[standalone.id],s=>s.corrections.media=[]]){
+      const copy=structuredClone(linked)
+      tamper(copy.get(id))
+      assert.throws(()=>attach(bind,true,copy,proof))
+    }
+    console.log('PASS explicit signed standalone binding, mark order, provider preservation and hold guards')
     for(const edit of [v=>v.sectorRevision++,v=>v.parent.revision++,v=>v.members.reverse(),v=>v.members[0].number='?',
       v=>v.asset.web.source=hash('different'),v=>v.asset.web.url+='x',v=>v.asset.web.variant='image',v=>v.asset.width++,
       v=>v.asset.receipt=hash('different'),v=>v.members[0].subjectId=randomUUID(),(_,link)=>link.hash=hash('other')])

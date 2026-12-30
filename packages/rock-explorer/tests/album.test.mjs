@@ -402,6 +402,17 @@ test('a verified developer photo remains whole alongside a guide scan, including
   const link={photoSha256,imageSha256,photoId,documentId,revisionId}
   const rock={...item,kind:'BOULDER',id:'boulder',media:[camera,original,drawing,clean,render],
     details:{originalPhotoTopos:[link]}}
+  // The archival mark has the same number as a different digital route.
+  const plate={...original,id:'guide-plate:'+raw,problemIds:['archive'],attribution:'https://example.test/guide · Gallery 1 · Entry 2 · Original'}
+  const cliff={...rock,kind:'CLIFF',id:'face',media:[plate,drawing,camera],view:{media:[plate,drawing,camera]},
+    details:{...rock.details,mediaOrder:[documentId,photoId,plate.id]}}
+  const route={...item,kind:'ROUTE',parentId:'face',id:'archive',media:[plate],view:{media:[plate],record:{printedLabel:'1'}}}
+  const slides=photos(cliff)
+  assert.deepEqual(slides.map(s=>s.id).sort(),[plate.id,documentId].sort())
+  assert.equal(pairedOriginal(slides.find(s=>s.id===documentId)).id,photoId)
+  assert.equal(printedNumber(route,cliff.id,plate,cliff),'1')
+  assert.equal(printedNumber({...route,id:'other'},cliff.id,plate,cliff),undefined)
+  assert.equal(photos(route)[0].attribution,plate.attribution)
   for(const row of [rock,{...rock,kind:'PROBLEM',id:'other'}]){
     const slides=photos(row)
     assert.deepEqual(slides.map(s=>s.id).sort(),[documentId,'render'])

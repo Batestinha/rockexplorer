@@ -1,6 +1,6 @@
 # Indexed web photographs
 
-Use this additive AMEND for a marked photograph shared by a cliff and its routes, or for a photograph on one marked route under a cliff. One image per transaction. An existing image cannot be replaced, relabelled, reordered or re-linked by this operation. Existing views and mark identities remain intact.
+Use this AMEND for a marked photograph shared by a cliff and its routes, or for a photograph on one marked route under a cliff. One image per transaction. Only an explicitly identified standalone webPhoto can gain a shared legend. Existing providers, bytes, captions and mark identities remain intact.
 
 1. Inspect the authorized capture and its asset-index.json. Use the SHA256 of the page JSON as SOURCE. Count both the gallery in galleries and the entry within that gallery from 1. Choose original for exact archived JPEG bytes, or image for the exact indexed JPEG rendition. A PNG original requires an explicit choice of image. No conversion or remote download occurs.
 2. Run `rock gallery SOURCE GALLERY ENTRY original` (or use image) for read-only checks. Compare web, sha256 and byteSize with the reviewed entry. A service pin mismatch stops before staging. Report it for release verification.
@@ -24,6 +24,24 @@ action = {recordId,revision,decision:"enrich",finding:edit.finding}
 For a shared panel, start with the cliff action and a webPanel edit using firstValue. Provide 1–64 unique members in reviewed legend order. Follow with exactly one route action and webLink edit per member in that same order. Each link value is `{parent:cliffId,hash:asset.sha256,id:routeId}`. Use one field string per edit. Include every target exactly once, with its current revision. The same marked PHOTO and ordered problemIds appear on all targets without drawn paths.
 
 For a standalone photograph use exactly one route action and a webPhoto edit using firstValue with a single member. Only that route gains a PHOTO, without a shared legend.
+
+## Link a previously published standalone photograph
+
+Use the same webPanel envelope and cliff action. Reuse the exact asset object, stage run and caption from the earlier webPhoto. Supply current sector, cliff and member revisions. For each member already carrying that standalone image, **replace its webLink edit** with the following edit and recompute its finding. Keep the corresponding enrich action. Use webLink only for members without the image.
+
+```js
+value = {parent:cliffId,hash:asset.sha256,id:routeId,
+         request:priorWebPhotoRequestUUID,mediaRevision:currentPhoto.revision}
+edit = {field:"webBind",assessment,value,finding:hash([assessment,value])}
+```
+
+The inner request is the earlier signed packet's request UUID. The outer packet needs its own fresh request and scope. A ticket, delivery hash or stage run cannot identify the prior mutation. For a single existing route the two fields in order are webPanel and webBind. Include only independently verified members, even when printed and digital numbers coincide.
+
+The owner checks the committed service decision, page, index, gallery, entry, variant, image digests, source subject, parent, printed label, caption and stage receipt. The local media and correction history must be continuous and unchanged since publication. A conflicting, suppressed, protected, referenced or already shared image stops the transaction. Reinspect the records and the prior receipt on failure. Never add a second copy to resolve a conflict.
+
+The current standalone guide-photo reference becomes a guide-plate reference to the same asset. Its previous revision stays in history. Verify one identical plate on the cliff and each route, the reviewed ordered problemIds, original URL attribution, and the unchanged separate digital publication and legend. Explorer reads each printed mark from the linked route. Digital ordinals do not establish a match.
+
+## Verification
 
 Use a trimmed public caption. Attribution includes it, the guide, the captured URL, gallery, entry and variant. The complete binding also retains the source and index digests and both media digests. PDF sourcePhoto and PDF panel inputs cannot substitute for a web capture.
 

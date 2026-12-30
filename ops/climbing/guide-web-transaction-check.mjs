@@ -1,20 +1,16 @@
 // Disposable, networkless owner + PostGIS fixture only. All three writable
-// mounts are empty tmpfs. The test verifier signs one synthetic manifest.
+// mounts are empty tmpfs. The test verifier signs only the current synthetic manifest.
 import {createHash,generateKeyPairSync,randomUUID,sign} from 'node:crypto'
 import {createServer} from 'node:http'
 import {readFileSync,readdirSync,writeFileSync} from 'node:fs'
-import {execFile} from 'node:child_process'
+import {execFile,execFileSync} from 'node:child_process'
 import {promisify} from 'node:util'
 import assert from 'node:assert/strict'
 import pg from 'pg'
 import * as core from '../dist/climbing/record-state.js'
-import {webFixture} from './guide-roped-check.mjs'
-const {graph,p:packet,projected}=webFixture
-const {plan}=packet
-const grant={contract:'platform.guide-revision.v1',destination:'rockdb',kind:'SERVICE',actor:randomUUID(),id:randomUUID(),
-  operation:packet.operation,request:packet.request,sector:plan.sectorId,original:packet.original,
-  scope:packet.scope,importer:packet.importer,actions:plan.actions.length}
-
+import {webPhotoSQL} from './guide-revision.mjs'
+import {webStandalone,webBinding} from './guide-roped-check.mjs'
+const {graph}=webStandalone
 const connectionString='postgresql://postgres@127.0.0.1/gallery_fixture'
 const hash=v=>createHash('sha256').update(core.canonicalValue(v)).digest('hex')
 const db=new pg.Client({connectionString})
@@ -35,18 +31,16 @@ try{
     let state=input
     if(!input.contributions){
       const {id,revision,...fields}=input.record
-      state=core.newSourceRecord(id,{key:'guide_index:'+id,revision,withdrawn:false,claimIds:[plan.job],fields})
+      state=core.newSourceRecord(id,{key:'guide_index:'+id,revision,withdrawn:false,claimIds:[webStandalone.p.plan.job],fields})
     }
     await query('INSERT INTO climbing.records(id,revision,state) VALUES($1,$2,$3)',[key,state.record.revision,state])
     await query("INSERT INTO climbing.changes(record_id,revision,state,operation,actor,decision_id,mutation_id) VALUES($1,$2,$3,'CREATE',$4,$5,$6)",
       [key,state.record.revision,state,actor,randomUUID(),randomUUID()])
   }
   await query('COMMIT')
-  const before=await snapshot()
-  write('/review/revision.json',core.canonicalValue(packet))
   write('/run/secrets/api-database-url',connectionString)
   write('/run/secrets/guide-authority.pub',Buffer.from(publicKey.export({format:'jwk'}).x,'base64url').toString('base64'))
-  const exact={...grant,manifest:hash(packet),expires:Math.floor(Date.now()/1000)+180}
+  let exact
   server=createServer((req,res)=>{
     const match=/^\/verify\/([0-9a-f]{64})$/.exec(req.url)
     if(!match){res.writeHead(403);res.end();return}
@@ -57,25 +51,54 @@ try{
   await new Promise(resolve=>server.listen('/authority/verify.sock',resolve))
   const run=async(mode,seal='')=>JSON.parse((await promisify(execFile)(process.execPath,['ops/guide-revision.mjs'],
     {timeout:30000,env:{GUIDE_ACTION:mode,GUIDE_REHEARSAL_SHA256:seal}})).stdout)
-  const preview=await run('rehearse-machine')
-  assert.deepEqual(await snapshot(),before)
-  await assert.rejects(run('publish-machine','0'.repeat(64)))
-  assert.deepEqual(await snapshot(),before)
-  assert.equal((await query('SELECT 1 FROM climbing.review_receipts')).length,0)
-  assert.equal((await run('publish-machine',preview.after)).after,preview.after)
-  const result=await run('lookup')
-  assert.deepEqual(result.actions,plan.actions)
-  const after=await snapshot()
-  for(const record of after){
-    const old=before.find(x=>x.id===record.id)
-    if(!projected.has(record.id))assert.deepEqual(record,old)
-    else{
-      assert.equal(Number(record.revision),Number(old.revision)+1)
-      assert.equal(hash(record.state),hash(projected.get(record.id)))
-      const history=await query('SELECT state FROM climbing.changes WHERE record_id=$1 ORDER BY revision',[record.id])
-      assert.deepEqual(history.map(x=>x.state),[old.state,record.state])
+  for(const {p:packet,projected} of [webStandalone,webBinding]){
+    const {plan}=packet
+    const grant={contract:'platform.guide-revision.v1',destination:'rockdb',kind:'SERVICE',actor:randomUUID(),id:randomUUID(),
+      operation:packet.operation,request:packet.request,sector:plan.sectorId,original:packet.original,
+      scope:packet.scope,importer:packet.importer,actions:plan.actions.length}
+    const before=await snapshot()
+    if(packet===webBinding.p){
+      const {recordId}=webStandalone.p.plan.actions[0]
+      const proof=await query(webPhotoSQL,[[recordId],[webStandalone.p.request]])
+      assert.equal(proof.length,1)
+      assert.deepEqual(await query(webPhotoSQL,[[recordId],[randomUUID()]]),[])
+      if(process.env.CHECK_RESIDENT_PROJECTOR){
+        const project=history=>JSON.parse(execFileSync(process.execPath,['/proof/project.mjs'],{
+          input:core.canonicalValue([[packet],before.map(r=>r.state),false,[],history]),stdio:['pipe','pipe','pipe']}))
+        assert.throws(()=>project({}))
+        const {rows}=project({[recordId]:proof[0]})
+        assert.equal(rows.length,plan.actions.length)
+        for(const row of rows){
+          assert.equal(row.after,hash(projected.get(row.id)))
+          assert.equal(row.webGallery.photo.id,'guide-plate:'+row.webGallery.asset.sha256)
+          assert.deepEqual(row.webGallery.photo.problemIds,row.webGallery.members.map(m=>m.id))
+        }
+        console.log('PASS isolated resident projector and signed history parity')
+      }
     }
+    writeFileSync('/review/revision.json',core.canonicalValue(packet))
+    exact={...grant,manifest:hash(packet),expires:Math.floor(Date.now()/1000)+180}
+    const preview=await run('rehearse-machine')
+    assert.deepEqual(await snapshot(),before)
+    await assert.rejects(run('publish-machine','0'.repeat(64)))
+    assert.deepEqual(await snapshot(),before)
+    assert.equal((await query('SELECT 1 FROM climbing.review_receipts')).length,0)
+    assert.equal((await run('publish-machine',preview.after)).after,preview.after)
+    const result=await run('lookup')
+    assert.deepEqual(result.actions,plan.actions)
+    const after=await snapshot()
+    for(const record of after){
+      const old=before.find(x=>x.id===record.id)
+      if(!projected.has(record.id))assert.deepEqual(record,old)
+      else{
+        assert.equal(Number(record.revision),Number(old.revision)+1)
+        assert.equal(hash(record.state),hash(projected.get(record.id)))
+        const history=await query('SELECT state FROM climbing.changes WHERE record_id=$1 ORDER BY revision',[record.id])
+        assert.deepEqual(history.slice(-2).map(x=>x.state),[old.state,record.state])
+      }
+    }
+    assert.equal((await query('SELECT 1 FROM climbing.changes WHERE mutation_id=$1',[packet.request])).length,plan.actions.length)
   }
-  assert.equal((await query('SELECT 1 FROM climbing.changes WHERE mutation_id=$1',[packet.request])).length,3)
-  console.log('PASS signed gallery rehearsal, bad seal rollback, three atomic revisions, immutable history and lookup')
+  assert.equal((await query('SELECT 1 FROM climbing.changes WHERE record_id=$1',[webStandalone.p.plan.actions[0].recordId])).length,3)
+  console.log('PASS signed standalone and linked gallery rehearsals, bad seal rollback, three atomic revisions, immutable history and lookup')
 }finally{server?.close();await db.end()}

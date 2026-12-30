@@ -1507,7 +1507,57 @@ function webImage(p,asset,caption,ids){
     revision:1,problemIds:ids,sha256:h,byteSize,mimeType,attribution}
 }
 
-function webGallery(graph,p,core){
+// A digest alone cannot distinguish an independently managed image from our
+// own standalone capture. Follow the exact service decision and require an
+// unbroken history with no changes to the local photo or media correction.
+export const webPhotoSQL=`SELECT r.id,r.revision::integer head,c.revision::integer introduced,
+ m.request->'p' prior,m.request_sha256 manifest
+FROM climbing.records r JOIN climbing.changes c ON c.record_id=r.id
+ JOIN climbing.mutations m ON m.actor=c.actor AND m.mutation_id=c.mutation_id
+WHERE r.id=ANY($1::text[]) AND c.mutation_id::text=ANY($2::text[])
+ AND c.actor='service:rockingest' AND c.operation='EDIT'
+ AND m.request#>>'{p,contract}'='rockingest.guide-revision.v1'
+ AND m.request#>>'{p,plan,subject}'='webGallery' AND m.request#>>'{p,edits,0,field}'='webPhoto'
+ AND m.request#>>'{p,request}'=c.mutation_id::text AND m.request#>>'{grant,id}'=c.decision_id
+ AND m.request#>>'{grant,kind}'='SERVICE' AND m.request#>>'{grant,manifest}'=m.request_sha256
+ AND m.response->'complete'='true'::jsonb
+ AND EXISTS (SELECT 1 FROM climbing.changes b WHERE b.record_id=r.id AND b.revision=c.revision-1
+   AND NOT EXISTS (SELECT FROM jsonb_array_elements(b.state#>'{record,media}') photo
+    WHERE photo->>'sha256'=m.request#>>'{p,edits,0,value,asset,sha256}'))
+ AND (SELECT count(*)=r.revision-c.revision+1 AND bool_and(
+   h.state#>'{corrections,media}' IS NOT DISTINCT FROM r.state#>'{corrections,media}' AND
+   h.state#>'{record,media}' IS NOT DISTINCT FROM r.state#>'{record,media}')
+   FROM climbing.changes h WHERE h.record_id=r.id AND h.revision BETWEEN c.revision AND r.revision)`
+
+function standalonePhoto(p,state,member,link,witness){
+  const r=state.record
+  const {asset,caption,parent}=p.edits[0].value
+  const {prior,manifest,head,introduced}=witness??{}
+  assert(prior&&head===r.revision&&prior.request===link.request&&manifest===digestValue(prior)&&
+    prior.operation==='AMEND'&&prior.original===p.original&&prior.sourceId===p.sourceId&&prior.guide===p.guide&&
+    prior.plan.sectorId===p.plan.sectorId&&prior.plan.actions.length===1&&prior.edits.length===1&&
+    prior.plan.actions[0].recordId===r.id&&prior.plan.actions[0].revision===introduced-1&&
+    prior.edits[0].field==='webPhoto','Missing matching signed standalone webPhoto history')
+  const old=prior.edits[0].value
+  assert(old.parent.id===parent.id&&old.caption===caption&&digestValue(old.asset)===digestValue(asset),
+    'Different capture, parent, staged receipt or caption')
+  assert.deepEqual(old.members,[{...member,revision:introduced-1}],'Different original route or mark')
+  const photo=webImage(p,asset,caption,[])
+  const refs=new Set([photo.id,photo.assetId])
+  assert(link.mediaRevision===photo.revision&&!r.presentation?.mediaOrder.some(id=>refs.has(id))&&
+    !refs.has(r.presentation?.photoId)&&!state.suppressedMediaIds?.includes(photo.id)&&
+    !state.providerMedia?.some(s=>s.assetIds.some(id=>refs.has(id)))&&
+    !r.climb.drawings.some(d=>refs.has(d.photoId)||d.photoSha256===photo.sha256)&&
+    !r.media.some(m=>refs.has(m.presentation?.photoId)||refs.has(m.publication?.viewId)||
+      m.publication?.photoSha256===photo.sha256||m.publication?.originalSha256===photo.sha256||
+      m.imageView?.originalSha256===photo.sha256||m.preparation?.originalSha256===photo.sha256),
+    'Protected or stale photo reference')
+  for(const list of [r.media,state.corrections.media??[]])
+    assert.deepEqual(list.filter(m=>m.id===photo.id),[photo],'Standalone webPhoto changed')
+  return photo
+}
+
+function webGallery(graph,p,core,histories){
   const {actions,sectorId}=p.plan
   const {field,value}=p.edits[0],panel=field==='webPanel'
   assert(p.operation==='AMEND'&&(panel||field==='webPhoto'),'Expected webPanel or webPhoto')
@@ -1524,9 +1574,11 @@ function webGallery(graph,p,core){
     const state=graph.get(a.recordId),r=available(state)
     assert(r.id===a.recordId&&r.revision===a.revision&&!state.routeHistory&&!state.beforeArchiveStage&&!state.createdByHuman,
       'Stale or protected gallery target')
-    const {assessment}=p.edits[i]
-    const input=i?{parent:cliff.id,hash:image.sha256,id:r.id}:value
-    assert.deepEqual(p.edits[i],{field:i?'webLink':field,assessment,value:input,finding:a.finding})
+    const {assessment,value:link}=p.edits[i]
+    const bind=i>0&&p.edits[i].field==='webBind'
+    const input=i?{parent:cliff.id,hash:image.sha256,id:r.id,
+      ...(bind?{request:link.request,mediaRevision:link.mediaRevision}:{})}:value
+    assert.deepEqual(p.edits[i],{field:i?(bind?'webBind':'webLink'):field,assessment,value:input,finding:a.finding})
     assert(a.decision==='enrich'&&hex(assessment)&&a.finding===digestValue([assessment,input]),'Wrong gallery finding')
     if(panel&&!i)assert.equal(r.id,cliff.id,'First action must bind the cliff')
     else{
@@ -1542,10 +1594,19 @@ function webGallery(graph,p,core){
         !r.verification?.unverified.some(m=>['printedLabel','sources'].includes(m.field)),'Missing, duplicate or unverified mark')
       marks.add(normalize(number))
     }
-    const prior=[...r.media,...(state.providerMedia??[]).flatMap(s=>s.media),...(state.corrections.media??[])]
+    const old=bind?standalonePhoto(p,state,members[i-1],link,histories.get(r.id)):null
+    const other=m=>!old||m.id!==old.id
+    const prior=[...r.media.filter(other),...(state.providerMedia??[]).flatMap(s=>s.media),
+      ...(state.corrections.media??[]).filter(other)]
     assert(!prior.some(m=>m.id===image.id||m.assetId===image.assetId||m.sha256===image.sha256)&&
       !state.suppressedMediaIds?.some(id=>[image.id,image.assetId].includes(id)),'Existing or suppressed gallery asset')
-    const patch={media:[...r.media,image]}
+    const local=state.corrections.media??r.media
+    const patch={media:bind?local.map(m=>other(m)?m:image):[...local,image]}
+    // Without a saved order the provider resolver puts local photos first.
+    // Keep the existing lead view and append the new plate after all of them.
+    const append=!bind&&state.providerMedia?.length&&r.presentation
+    if(append&&!state.corrections.presentation)
+      patch.presentation={...r.presentation,mediaOrder:[...r.presentation.mediaOrder,image.id]}
     const next=core.editRecord(state,{expectedRevision:r.revision,mutationId:p.request,patch,reset:[]})
     // Provider views can be projected after local ones. Keep their relative
     // order, visibility, content and every explicit presentation choice.
@@ -1553,10 +1614,11 @@ function webGallery(graph,p,core){
     if(!r.grouping&&next.record.grouping)expected.grouping={membership:'AUTOMATIC',nameComponents:[]}
     const record=structuredClone(next.record)
     assert.deepEqual(record.media.filter(m=>m.id===image.id),[image])
-    record.media=record.media.filter(m=>m.id!==image.id)
-    if(record.presentation)record.presentation.mediaOrder=record.presentation.mediaOrder.filter(id=>id!==image.id)
+    record.media=bind?record.media.map(m=>m.id===image.id?old:m):record.media.filter(m=>m.id!==image.id)
+    if(append)expected.presentation={...r.presentation,mediaOrder:[...r.presentation.mediaOrder,image.id]}
     assert.deepEqual(record,expected)
     assert.deepEqual(next.suppressedMediaIds??[],state.suppressedMediaIds??[])
+    assert.deepEqual(next.providerMedia,state.providerMedia)
     assert.deepEqual(next.corrections,{...state.corrections,...patch})
     assert.deepEqual(next.contributions,state.contributions)
     changes.set(r.id,next)
@@ -2338,7 +2400,7 @@ export function revise(graph,p,core,histories=new Map()){
   if(p.plan.subject==='documentaryPhoto')return documentary(graph,p,core,histories)
   if(p.plan.subject==='sourceMapSpread')return originalMaps(graph,p,core)
   if(spatialSubject(p.plan.subject))return geographyAmendment(graph,p,core,histories)
-  if(p.plan.subject==='webGallery')return webGallery(graph,p,core)
+  if(p.plan.subject==='webGallery')return webGallery(graph,p,core,histories)
   if(p.plan.subject==='routeHistory')return historicalRoutes(graph,p,core,histories)
   if(p.plan.subject==='topoRevision')return topoRevision(graph,p,core,histories)
   if(p.plan.subject==='placeAccess')return placeAccess(graph,p,core,histories)
@@ -2664,6 +2726,14 @@ async function run(){
         'Use a dedicated legacy grade packet')
       for(const row of (await query(gradeDeliverySQL,[p.sourceId,ids])).rows){
         assert(!histories.has(row.id),'Ambiguous grade delivery')
+        histories.set(row.id,row)
+      }
+    }
+    if(p.plan.subject==='webGallery'&&p.edits.some(e=>e.field==='webBind')){
+      const requests=p.edits.filter(e=>e.field==='webBind').map(e=>e.value.request)
+      assert(requests.every(uuid),'Expected standalone publication request UUID')
+      for(const row of (await query(webPhotoSQL,[ids,requests])).rows){
+        assert(!histories.has(row.id),'Ambiguous webPhoto history')
         histories.set(row.id,row)
       }
     }
