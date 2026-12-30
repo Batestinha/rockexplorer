@@ -2814,23 +2814,87 @@ function galleryMedia(graph,p,holder,value,origins){
 // The same source can have more than one edition. A title, a sibling
 // picture or an arbitrary UUID cannot select one. Use the complete history
 // for conflicts but require a live delivery for a delivered document.
-export const mapDocumentSQL=`SELECT d.payload->>'sourceDocumentId' document,
- d.payload->>'sourceSha256' digest,bool_or(h.operation='UPSERT' AND h.revision_id=d.revision_id) AS active
+export const mapDocumentSQL=`WITH live AS (
+ SELECT delivery_id,fact#>>'{citation,sourceDocumentId}' document,revision_id
+ FROM climbing.current_source_facts
+ WHERE source_system='CLIMBING_INGEST' AND source_id=$1 AND delivery_id IS NOT NULL
+ AND fact->>'operation'='upsert' AND fact->'uncertain'='false'::jsonb
+)
+SELECT d.payload->>'sourceDocumentId' document,d.payload->>'sourceSha256' digest,
+ bool_or(h.operation='UPSERT' AND h.revision_id=d.revision_id) AS active,false AS legacy
  FROM climbing.climb_deliveries d LEFT JOIN climbing.climb_heads h
  ON (h.source_id,h.climb_id)=(d.source_id,d.climb_id)
- WHERE d.source_id=$1 GROUP BY 1,2 LIMIT 257`
+ WHERE d.source_id=$1 GROUP BY 1,2
+UNION ALL
+SELECT d.payload->>'sourceDocumentId',d.payload->>'sourceSha256',
+ bool_or(d.actor='service:rockingest' AND d.payload->>'contract'='rockingest.approved-facts.v2'
+   AND d.payload->>'sourceSystem'=d.source_system AND d.payload->>'sourceId'=d.source_id::text
+   AND d.receipt->>'contract'='catalog.approved-delivery.receipt.v2'
+   AND d.receipt->>'id'=d.id::text AND d.receipt->>'payloadSha256'=d.payload_sha256
+   AND d.proof->'sources' @> jsonb_build_array(jsonb_build_object(
+     'sourceDocumentId',d.payload->>'sourceDocumentId','sha256',d.payload->>'sourceSha256'))
+   AND EXISTS(SELECT FROM live l WHERE l.delivery_id=d.id AND l.document=d.payload->>'sourceDocumentId'
+     AND d.receipt->'revisionIds' ? l.revision_id::text)),true
+ FROM climbing.source_deliveries d WHERE d.source_system='CLIMBING_INGEST' AND d.source_id=$1
+ GROUP BY 1,2 LIMIT 257`
+
+// A provider page establishes the local association. Only an independent
+// current ledger head can attest the document bytes. Never use a caption.
+function pageDocument(state,sourceId,original,documents){
+  const r=available(state)
+  assert(!state.createdByHuman&&!state.beforeArchiveStage&&!state.corrections?.sources&&
+    !state.corrections?.media&&!state.corrections?.presentation&&!state.corrections?.container?.guideMaps&&
+    !state.confirmations?.some(c=>['sources','media','presentation','container'].includes(c.field))&&
+    (!r.container||r.container.guideMaps.status==='PRESENT'),'Protected map witness')
+  assert(Array.isArray(documents)&&documents.length<=256,'Missing or excessive document history')
+  const hits=documents.filter(d=>d.digest===original)
+  const document=hits[0]?.document
+  assert(uuid(document)&&hits.every(d=>d.document===document&&d.active===true)&&
+    !documents.some(d=>d.document===document&&d.digest!==original),'Missing, retired or conflicting document witness')
+  const documentPages=[]
+  for(const m of r.media){
+    if(m.kind!=='SOURCE_MAP'||m.source.role!=='PAGE'||m.source.sourceId!==sourceId||
+      m.source.sourceDocumentId!==document||m.provider!=='CATALOG'||m.status!=='READY'||
+      m.visibility&&m.visibility!=='PUBLIC'||m.mimeType!=='image/jpeg'||!hex(m.sha256)||
+      m.imageView||m.preparation||m.publication||state.suppressedMediaIds?.includes(m.id)||
+      r.container&&!r.container.guideMaps.mapIds.includes(m.source.mapId))continue
+    const owners=(state.providerMedia??[]).filter(s=>s.assetIds.includes(m.id))
+    if(owners.length!==1||owners[0].provider!=='CATALOG'||!owners[0].placeId.startsWith(sourceId+':')||
+      !owners[0].media.some(page=>isDeepStrictEqual(page,m)))continue
+    // RockDB sourceMapAssetId binds the place alias, group, role and original bytes.
+    const h=sha(JSON.stringify(['rockdb.source-map.v1',owners[0].placeId,m.source.mapId,'PAGE',m.sha256]))
+    if(m.id===m.assetId&&m.id===[h.slice(0,8),h.slice(8,12),'5'+h.slice(13,16),'a'+h.slice(17,20),h.slice(20,32)].join('-'))
+      documentPages.push({id:m.id,assetId:m.assetId,revision:m.revision,hash:m.sha256,source:m.source})
+  }
+  assert(documentPages.length,'Missing exact active provider PAGE on this place')
+  return {sourceDocumentId:document,basis:'PROVIDER_PAGE',documentPages}
+}
 
 export function mapDocument(state,revision,sourceId,guide,original,documents){
   const r=available(state)
   assert(['SECTOR','AREA','REGION'].includes(r.kind)&&r.revision===revision,'Stale map witness')
   assert(uuid(sourceId)&&hex(original)&&typeof guide==='string'&&guide.trim(),'Invalid map source')
-  const cited=s=>s.sourceId===sourceId&&s.guide===guide&&s.kind==='file'&&!s.url
-  const refs=r.sources.filter(cited)
-  assert(refs.length===1,'Expected one current PDF citation')
-  const claims=state.contributions.filter(c=>!c.withdrawn&&c.fields.sources?.some(s=>
-    cited(s)&&s.subjectId===refs[0].subjectId))
-  assert(claims.length===1&&!claims[0].markedReview&&!claims[0].unverified,'Missing active map source claim')
   assert(Array.isArray(documents)&&documents.length<=256,'Missing or excessive document history')
+  const refs=r.sources.filter(s=>s.sourceId===sourceId&&s.guide===guide)
+  if(!refs.length)return pageDocument(state,sourceId,original,documents)
+  const tree=refs.length===1&&refs[0].kind===undefined&&refs[0].subjectId===r.id
+  assert(refs.length===1&&!refs[0].url&&(tree||refs[0].kind==='file'),'Expected one current PDF citation')
+  const claims=state.contributions.filter(c=>!c.withdrawn&&c.fields.sources?.some(s=>
+    s.sourceId===sourceId&&s.guide===guide&&s.kind===refs[0].kind&&!s.url&&s.subjectId===refs[0].subjectId))
+  assert(claims.length===1&&!claims[0].markedReview&&!claims[0].unverified,'Missing active map source claim')
+  if(tree){
+    const [claim]=claims
+    assert(!state.createdByHuman&&!state.corrections?.sources&&claim.key==='rockingest:tree:'+r.id&&
+      claim.claimIds.length===2&&hex(claim.claimIds[0])&&claim.claimIds[1]===original&&
+      isDeepStrictEqual(claim.fields.sources,refs),'Missing exact signed tree document')
+  }
+  // Legacy fact deliveries may authenticate a provider page only.
+  const legacy=documents.filter(d=>d.legacy)
+  documents=documents.filter(d=>!d.legacy)
+  if(tree&&!documents.length){
+    assert(!legacy.length,'Conflicting tree document history')
+    return {sourceDocumentId:documentKey(original),basis:'TREE_PDF'}
+  }
   if(documents.length){
     const hits=documents.filter(d=>d.digest===original)
     assert(hits.length===1&&hits[0].active&&uuid(hits[0].document)&&
@@ -2894,6 +2958,7 @@ function replacementPage(state,p,documents,events){
   const web=value.webMap
   if(!web)assert(Object.keys(value).every(k=>['areaId','areaRevision','sectorRevision','replacePage','adjoin','views','mapId'].includes(k)),
     'Unexpected map replacement field')
+  documents=documents?.filter(d=>!d.legacy)
   const prior=r.media.filter(m=>m.kind==='SOURCE_MAP'&&m.source.mapId===ref.source.mapId)
   const page=prior[0]
   assert(prior.length===1&&page.provider==='CATALOG'&&page.source.role==='PAGE'&&page.status==='READY'&&
@@ -3006,14 +3071,30 @@ function originalMaps(graph,p,core,documents,events){
   const state=core.RecordStateSchema.parse(graph.get(a.recordId)),r=available(state)
   assert(!state.createdByHuman&&r.revision===a.revision&&r.id===a.recordId&&
     ({SECTOR:sector.id,AREA:areaId,REGION:area.parentId})[r.kind]===r.id,'Wrong map owner')
+  const witnessed=Object.hasOwn(item.value,'documentPage')
+  if(witnessed)assert(Object.keys(item.value).every(k=>
+    ['areaId','areaRevision','sectorRevision','mapId','views','documentPage'].includes(k))&&uuid(mapId),
+    'A document witness is only for a separate new PDF map')
   if(Object.hasOwn(item.value,'webMap'))return webMap(state,p,events,core)
   assert(typeof mapId==='string'&&mapId.trim()&&Array.isArray(views)&&views.length>0&&Array.isArray(adjoin))
   const group=id=>r.media.filter(m=>m.kind==='SOURCE_MAP'&&m.source.mapId===id)
   const replaced=Object.hasOwn(item.value,'replacePage')?replacementPage(state,p,documents,events):null
   const prior=group(mapId),base=replaced?.source??prior[0]?.source??views[0].source
-  assert(base.sourceId===p.sourceId&&uuid(base.sourceDocumentId)&&
+  assert(base.sourceId===p.sourceId&&uuid(base.sourceDocumentId),'Wrong PDF source or document')
+  if(witnessed){
+    assert(!prior.length&&!state.providerMedia?.some(s=>s.media.some(m=>m.source?.mapId===mapId)),
+      'Use a fresh map group for the witnessed document')
+    const binding=pageDocument(state,p.sourceId,p.original,documents)
+    assert(binding.sourceDocumentId===base.sourceDocumentId&&binding.documentPages.some(page=>
+      isDeepStrictEqual(page,item.value.documentPage)),'Refresh the exact documentPage on the target')
+    const inventory=r.media.concat(state.providerMedia.flatMap(s=>s.media))
+    assert(views.every(v=>!inventory.some(m=>m.kind==='SOURCE_MAP'&&m.source.sourceId===p.sourceId&&
+      m.source.sourceDocumentId===base.sourceDocumentId&&(m.sha256===v.hash||
+      m.source.role==='PAGE'&&v.source.role==='PAGE'&&m.source.page===v.source.page))),
+      'Keep existing pages in their original groups')
+  }else assert(
     (prior.length||[sector,area,r].some(t=>t.sources.some(s=>s.guide===p.guide&&s.sourceId===p.sourceId))),'Uncited map')
-  if(!prior.length&&!replaced){
+  if(!prior.length&&!replaced&&!witnessed){
     const witness=[r,area,sector].find(t=>t.sources.some(s=>s.guide===p.guide&&s.sourceId===p.sourceId))
     const binding=mapDocument(graph.get(witness.id),witness.revision,p.sourceId,p.guide,p.original,documents)
     assert.equal(base.sourceDocumentId,binding.sourceDocumentId,'Inspect the current map document before attaching')
@@ -3070,6 +3151,15 @@ function originalMaps(graph,p,core,documents,events){
   const ordered=list=>[...list].sort((a,b)=>a.id.localeCompare(b.id))
   assert.deepEqual(ordered(next.record.media),ordered(media))
   assert.deepEqual(next.contributions,state.contributions)
+  if(witnessed){
+    assert.deepEqual(next.providerMedia,state.providerMedia)
+    assert.deepEqual(next.suppressedMediaIds??[],state.suppressedMediaIds??[])
+    const added=new Set(members.map(m=>m.id))
+    const retained=({mediaOrder,...rest})=>({...rest,mediaOrder:mediaOrder.filter(id=>!added.has(id))})
+    assert.deepEqual(retained(next.record.presentation),retained(r.presentation),'Preserve existing presentation')
+    const stable=({revision,media,presentation,container,...rest})=>rest
+    assert.deepEqual(stable(next.record),stable(r),'Unexpected record change during map addition')
+  }
   if(replaced){
     assert.deepEqual(next.providerMedia,state.providerMedia)
     assert.deepEqual(new Set(next.suppressedMediaIds),new Set([...state.suppressedMediaIds??[],replaced.id,

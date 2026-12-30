@@ -11,6 +11,18 @@ Before adding a new map group, use `rock preview` with the following JSON. Repla
 
 Check `projection.readOnly`, the identity, revision and original in `projection.targets[0]`. Copy its `sourceDocumentId` into every new view. DELIVERY uses a current owner delivery with one consistent digest and UUID. INDEX_PDF identifies the authenticated PDF in the resident's content-addressed UUID namespace when a legacy index has no delivery. It is a new document binding, not evidence of an earlier document registration. The signer checks the exact authorized bytes against one registered edition. An ambiguous edition, held source, conflicting document history or missing active claim stops a first attachment. Never fill a missing UUID with the source ID or a guessed value. For an existing group retain its mapId, document, source and order.
 
+### Separate drawing from the same PDF on the same place
+
+If a place has no matching file citation but already displays a CATALOG original, inspect **that target** with the request above. Use the existing PAGE's sourceId for mapSourceId and the exact registered chapter file label for guide when a book title is shared. The PDF digest is the authorized original. Never copy a nearby climb's source or use a web entry.
+
+For basis `PROVIDER_PAGE`, check the returned sourceDocumentId and documentPages against the current owner. Select one entry and copy the entire object unchanged to **value.documentPage** in the AMEND below. It contains id, assetId, revision, hash and source, including the witness's own mapId, order, PDF index and optional printed page. This is a reference only. Use a fresh UUID for value.mapId and each new view's source.mapId. Keep the witness sourceId and sourceDocumentId, supply the distinct new page indices, printed labels and order, and stage only the new artwork. Omit adjoin, replacePage and webMap. Include documentPage in the finding hash.
+
+The provider snapshot and current public PAGE must match exactly. An independent active owner delivery must bind the same source, PDF and document. A legacy approved delivery also requires the recorded source proof, receipt and a current non-retracted revision citing that document. Neither a withdrawn citation nor an attribution string supplies authority. If inspection returns a reason or the reference changed, review the current record and evidence before proceeding.
+
+For an exact signed placeTree creation without a file kind, `TREE_PDF` uses the active creation claim with its original PDF hash and the same content-addressed document namespace as INDEX_PDF. Use the regular new group below without documentPage. A changed, ambiguous or missing creation claim cannot authorize this path.
+
+Check preview mapViews against the new group, confirm the prior group on independent record readback, and verify both originals in the viewers and refreshed saved guide. A separate drawing has no effect on access, current conditions, routing or boundaries. Only the resident decides what to associate and when to publish.
+
 Use `rock stage PDF_SHA256 page.png figure.png` for reviewed new files. Omit the figure when only the page is needed. Use one AMEND packet and the exact staged run. This example shows a single full page. All numbers are illustrative.
 
 ```json

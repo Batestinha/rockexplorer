@@ -124,6 +124,29 @@ export async function signedCartography(db,store,url,packets){
           assert.deepEqual(row.mapViews,[{assetId:asset.assetId,hash:asset.sha256,source:{role:'WEB',sourceId:p.sourceId,
             subjectId,purpose,order,caption,mapId:v.mapId,receipt:asset.receipt,web:asset.web}}])
         }
+        if(v.documentPage){
+          const old=before.find(s=>s.record.id===id)
+          assert.deepEqual(stored.providerMedia,old.providerMedia)
+          assert.deepEqual(stored.contributions,old.contributions)
+          assert.deepEqual(row.mapViews,views.map(({assetId,hash,source})=>({assetId,hash,source})))
+          const audiences=()=>Promise.all([store.explorer(['PUBLIC']),store.explorer(['PUBLIC'],'live')])
+          const pending=(await audiences()).filter(reader=>reader.item(id)?.revision===old.record.revision)
+          if(pending.length){
+            await new Promise(resolve=>setTimeout(resolve,store.constructor.WARM.quietMs+100))
+            for(const reader of pending)assert.equal(await store.refreshExplorer(),true)
+          }
+          for(const reader of await audiences()){
+            for(const page of [reader.item(id),reader.exportPage({within:id}).items.find(s=>s.id===id)]){
+              assert.equal(page.revision,2)
+              assert.deepEqual(page.media.find(m=>m.id===v.documentPage.id).source,v.documentPage.source)
+              assert.deepEqual(page.media.filter(m=>m.source.mapId===v.mapId).map(m=>m.source),views.map(m=>m.source))
+            }
+          }
+          assert.deepEqual((await run('publish-machine',preview.after,env)).actions,plan.actions)
+          assert.deepEqual(await snapshot(),after)
+          console.log('PASS signed independent document PAGE, separate groups, both audiences, saved export and replay')
+          continue
+        }
         if(v.replacePage){
           const old=before.find(s=>s.record.id===id)
           assert.deepEqual(row.replacedPage,v.replacePage)

@@ -5,7 +5,7 @@ import {test} from 'node:test'
 import * as core from '../../dist/climbing/record-state.js'
 import {assertClimbingGraph} from '../../dist/climbing/model.js'
 import {assertImportedBoundaries} from '../../dist/climbing/imported-boundaries.js'
-import {mapDocument,packet,revise,checkTrace,inspectSpatialSQL,spatialSQL} from './guide-revision.mjs'
+import {mapDocumentSQL,mapDocument,packet,revise,checkTrace,inspectSpatialSQL,spatialSQL} from './guide-revision.mjs'
 import {sectorOutlines} from '../../services/climbing-api/dist/sector-outlines.js'
 import {planApproachTerminals} from '../../services/climbing-api/dist/approach-terminals.js'
 import {planApproachDerivations} from '../../services/climbing-api/dist/approach-derivations.js'
@@ -28,7 +28,7 @@ function state(id,kind,parentId,name){
 }
 const graph=new Map([state(region,'REGION',null,'Serra da Estrela'),state(area,'AREA',region,'Azóia'),
   state(sectorId,'SECTOR',area,'Pico'),state(other,'SECTOR',area,'Vietcong'),state(rock,'BOULDER',sectorId,'X')])
-function make(subject,rows,anchor=sectorId){
+function make(subject,rows,anchor=sectorId,namespace=sourceId){
   const edits=rows.map(([id,value])=>{
     const assessment=sha(id)
     return {field:subject,assessment,value,finding:digest([assessment,value])}
@@ -36,7 +36,7 @@ function make(subject,rows,anchor=sectorId){
   const actions=rows.map(([recordId,,revision=1],i)=>({recordId,revision,decision:revision?'correct':'enrich',finding:edits[i].finding}))
   const plan={subject,sectorId:anchor,actions,comparison:sha('comparison'),job:sha('job')}
   return packet(Buffer.from(JSON.stringify({contract:'rockingest.guide-revision.v1',request:uid(),scope:uid(),operation:'AMEND',
-    original:sha('guide'),guide:'Example',sourceId,importer,plan,edits,review:digest(plan)})))
+    original:sha('guide'),guide:'Example',sourceId:namespace,importer,plan,edits,review:digest(plan)})))
 }
 const base={sectorRevision:1,basis:'inferred',precision:'APPROXIMATE',horizontalUncertaintyMetres:22}
 const pos={...base,point,footprint:null}
@@ -708,8 +708,12 @@ test('the owner persists, reconciles and reads back the precise decision and wal
           parking:null,segments:[{id:edge,revision:(await visible(edge)).revision}],
           journey:{...journey,start:'GAP',end:'DESTINATION'},destinations:[{id:rock,revision:(await visible(rock)).revision}]},0]]))
         packets.push(make('sourceMapSpread',[[plain,firstMap(plain,2,2),2]],child))
-        for(const repair of [legacyMap(),webExample()]){
-        for(const [key,seed] of [[repair.target,repair.before],[repair.anchor,repair.g.get(repair.anchor)]]){
+        const witnessed=pageExample()
+        await seedPageProof(db,url,witnessed)
+        for(const repair of [legacyMap(),webExample(),witnessed]){
+        const seeds=[[repair.target,repair.before],[repair.anchor,repair.g.get(repair.anchor)]]
+        if(repair.before.record.kind==='SECTOR')seeds.reverse()
+        for(const [key,seed] of seeds){
           await db.query('INSERT INTO climbing.records(id,revision,state) VALUES($1,1,$2)',[key,seed])
           await db.query("INSERT INTO climbing.changes(record_id,revision,state,operation,actor,mutation_id,decision_id) VALUES($1,1,$2,'CREATE','service:rockingest',$3,$4)",[key,seed,uid(),uid()])
         }
@@ -989,3 +993,103 @@ test('web map requires exact archive, source, receipt, scope, ancestry and intac
     assert.deepEqual(x.g,snapshot)
   }
 })
+
+function pageExample(){
+  const target=uid(),anchor=uid(),namespace=uid(),document=uid()
+  const before=state(target,'SECTOR',anchor,'Owner')[1],parent=state(anchor,'AREA',region,'Parent')[1]
+  const placeId=namespace+':'+uid(),hash=sha(uid()),old=uid()
+  const h=digest(['rockdb.source-map.v1',placeId,old,'PAGE',hash])
+  const id=[h.slice(0,8),h.slice(8,12),'5'+h.slice(13,16),'a'+h.slice(17,20),h.slice(20,32)].join('-')
+  const source={sourceId:namespace,sourceDocumentId:document,mapId:old,order:0,page:8,role:'PAGE',crop:null}
+  const page={id,assetId:id,kind:'SOURCE_MAP',provider:'CATALOG',versionId:null,status:'READY',
+    sha256:hash,revision:2,byteSize:100,mimeType:'image/jpeg',problemIds:[],source}
+  before.providerMedia=[{provider:'CATALOG',placeId,revision:'2',assetIds:[id],media:[structuredClone(page)]}]
+  before.contributions[0].withdrawn=true
+  before.corrections={name:'Owner',stage:'DEVELOPMENT_ADVANCED'}
+  before.record={...core.resolveRecordState(before),revision:1}
+  const g=new Map([...graph,[target,before],[anchor,parent]])
+  const value=firstMap(anchor,1,1)
+  for(const v of value.views)Object.assign(v.source,{sourceId:namespace,sourceDocumentId:document})
+  const doc={document,digest:sha('guide'),active:true,legacy:true}
+  const documents=[doc]
+  const inspect=()=>mapDocument(before,1,namespace,'Example',sha('guide'),documents)
+  value.documentPage={id,assetId:id,revision:2,hash,source:structuredClone(source)}
+  const packet=()=>make('sourceMapSpread',[[target,value]],target,namespace)
+  const apply=()=>revise(g,packet(),core,new Map([[namespace,documents]])).get(target)
+  return {doc,documents,namespace,inspect,packet,value,apply,before,target,anchor,g}
+}
+
+test('document PAGE and independent active proof allow a separate map without restoring withdrawn citations',()=>{
+  const {doc,inspect,before,value,apply}=pageExample()
+  assert.deepEqual(inspect(),{basis:'PROVIDER_PAGE',sourceDocumentId:doc.document,documentPages:[value.documentPage]})
+  const next=apply()
+  assert.deepEqual(next.record.sources,[])
+  assert.deepEqual(next.record.media.filter(m=>m.source.mapId!==value.mapId),before.record.media)
+  assert.deepEqual(next.providerMedia,before.providerMedia)
+  assert.deepEqual(next.contributions,before.contributions)
+  assert.equal(next.record.media.length,3)
+  assert.equal(next.record.revision,2)
+})
+
+test('an unrelated, stale, withdrawn or protected document cannot license a map',()=>{
+  for(const change of [
+    x=>x.documents.pop(), x=>x.doc.active=false, x=>x.doc.digest=sha('other'), x=>x.doc.document=uid(),
+    x=>x.documents.push({...x.doc,document:uid()}), x=>x.documents.push({...x.doc,digest:sha('other')}),
+    x=>x.value.documentPage.source.sourceId=uid(), x=>x.value.documentPage.hash=sha('other'),
+    x=>x.value.documentPage.revision++, x=>x.value.views[0].source.sourceDocumentId=uid(),
+    x=>x.value.mapId=x.value.documentPage.source.mapId, x=>x.value.adjoin=[x.value.documentPage.source.mapId],
+    x=>x.value.views[0].source.page=x.value.documentPage.source.page, x=>delete x.value.documentPage,
+    x=>x.before.providerMedia[0].placeId=x.namespace+':'+uid(), x=>x.before.providerMedia[0].media=[],
+    x=>x.before.reviewHold={}, x=>x.before.corrections.media=[], x=>x.before.createdByHuman=true,
+    x=>x.before.suppressedMediaIds=[x.value.documentPage.id], x=>x.before.record.revision++,
+    x=>x.before.record.media[0].visibility='PRIVATE',x=>x.before.record.media[0].status='MISSING'
+  ]){
+    const x=pageExample()
+    change(x)
+    const snapshot=structuredClone(x.before)
+    assert.throws(x.apply,String(change))
+    assert.deepEqual(x.before,snapshot)
+  }
+})
+
+test('tree source identity requires the exact active creation claim and digest',()=>{
+  for(const id of [area,sectorId]){
+    const g=structuredClone(graph),s=g.get(id),c=s.contributions[0]
+    c.key='rockingest:tree:'+id
+    c.claimIds=[sha('assessment'),sha('guide')]
+    c.fields.sources=[{sourceId,subjectId:id,guide:'Example'}]
+    s.record={...core.resolveRecordState(s),revision:1}
+    const inspect=()=>mapDocument(s,1,sourceId,'Example',sha('guide'),[])
+    assert.deepEqual(inspect(),{basis:'TREE_PDF',sourceDocumentId:exampleDocument()})
+    const apply=()=>revise(g,make('sourceMapSpread',[[id,firstMap(area,1,1)]]),core,new Map([[sourceId,[]]])).get(id)
+    assert.deepEqual(apply().contributions,s.contributions)
+    c.claimIds[1]=sha('other')
+    assert.throws(apply,/tree document/)
+    c.claimIds[1]=sha('guide')
+    c.withdrawn=true
+    assert.throws(inspect)
+  }
+})
+
+async function seedPageProof(db,url,{namespace,doc}){
+  assert(url.hostname==='127.0.0.1'&&/^\/cartography_[a-f0-9]{32}$/.test(url.pathname))
+  const id=uid(),revisionId=uid(),sourceSystem='CLIMBING_INGEST'
+  const payload={contract:'rockingest.approved-facts.v2',sourceSystem,sourceId:namespace,
+    sourceDocumentId:doc.document,sourceSha256:doc.digest}
+  const proof={sources:[{sourceDocumentId:doc.document,sha256:doc.digest}]}
+  const receipt={contract:'catalog.approved-delivery.receipt.v2',id,payloadSha256:digest(payload),revisionIds:[revisionId]}
+  await db.query(`INSERT INTO climbing.source_deliveries VALUES
+    ($1,$2,$3,$4,$5,$6,$7,'SYSTEM','service:rockingest',$8,$9,now())`,
+    [id,sourceSystem,namespace,uid(),uid(),digest(payload),payload,proof,receipt])
+  const observationId=uid(),sourceSubjectId=uid(),factSha256=sha(uid())
+  const fact={revisionId,observationId,sourceSubjectId,factSha256,operation:'upsert',uncertain:false,
+    citation:{sourceDocumentId:doc.document}}
+  await db.query(`INSERT INTO climbing.source_revisions
+    (source_system,source_id,observation_id,revision_id,revision,source_subject_id,field,
+    scanner_derived,fact_sha256,fact,delivery_id,received_at) VALUES($1,$2,$3,$4,1,$5,'name',false,$6,$7,$8,now())`,
+    [sourceSystem,namespace,observationId,revisionId,sourceSubjectId,factSha256,fact,id])
+  const rows=async()=>(await db.query(mapDocumentSQL,[namespace])).rows
+  assert.deepEqual(await rows(),[{...doc,active:false}])
+  await db.query('INSERT INTO climbing.source_heads VALUES ($1,$2,$3,$4)',[sourceSystem,namespace,observationId,revisionId])
+  assert.deepEqual(await rows(),[doc])
+}
