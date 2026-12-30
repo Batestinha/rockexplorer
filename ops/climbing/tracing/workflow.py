@@ -600,11 +600,9 @@ def process(db,job,private):
                 advance(db,key,'ready')
             else:
                 publish(db,job,source,root)
-    except Pause as pause:
-        if str(pause)=='release or heavy work active':
-            # An interrupted verification resumes from its durable commit.
-            stage=db.execute('select stage from job where key=?',(key,)).fetchone()[0]
-            advance(db,key,stage,str(pause),240)
+    except Pause:
+        # Contention is shared by the whole lane. Keep ready drawings and
+        # committed readbacks eligible as soon as the release lock clears.
         raise
     except Exception as error:
         with db:
@@ -641,6 +639,7 @@ def drain(db,stop):
             if time.monotonic()>=next_scan:
                 scan(db)
                 next_scan=time.monotonic()+120
+            blocked=False
             claimed={job['photo'] for job,visual in active.values()}
             for visual,capacity,stages in ((False,1,PUBLICATION),(True,REVIEWERS,VISUAL)):
                 if (visual and cooling_down()) or (not visual and (ROOT/'review-only').exists()):
@@ -656,14 +655,27 @@ def drain(db,stop):
                         job=select_job(db,stages,claimed)
                     if not job or stop.is_set():
                         break
+                    if not visual:
+                        # Avoid Catalog calls and staging while a release owns
+                        # the lane. publish() locks again for each actual write.
+                        try:
+                            with release_lock():
+                                pass
+                        except Pause:
+                            blocked=True
+                            break
                     claimed.add(job['photo'])
                     print('start','visual' if visual else 'publication',job['key'],job['stage'],flush=True)
                     active[pool.submit(worker,job,visual)]=(job,visual)
             if not active:
+                if blocked:
+                    stop.wait(10)
+                    continue
                 return
             # Refill each slot on completion. Wake for changes and expired
             # retries even when both visual decisions are long-running.
-            done,_=wait(active,timeout=max(0,next_scan-time.monotonic()),return_when=FIRST_COMPLETED)
+            timeout=max(0,next_scan-time.monotonic())
+            done,_=wait(active,timeout=min(timeout,10) if blocked else timeout,return_when=FIRST_COMPLETED)
             for future in done:
                 job,visual=active.pop(future)
                 try:

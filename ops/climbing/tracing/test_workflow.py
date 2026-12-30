@@ -177,6 +177,37 @@ class Workflow(unittest.TestCase):
         self.assertEqual(w.summary(self.db)['counts'],{'verified':4})
         self.assertEqual(self.db.execute('select sum(attempts) from job').fetchone()[0],0)
 
+    def test_busy_publisher_yields_to_reviews_and_resumes_without_job_delay(self):
+        a,b=self.enqueue(2)
+        w.advance(self.db,a['key'],'ready')
+        events=[]
+        def lock():
+            if not events:
+                raise w.Pause('release or heavy work active')
+            return (self.state/'lock').open('a')
+        def review(db,job,source,root):
+            events.append('review')
+            w.advance(db,job['key'],'deferred','uncertain',3600)
+        def publish(db,job,source,root):
+            events.append(job['stage'])
+            if job['stage']=='ready':
+                w.advance(db,job['key'],'committed')
+                raise w.Pause('release or heavy work active')
+            w.advance(db,job['key'],'verified')
+        with patch.object(w,'release_lock',lock),patch.object(w,'review',review),patch.object(w,'publish',publish):
+            w.drain(self.db,threading.Event())
+        self.assertEqual(events,['review','ready','committed'])
+        self.assertEqual(w.summary(self.db)['counts'],{'verified':1,'deferred':1})
+
+    def test_busy_publication_only_is_interruptible_without_staging(self):
+        job=self.enqueue(1)[0]
+        w.advance(self.db,job['key'],'ready')
+        stop=threading.Event()
+        with patch.object(w,'release_lock',side_effect=w.Pause('release or heavy work active')),patch.object(stop,'wait',side_effect=lambda _:stop.set()):
+            w.drain(self.db,stop)
+        self.assertNotIn('stage',self.actions)
+        self.assertEqual(w.select_job(self.db,w.PUBLICATION)['key'],job['key'])
+
     def test_private_drain_and_resume_after_cooldown(self):
         self.enqueue(1)
         w.tick(self.db)
