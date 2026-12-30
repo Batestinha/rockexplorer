@@ -95,7 +95,7 @@ export function isMapContainerOpen(place:HierarchyPlace,zoom:number,opened?:Read
   if(steps)return (!opened||opened.has(place.placeId))&&(level>=steps.open);
   return opened?opened.has(place.placeId):level>MAP_PLACE_EXPANSION_ZOOMS[place.kind];
 }
-const physicalContainer=(p:HierarchyPlace)=>p.kind==='REGION'||p.kind==='AREA'||p.kind==='SECTOR';
+const physicalContainer=(p:HierarchyPlace):p is HierarchyPlace&{kind:'REGION'|'AREA'|'SECTOR'}=>p.kind==='REGION'||p.kind==='AREA'||p.kind==='SECTOR';
 
 /** A display reference, never a measurement, route target, or inferred border.
  * Prefer an immediate child, then the nearest located generation. Break ties
@@ -129,7 +129,10 @@ export function branchOpenings(places:readonly HierarchyPlace[],viewport?:MapNod
   if(!screen)return levels;
   for(const p of places)if(physicalContainer(p)){
     const bounds=containerOpeningBounds(p),steps=bounds&&containerZoomSteps(bounds,screen);
-    if(steps)levels.set(p.placeId,steps.open);
+    // A few metres between pins (or a remote parking) is not the scale
+    // of a region. Use its normal browsing tier as the latest transition
+    // without an outline. Wider frames and explicit selection still fit.
+    if(steps)levels.set(p.placeId,p.footprint?steps.open:Math.min(steps.open,Math.ceil(MAP_PLACE_EXPANSION_ZOOMS[p.kind])));
   }
   if(!levels.size)return levels;
   const byId=new Map(places.map(p=>[p.placeId,p]));

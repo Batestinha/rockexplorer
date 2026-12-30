@@ -144,8 +144,8 @@ export function extent(items: Item[]) {
     }
   }
   for (const item of items) {
-    const shape = item.extent ?? item.geometry
-    if (shape) visit(shape.coordinates)
+    if (item.geometry) visit(item.geometry.coordinates)
+    if (item.extent) visit(item.extent.coordinates)
   }
   return Number.isFinite(west) ? [west, south, east, north] as [number, number, number, number] : null
 }

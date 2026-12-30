@@ -55,6 +55,20 @@ export function panelClearCenter(center:[number,number],zoom:number,screen:Pick<
 export type OpeningBox=[[number,number],[number,number]];
 const unionBox=(a:OpeningBox|undefined,b:OpeningBox|undefined):OpeningBox|undefined=>!a?b:!b?a:
   [[Math.min(a[0][0],b[0][0]),Math.min(a[0][1],b[0][1])],[Math.max(a[1][0],b[1][0]),Math.max(a[1][1],b[1][1])]];
+/** Camera only. Never use uncertainty as a boundary, a search hit or an access target.
+ * Keep the pin and every part of a partial outline in frame. A tiny spread of
+ * child points alone must not zoom past the stated scale of a point-only site. */
+export function siteFrame(kind:string,point:[number,number]|undefined,footprint:unknown,radius?:number|null):OpeningBox|undefined{
+  const b=geometryBounds(footprint);
+  const shape:OpeningBox|undefined=b?[[b[0],b[1]],[b[2],b[3]]]:undefined;
+  if(!point||!point.every(Number.isFinite))return shape;
+  const [x,y]=point;
+  if(!shape&&radius&&radius>0&&Number.isFinite(radius)&&['REGION','AREA','SECTOR'].includes(kind)){
+    const dy=radius/111320,dx=dy/Math.max(.08,Math.cos(y*Math.PI/180));
+    return [[Math.max(-180,x-dx),Math.max(-90,y-dy)],[Math.min(180,x+dx),Math.min(90,y+dy)]];
+  }
+  return unionBox(shape,[[x,y],[x,y]]);
+}
 /** The one box a container opens at, frames on selection and frames on the Approaches action.
  * The owner supplies it with its map record (`openingBounds`): the container's own outline, its sector parkings and
  * the boxes of all its child containers. A parent's box therefore always holds its children's, so a parent is open
@@ -63,8 +77,7 @@ const unionBox=(a:OpeningBox|undefined,b:OpeningBox|undefined):OpeningBox|undefi
 export function containerOpeningBounds(place:{kind:string;footprint?:GeoJSON.Geometry|null|undefined;
   labelPoint?:{coordinates:[number,number]}|null|undefined;location?:{coordinates:[number,number]}|null|undefined;
   parkingBounds?:OpeningBox|undefined;openingBounds?:OpeningBox|undefined}):OpeningBox|undefined{
-  const box=geometryBounds(place.footprint??{type:'Point',coordinates:place.labelPoint?.coordinates??place.location?.coordinates});
-  const own:OpeningBox|undefined=box?[[box[0],box[1]],[box[2],box[3]]]:undefined;
+  const own=siteFrame(place.kind,place.labelPoint?.coordinates??place.location?.coordinates,place.footprint);
   return unionBox(unionBox(own,place.kind==='SECTOR'?validBox(place.parkingBounds):undefined),validBox(place.openingBounds));
 }
 const validBox=(box:OpeningBox|undefined)=>box&&[...box[0],...box[1]].every(Number.isFinite)&&box[0][0]<=box[1][0]&&box[0][1]<=box[1][1]?box:undefined;

@@ -27,7 +27,7 @@ import {ClimbingMediaDownloadSchema} from './media.js';
 import {disciplineMixes,EMPTY_MIX,type DisciplineMix} from '../map/discipline-mix.js';
 import {sourceCredits} from '../source-credits.js';
 import type {HierarchyPlace} from '../map/hierarchy.js';
-import {geometryBounds} from '../map/primitives.js';
+import {siteFrame} from '../map/container-zoom.js';
 
 const BooleanQuery=z.union([z.boolean(),z.enum(['true','false']).transform(value=>value==='true')]);
 const choice=(key:Facet)=>z.string().min(1).max(200).refine(text=>validChoice(key,text),'Invalid characteristic filter').optional();
@@ -124,7 +124,7 @@ type OpeningBox=[[number,number],[number,number]];
 /** Natural containers whose opening boxes roll up the place tree. */
 const OPENING_CONTAINERS=new Set(['REGION','AREA','SECTOR','CLIFF']);
 function ownBox(r:ClimbingRecord):OpeningBox|undefined{
-  const b=geometryBounds(r.spatial.footprint??r.spatial.point);return b?[[b[0],b[1]],[b[2],b[3]]]:undefined;
+  return siteFrame(r.kind,r.spatial.point?.coordinates,r.spatial.footprint);
 }
 function unionBox(a:OpeningBox|undefined,b:OpeningBox|undefined):OpeningBox|undefined{
   return !a?b:!b?a:[[Math.min(a[0][0],b[0][0]),Math.min(a[0][1],b[0][1])],[Math.max(a[1][0],b[1][0]),Math.max(a[1][1],b[1][1])]];
@@ -229,7 +229,10 @@ export class ClimbingExplorerIndex{
     // holds its children's: a sector framed with its parkings never sits inside a closed area (user 2026-11-19).
     for(const {record} of entries){
       if(!OPENING_CONTAINERS.has(record.kind)||record.stage==='ARCHIVED'||this.resolve(record.id)!==record.id)continue;
-      const box=unionBox(ownBox(record),this.parkingBounds.get(record.id));if(!box)continue;
+      const {point,footprint,precision,horizontalUncertaintyMetres}=record.spatial;
+      const frame=siteFrame(record.kind,point?.coordinates,footprint,
+        precision==='APPROXIMATE'||precision==='SKETCH'?horizontalUncertaintyMetres:null);
+      const box=unionBox(frame,this.parkingBounds.get(record.id));if(!box)continue;
       const seen=new Set<string>();
       for(let id:string|null=record.id;id&&!seen.has(id);){
         seen.add(id);const container=this.records.get(id);if(!container)break;
@@ -585,7 +588,7 @@ export class ClimbingExplorerIndex{
       compareNames(a.name,b.name)||compare(a.id,b.id));
     if(q.group)return this.sectorPage(items,q);
     return {schemaVersion:1 as const,contract:'rockexplorer.explorer-page.v1' as const,items:items.slice(q.offset,q.offset+q.limit).map(({view,details,...summary})=>({...summary,details:listDetails(details)})),
-      total:items.length,unlocated:items.filter(i=>!i.geometry).length,offset:q.offset,limit:q.limit,revision:this.revision};
+      total:items.length,unlocated:items.filter(i=>!i.geometry&&!i.extent).length,offset:q.offset,limit:q.limit,revision:this.revision};
   }
   treePage(items:readonly Omit<ClimbingExplorerItem,'view'>[],q:z.infer<typeof ClimbingExplorerQuerySchema>){
     const filtered=!!(q.q||q.kind||q.source||q.discipline||q.protectionStyle||q.minimumPitches||q.maximumPitches||
@@ -595,7 +598,7 @@ export class ClimbingExplorerIndex{
       kind:q.kind,hideEmpty:q.hideEmptyBoulders});
     return {schemaVersion:1 as const,contract:'rockexplorer.explorer-page.v1' as const,
       items:level.items.slice(q.offset,q.offset+q.limit).map(({view,details,...summary})=>({...summary,details:listDetails(details)})),
-      total:level.items.length,unlocated:level.items.filter(i=>!i.geometry).length,offset:q.offset,limit:q.limit,
+      total:level.items.length,unlocated:level.items.filter(i=>!i.geometry&&!i.extent).length,offset:q.offset,limit:q.limit,
       revision:this.revision,matches:level.matches,unplaced:level.unplaced};
   }
   /** One page of the sectors the given climbs lie in, those with the most matches first. */
@@ -603,7 +606,7 @@ export class ClimbingExplorerIndex{
     const found=matchesBySector(items,q.kind),groups=found.groups.map(g=>({...g,name:this.item(g.id)!.name})).sort(byMatches);
     return {schemaVersion:1 as const,contract:'rockexplorer.explorer-page.v1' as const,items:groups.slice(q.offset,q.offset+q.limit).map(g=>{
       const {view:_view,details,...summary}=this.item(g.id)!;return {...summary,details:{...listDetails(details),matches:g.matches}};}),
-      total:groups.length,unlocated:groups.filter(g=>!this.item(g.id)!.geometry).length,offset:q.offset,limit:q.limit,revision:this.revision,
+      total:groups.length,unlocated:groups.filter(g=>{const i=this.item(g.id)!;return !i.geometry&&!i.extent;}).length,offset:q.offset,limit:q.limit,revision:this.revision,
       matches:found.matches,unplaced:found.unplaced};
   }
   private selection(raw:unknown,maximum:number){
@@ -670,6 +673,11 @@ export function matchesClimbingFilters(item:Pick<ClimbingExplorerItem,'kind'|'de
 
 export function explorerIntersects(item:ClimbingExplorerItem,[west,south,east,north]:[number,number,number,number]):boolean{
   if(west>east)return explorerIntersects(item,[west,south,180,north])||explorerIntersects(item,[-180,south,east,north]);
+  // The label may be independently sourced outside a partial or disjoint extent.
+  if(item.geometry?.type==='Point'){
+    const [x,y]=item.geometry.coordinates;
+    if(x>=west&&x<=east&&y>=south&&y<=north)return true;
+  }
   const geometry=item.extent??item.geometry;if(!geometry)return false;
   if(geometry.type==='Polygon'||geometry.type==='MultiPolygon')return mapSourceIntersectsViewport({coverage:geometry},{west,south,east,north});
   const inside=([x,y]:[number,number])=>x>=west&&x<=east&&y>=south&&y<=north;

@@ -74,7 +74,9 @@ export function Row({ entry, ctx, onChoose, active = false, nested, note }: {
         {item && path.length > 0 && marked(entry,'climb','rockId') && <Mark t={t} />}
         {item && placeUnknown(item) && <> · {placeUnknownLabel(t)}</>}
         {(item ? unlocated(item) : entry.located === false) && <> · {t('Unlocated','Por localizar')}</>}
-        {item?.details.approximate && (item.geometry || item.extent) && <> · {t('Approximate','Aproximado')}</>}
+        {item?.details.approximate && (item.geometry || item.extent) && <> · {t('Approximate','Aproximado')}
+          {['REGION','AREA','SECTOR'].includes(item.kind)&&item.details.horizontalUncertaintyMetres!=null&&
+            <> · {t('Uncertainty','Incerteza')} {item.details.horizontalUncertaintyMetres} m</>}</>}
         {quality?.stars != null && <> · ★ {Number(quality.stars.toFixed(2)).toLocaleString(ctx.lang)}{quality.outOf ? '/'+quality.outOf : ''}</>}
         {note && <> · {note}</>}
       </small>

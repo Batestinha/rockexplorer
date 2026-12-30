@@ -1,7 +1,7 @@
 import {describe,it,expect} from 'vitest';
 import type {Map as LibreMap} from 'maplibre-gl';
 import {ClimbingRecordSchema,type ClimbingRecord} from '../src/climbing/model.js';
-import {ClimbingExplorerIndex} from '../src/climbing/explorer.js';
+import {ClimbingExplorerIndex,explorerIntersects} from '../src/climbing/explorer.js';
 import {ClimbingEditorPlacesIndex,placeOpeningFields} from '../src/climbing/editor-places.js';
 import {placeSelection,accessSelection,exploreMapNode,mapPanelRightInset,mapPanelBottomInset,mapSheetInset,mapHierarchyViewport,fittedZoom} from '../src/map/selection-camera.js';
 import {sheetHeight} from '../src/mobile-sheet.js';
@@ -80,7 +80,7 @@ describe('owner opening boxes roll up the place tree (user 2026-11-19)',()=>{
   });
 });
 const rockdbPlaces2=(explorer:ClimbingExplorerIndex,ids:string[])=>ids.map(id=>{const item=explorer.item(id)!;
-  return {placeId:item.id,parentPlaceId:item.parentId,name:item.name,kind:item.kind as HierarchyPlace['kind'],labelPoint:null,location:null,
+  return {placeId:item.id,parentPlaceId:item.parentId,name:item.name,kind:item.kind as HierarchyPlace['kind'],labelPoint:item.geometry?.type==='Point'?item.geometry:null,location:null,
     footprint:item.extent?.type==='Polygon'?item.extent:null,...placeOpeningFields(item.details)} as FootprintPlace;});
 
 describe('opening a sector framed with its parking keeps the whole branch open',()=>{
@@ -189,4 +189,37 @@ describe('the phone bottom sheet, owned by Rockexplorer (user 2026-11-19)',()=>{
     expect([...openMapContainerIds(places,zoom,expansion,view)].sort()).toEqual(['arribas','cabo','farol-sul']);
     expect(hierarchyContext(places,'arribas',new Set(places.map(p=>p.placeId)),zoom,view).accessSectorIds).toEqual(['arribas']);
   }));
+});
+
+describe('reviewed site scale and independent points',()=>{
+  const index=(rows:ClimbingRecord[])=>new ClimbingExplorerIndex(rows.map(record=>({record,updatedAt:'2026-12-29T00:00:00.000Z'})),new Map(),'sites');
+  it('keeps the pin, extent and search independent of the camera envelope',()=>{
+    const r=record('r','REGION',null,{point:[10,20],footprint:[[10.02,20],[10.03,20.01]]});
+    const explorer=index([r]),item=explorer.item('r')!;
+    expect(item.geometry).toEqual(r.spatial.point);
+    expect(item.extent).toEqual(r.spatial.footprint);
+    expect(explorerIntersects(item,[9.999,19.999,10.001,20.001])).toBe(true);
+    expect(explorerIntersects(item,[10.022,20.001,10.024,20.005])).toBe(true);
+    expect(explorerIntersects(item,[10.01,20,10.011,20.01])).toBe(false);
+    expect(placeSelection(rockdbPlaces2(explorer,['r'])[0]!)!.node.bounds).toEqual([[10,20],[10.03,20.01]]);
+  });
+  it.each([{width:390,height:740},{width:1746,height:930}])('reveals each tier without making a tiny branch a street-level region at $width',screen=>{
+    const region=record('r','REGION',null,{point:[10,20]});
+    Object.assign(region.spatial,{horizontalUncertaintyMetres:900,precision:'APPROXIMATE',evidenceIds:['rockingest:cartography:v1']});
+    const child=record('a','AREA','r',{point:[10.00001,20]});
+    const rows=[region,child,record('s','SECTOR','a',{point:[10.00002,20]})];
+    const before=structuredClone(rows),explorer=index(rows),item=explorer.item('r')!;
+    const places=rockdbPlaces2(explorer,['r','a','s']);
+    const viewport={west:9,south:19,east:11,north:21,containerScreen:screen};
+    const box=placeSelection(places[0]!)!.node.bounds;
+    expect(box[1][1]-box[0][1]).toBeCloseTo(1800/111320,6);
+    expect(new ClimbingEditorPlacesIndex(explorer).place('r')!.openingBounds).toEqual(box);
+    expect(item.details.horizontalUncertaintyMetres).toBe(900);
+    expect(item.details.parkingBounds).toBeUndefined();
+    expect(item.extent).toBeNull();
+    expect(explorerIntersects(item,[10.001,20,10.002,20.002])).toBe(false);
+    for(const [zoom,placeId] of [[9,'r'],[13,'a'],[15,'s']] as const)
+      expect(buildMapNodesV1(places,zoom,viewport)).toMatchObject([{placeId}]);
+    expect(rows).toEqual(before);
+  });
 });

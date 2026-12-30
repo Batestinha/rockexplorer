@@ -204,7 +204,10 @@ export function Detail({ ctx, item, showMap, guide }: { guide:GuideActions; ctx:
       ? t('Location unknown','Localização desconhecida') : details.veryRough || details.certainty==='VERY_UNCERTAIN'
       ? t('Very uncertain location','Localização muito incerta') : details.sketch || details.certainty==='ESTIMATED'
       ? t('Estimated location','Localização estimada') : t('Approximate location','Localização aproximada')}
-      detail={metres(details.horizontalUncertaintyMetres)} />}
+      detail={['REGION','AREA','SECTOR'].includes(kind)
+        ? [details.horizontalUncertaintyMetres != null && t('Horizontal uncertainty','Incerteza horizontal')+' · '+metres(details.horizontalUncertaintyMetres),
+            t('For orientation only. Check the approach separately.','Apenas para orientação. Consulte a aproximação em separado.')].filter(Boolean).join('. ')
+        : metres(details.horizontalUncertaintyMetres)} />}
     {kind !== 'APPROACH' && description && <p className="rx-description">{description}{marked(item,'description') && <Mark t={t} />}</p>}
     {!sector && <Gallery key={item.id} item={item} ctx={ctx} childrenHere={children}/>}
     {kind === 'APPROACH' && <ApproachFacts ctx={ctx} item={item} />}
