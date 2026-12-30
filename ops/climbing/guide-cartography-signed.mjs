@@ -133,17 +133,21 @@ export async function signedCartography(db,store,url,packets){
           assert.deepEqual(stored.record.container.guideMaps.mapIds,[v.mapId])
           // Service epochs may reuse the last complete audience snapshot
           // until normal warming. Never accept a partially updated card.
-          const warm=await store.explorer(['PUBLIC'])
-          if(warm.item(id).revision===old.record.revision){
-            assert.deepEqual(warm.item(id).media.map(m=>m.sha256),[v.replacePage.hash])
-            for(const view of views)assert.equal(warm.media(view.hash),null)
-            await new Promise(resolve=>setTimeout(resolve,store.constructor.WARM.quietMs+100))
-            await store.refreshExplorer()
+          const audiences=()=>Promise.all([store.explorer(['PUBLIC']),store.explorer(['PUBLIC'],'live')])
+          const pending=(await audiences()).filter(reader=>reader.item(id).revision===old.record.revision)
+          for(const reader of pending){
+            assert.deepEqual(reader.item(id).media.map(m=>m.sha256),[v.replacePage.hash])
+            assert.equal(reader.media(v.replacePage.hash).assetId,v.replacePage.assetId)
+            for(const view of views)assert.equal(reader.media(view.hash),null)
           }
-          const index=await store.explorer(['PUBLIC'])
-          assert.equal(index.item(id).revision,stored.record.revision)
-          const developer=await store.explorer(['PUBLIC'],'live')
+          if(pending.length){
+            await new Promise(resolve=>setTimeout(resolve,store.constructor.WARM.quietMs+100))
+            // Each background refresh builds at most one audience.
+            for(const reader of pending)assert.equal(await store.refreshExplorer(),true)
+          }
+          const [index,developer]=await audiences()
           for(const reader of [index,developer]){
+            assert.equal(reader.item(id).revision,stored.record.revision)
             assert.equal(reader.media(v.replacePage.hash),null)
             for(const view of views)assert.deepEqual(reader.media(view.hash),{
               provider:'CATALOG',assetId:view.assetId,versionId:null,sha256:view.hash,
