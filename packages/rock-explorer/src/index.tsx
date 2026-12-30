@@ -1,3 +1,4 @@
+import { browseFrame } from './cartography'
 import {LAST_COUNTRY_OPEN_ZOOM,SUBDIVISION_OPEN_ZOOM,type GeoTarget} from './geography'
 import type { Visibility } from './geographic-index'
 import { closed } from './tree'
@@ -89,6 +90,7 @@ export default function Explorer({ tool, visible=true, ...ctx }: Context & { vis
   const hostId = location.hostId
   const host = useRead<Item>(ctx, hostId ? '/v1/explorer/detail?' + new URLSearchParams({ id: hostId }) : null, { acrossRefresh: true })
   const pin = location.pin ?? (hostId && host.data?.view?.located !== false ? host.data : undefined)
+  const camera = pin ?? (item && browseFrame(item) ? item : undefined)
   const active = visible && page === 'explore'
   const exploringArea = tool?.page === 'area' ? params.get('selected') : null, exploringLead = tool?.page === 'lead' ? params.get('lead') : null
   const exploring = useMemo(() => exploringArea ? { kind: 'area' as const, id: exploringArea } : exploringLead ? { kind: 'lead' as const, id: exploringLead } : null, [exploringArea, exploringLead])
@@ -203,7 +205,7 @@ export default function Explorer({ tool, visible=true, ...ctx }: Context & { vis
     </div>}
     <div className="rx-body">
       {(mounted || !list) && <div className="rx-map-wrap" hidden={list}>
-        <Suspense fallback={loading}><ExplorerMap ctx={ctx} query={query.toString()} selected={pin} active={active && !list}
+        <Suspense fallback={loading}><ExplorerMap ctx={ctx} query={query.toString()} selected={camera} active={active && !list}
           choose={pickMarker} highlight={highlight} locateRevision={locateRevision} focus={focus} onMap={setMap} pointConsumer={drawing.consume}
           onVisibility={setVisibility} browseArea={target=>{pendingBranch.current=target}} exploring={exploring} /></Suspense>
         {drawing.overlay}
@@ -255,7 +257,7 @@ export default function Explorer({ tool, visible=true, ...ctx }: Context & { vis
             locateAgain(n=>n+1)
             setDestination(target)
           }}}
-            {...(pin?.extent || pin?.geometry ? { showMap: () => {
+            {...(camera && (camera.extent || camera.geometry || browseFrame(camera)) ? { showMap: () => {
               navigate('explore',{view:'map'},true); setFocus(n => n + 1); setFull(false)
             } } : {})} />}
         </div>

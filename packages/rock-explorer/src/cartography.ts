@@ -128,6 +128,17 @@ export function extendMapStyle(base: StyleSpecification, tile: TileSet | undefin
   return { ...base, sources: { ...base.sources, ...extra.sources }, layers: [...base.layers, ...extra.layers] }
 }
 
+// A container can frame its branch even when it has no authored position.
+// Never turn this camera field into a geometry, pin, route or direction.
+export function browseFrame(item: Item) {
+  if (!['REGION','AREA','SECTOR'].includes(item.kind) || item.view?.located === false ||
+      item.lifecycle === 'ARCHIVED' || item.lifecycle === 'BUSTED') return
+  const box = item.details?.openingBounds
+  if (!Array.isArray(box) || box.length !== 2 || !box.every(p => Array.isArray(p) && p.length === 2 &&
+      p.every(Number.isFinite) && Math.abs(p[0]) <= 180 && Math.abs(p[1]) <= 90)) return
+  if (box[0][0] <= box[1][0] && box[0][1] <= box[1][1]) return box
+}
+
 export function extent(items: Item[]) {
   let west = Infinity, east = -Infinity, south = Infinity, north = -Infinity
   function visit(points: Point | Point[] | Point[][] | Point[][][]) {
@@ -144,6 +155,8 @@ export function extent(items: Item[]) {
     }
   }
   for (const item of items) {
+    const frame = browseFrame(item)
+    if (frame) visit(frame)
     if (item.geometry) visit(item.geometry.coordinates)
     if (item.extent) visit(item.extent.coordinates)
   }

@@ -1,3 +1,4 @@
+import { browseFrame } from './cartography'
 import { useEffect, useRef, useState } from 'react'
 import { Button, LoadingIndicator } from '@topomare/ui'
 import { ChevronRight, Globe2, Map as MapIcon, MapPinOff, MapPinned } from 'lucide-react'
@@ -202,7 +203,7 @@ export function TreeRows({items,path=[],nested=false,...props}:Props & {items:It
             <ChevronRight size={17} aria-hidden />
           </button> : <span className="rx-leaf" />}
           <Row ctx={ctx} entry={row} nested note={note} active={ctx.params.get('selected') === row.id} onChoose={() => choose(row)} />
-          {placement(row).pin && <Button flat aria-label={t('Show on map','Ver no mapa')+' · '+name}
+          {(placement(row).pin || browseFrame(row)) && <Button flat aria-label={t('Show on map','Ver no mapa')+' · '+name}
             icon={<MapPinned size={17} />} onClick={() => locate(row)} />}
         </div>
         {row.hasChildren && (expanded || state.expanded.has(row.id)) &&

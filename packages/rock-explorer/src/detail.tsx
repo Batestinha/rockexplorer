@@ -1,3 +1,4 @@
+import { browseFrame } from './cartography'
 import {Disciplines} from './disciplines'
 import {RopedSymbol} from '@topomare/rockexplorer/RopedSymbol'
 import {DisciplineIcon} from '@topomare/rockexplorer/DisciplineIcon'
@@ -196,7 +197,10 @@ export function Detail({ ctx, item, showMap, guide }: { guide:GuideActions; ctx:
     {kind === 'APPROACH' && !!details.connectorRanges?.length && <Alert tone="info" title={t('Part of this path is estimated','Parte deste trilho é estimada')} />}
     {['BOULDER','CLIFF','AREA','SECTOR','REGION'].includes(kind) && !item.geometry && !item.extent &&
       <Alert tone="info" title={t('Position unknown','Posição desconhecida')}
-        detail={t('A dotted pin is for browsing only. Do not use it for directions.','O marcador pontilhado serve apenas para consulta. Não o use para navegação.')} />}
+        detail={browseFrame(item)
+          ? t('The map frames this group for browsing. No position or boundary is recorded for the group itself.',
+              'O mapa enquadra o conjunto para consulta. O conjunto não tem posição nem limite registado.')
+          : t('A dotted pin is for browsing only. Do not use it for directions.','O marcador pontilhado serve apenas para consulta. Não o use para navegação.')} />}
     {!history && isClimb(kind) && item.view?.ancestors.at(-1)?.kind==='SECTOR' && !details.climb?.rockId &&
       <Alert tone="info" title={t('Exact rock pending','Rocha por identificar')} />}
     {kind !== 'APPROACH' && details.approximate && (item.extent || item.geometry) && <Alert tone="info" title={details.certainty==='UNKNOWN'

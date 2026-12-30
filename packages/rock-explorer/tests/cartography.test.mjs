@@ -64,3 +64,18 @@ test('zoom guidance accounts for raster tile size without shifting vector tiles'
   assert.equal(firstZoom({ ...contours, minzoom: 9 }), 9)
   assert.equal(firstZoom(imagery), 0)
 })
+
+test('empty roots use a valid published opening box for framing only', async () => {
+  const { browseFrame, extent } = await import('../src/cartography.ts')
+  const box = [[1,2],[5,6]]
+  for (const kind of ['REGION','AREA','SECTOR']) {
+    const row = {kind,geometry:null,extent:null,details:{openingBounds:box}}
+    const before = structuredClone(row)
+    assert.deepEqual(extent([row]),[1,2,5,6])
+    assert.deepEqual(row,before)
+    for (const openingBounds of [undefined,[],box.slice().reverse(),[[NaN,2],[4,5]],[[0,0],[1,91]]])
+      assert.equal(extent([{...row,details:{openingBounds}}]),null)
+    for (const change of [{kind:'ROUTE'},{kind:'PARKING'},{view:{located:false}},{lifecycle:'ARCHIVED'}])
+      assert.equal(browseFrame({...row,...change}),undefined)
+  }
+})

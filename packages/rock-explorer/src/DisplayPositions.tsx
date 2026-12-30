@@ -105,7 +105,7 @@ export function useDisplayPositions({items,selectedId,choose,ctx,map,active,scop
         !hiddenKinds?.includes(place.kind)&&!hiddenStages?.includes(place.lifecycle??'')&&
         zoom>=(pinZoom[place.kind as PlaceKind]??0),place=>opened.has(place.id))
       for(const id of positions.anchors.keys())visible.delete(id)
-      // Places without a position under an approximate guide anchor stand together at that anchor, never scattered.
+      // Places without a position under a recorded point stand together at that anchor, never scattered.
       const spots:Spot[]=[]
       for(const {anchor,members} of positions.groups){
         if(anchor.geometry?.type!=='Point'||hiddenKinds?.includes(anchor.kind)||hiddenStages?.includes(anchor.lifecycle??''))continue
@@ -116,8 +116,6 @@ export function useDisplayPositions({items,selectedId,choose,ctx,map,active,scop
             places:places.filter(m=>clusterClass(m.kind)===bucket).map(m=>({id:m.id,kind:m.kind as PlaceKind,name:m.name}))})
         }
       }
-      for(const pin of positions.pins)if(visible.has(pin.id))
-        spots.push({id:pin.id,display:pin.display,places:[pin]})
       // Spots that would overlap stand as one counted marker, by the rule the place markers group by. Groups are made
       // from everything this zoom shows, not only what is in view, so panning never changes a count.
       const layout=localLayout(map)
