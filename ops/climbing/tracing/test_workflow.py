@@ -216,6 +216,38 @@ class Workflow(unittest.TestCase):
         self.assertEqual(w.summary(self.db)['counts'],{'pending':3,'review':1})
         self.assertEqual(self.db.execute('select count(*) from job where attempts=1 and due>unixepoch()').fetchone()[0],1)
 
+    def test_targeted_repair_keeps_geometry_and_requires_new_visual_review(self):
+        self.answer['erase']=[dict(points=[[2,2]],width=3),dict(points=[[6,6]],width=4)]
+        self.answer['reason']='first observation'
+        w.tick(self.db)
+        key=self.db.execute('select key from job').fetchone()[0]
+        prior=self.answer
+        mask=dict(points=[[6,6]],width=2)
+        self.answer=dict(decision='revise',reason='more precise',maskEdits=[dict(index=1,mask=mask)])
+        w.tick(self.db)
+        self.assertEqual(w.summary(self.db)['counts'],{'review':1})
+        latest=json.loads((self.state/key/'review.json').read_text())['plan']
+        self.assertEqual(latest['lines'],prior['lines'])
+        self.assertEqual(latest['erase'],[prior['erase'][0],mask])
+        self.assertFalse((self.state/key/'approved.json').exists())
+        self.answer=dict(decision='approve',reason='checked')
+        with patch.object(w,'invoke',wraps=self.invoke) as calls:
+            w.tick(self.db)
+        call=next(c for c in calls.call_args_list if c.args==('vision',))
+        self.assertEqual(len(call.kwargs['images']),4)
+        self.assertIn('first observation',call.kwargs['prompt'])
+        self.assertIn('more precise',call.kwargs['prompt'])
+        self.assertEqual(w.summary(self.db)['counts'],{'approved':1})
+
+    def test_invalid_revision_never_silently_keeps_an_old_plan(self):
+        for index in (-1,True,0,'0'):
+            with self.assertRaises(ValueError):
+                w.revise(self.answer,dict(reason='edit',maskEdits=[dict(index=index,mask={})]))
+        with self.assertRaises(ValueError):
+            w.revise(None,dict(reason='edit',lines=[]))
+        with self.assertRaises(ValueError):
+            w.revise(self.answer,dict(reason='edit'))
+
     def test_draw_yields_one_turn_without_sleeping(self):
         jobs=self.enqueue(2)
         visits=[]

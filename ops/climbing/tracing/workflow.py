@@ -317,6 +317,46 @@ def edition(source,plan,art,approval,equivalents=None):
     return dict(trace=trace,inspection=inspection,asset=dict(assetId=assetId,sha256=clean,width=w,height=h))
 
 
+def repair_context(root,n):
+    # Raw decision files survive process changes. Limit prompt size even
+    # when a full page contains hundreds of masks.
+    history=[]
+    for i in range(max(1,n-4),n):
+        path=root/f'decision-{i}.json'
+        if path.exists():
+            answer=json.loads(path.read_bytes()).get('answer',{})
+            if isinstance(answer,dict):
+                history.append(dict(round=i,reason=str(answer.get('reason',''))[:500]))
+    return history
+
+
+def revise(plan,answer):
+    # Apply only edits explicitly requested by the reviewer. Nothing here
+    # estimates a position, chooses a mask, or authorizes a publication.
+    if not plan:
+        raise ValueError('expected a visible prior drawing for revise')
+    result=dict(plan,reason=answer['reason'],decision='draw')
+    for field in ('lines','erase'):
+        if field in answer:
+            result[field]=answer[field]
+    edits=answer.get('maskEdits',[])
+    if not isinstance(edits,list) or ('erase' in answer and edits):
+        raise ValueError('expected either erase or a list of maskEdits')
+    if edits:
+        masks=list(plan['erase'])
+        for edit in edits:
+            if not isinstance(edit,dict) or not isinstance(edit.get('mask'),dict):
+                raise ValueError('expected a replacement mask')
+            index=edit.get('index')
+            if type(index) is not int or not 0<=index<len(masks):
+                raise ValueError('expected an existing zero-based mask index')
+            masks[index]=edit['mask']
+        result['erase']=masks
+    if all(result[field]==plan[field] for field in ('lines','erase')):
+        raise ValueError('expected a change when revising a drawing')
+    return result
+
+
 def review(db,job,source,root):
     key=job['key']
     invoke('owner',action='current',source=source)
@@ -349,7 +389,8 @@ def review(db,job,source,root):
             plan=art=None
     images=[image,art['clean'],art['overlay'],art['solid']] if art else [image]
     seeds=info['seeds'] if not plan and len(encode(info['seeds']))<16000 else []
-    content=prompt(source,size,seeds,plan,issue)
+    history=repair_context(root,memo.get('round',0))
+    content=prompt(source,size,seeds,plan,issue,history)
     if job['attempts'] and job['reason'] and job['reason'].startswith('expected '):
         content+='\nLast response could not be used. '+job['reason']
     answer=invoke('vision',prompt=content,images=images)
@@ -363,15 +404,16 @@ def review(db,job,source,root):
         ticket=edition(source,display,art,answer)
         write(root/'approved.json',ticket)
         advance(db,key,'approved',reason)
-    elif decision=='draw':
-        write(state,dict(plan=answer,round=roundno))
+    elif decision in ('draw','revise'):
+        drawing=revise(plan,answer) if decision=='revise' else answer
+        write(state,dict(plan=drawing,round=roundno))
         advance(db,key,'review',reason)
         return roundno%4==0
     elif decision=='defer':
         write(state,dict(issue=reason,round=roundno))
         advance(db,key,'deferred',reason,min(7*86400,86400*roundno))
     else:
-        raise ValueError('expected draw, defer or a reviewed approval')
+        raise ValueError('expected draw, revise, defer or a reviewed approval')
 
 
 @contextlib.contextmanager
