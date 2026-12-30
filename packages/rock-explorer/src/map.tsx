@@ -1,3 +1,4 @@
+import {useBrowsePage,useLocationScope} from './LocationScope'
 import {GeographicPins,useGeographicMap} from './geographic-map'
 import {useSearchAreas,type Visibility} from './geographic-index'
 import {readRoots,type GeoTarget} from './geography'
@@ -56,7 +57,8 @@ const empty: Item[] = []
 export default function ExplorerMap({ ctx, browseArea, onVisibility, query, selected, active, choose, highlight, locateRevision, focus, onMap, pointConsumer, exploring = null }: MapProps) {
   const { t, navigate } = ctx
   const settings=useExplorationSettings()
-  const discoveryOnly=explores(ctx)&&settings.focus==='discovery'&&!selected
+  const locations=useLocationScope()
+  const discoveryOnly=!locations&&explores(ctx)&&settings.focus==='discovery'&&!selected
   const manifest = useRead<Manifest & MapManifest>(ctx, '/v2/explorer/maps', { acrossRefresh: true })
   const sources = useMemo(() => manifest.data ? tileChoices(manifest.data) : [], [manifest.data])
   const options = useMemo(() => manifest.data ? overlayChoices(manifest.data) : [], [manifest.data])
@@ -104,7 +106,8 @@ export default function ExplorerMap({ ctx, browseArea, onVisibility, query, sele
   // A camera move changes the bounds, not the catalog. Keep the last complete
   // page so pins and outlines can reproject together until its replacement arrives.
   const path = active && tile && (viewport || global) ? browsePath('map', search, ctx.access) : null
-  const places = useRead<PageData>(ctx, path, {
+  const locationRows=locations?.data?.known
+  const places = useBrowsePage(ctx, path, {
     retainWhileLoading: JSON.stringify([scope, manifest.data?.revision, query]), acrossRefresh: true
   })
   const items = places.data?.items ?? empty
@@ -113,11 +116,13 @@ export default function ExplorerMap({ ctx, browseArea, onVisibility, query, sele
   const matches = items as ExplorerItemV1[]
   const boundedContext=global||Boolean(manifest.data?.offlinePack)
   const needsContext = useMemo(() => boundedContext && missingAncestorIds(matches).size > 0, [boundedContext, matches])
-  const context = useRead<PageData>(ctx, active && needsContext
+  const context = useRead<PageData>(ctx, active && !locationRows && needsContext
     ? browsePath('map', new URLSearchParams({mode:'FLAT', limit:'5000', offset:'0'}), ctx.access) : null,{load:readRoots,acrossRefresh:true})
-  const markers = useMemo(() => context.data ? withMatchedAncestors(matches, context.data.items as ExplorerItemV1[]) : matches,
-    [matches, context.data])
-  const areaRead=useSearchAreas(ctx,active&&(settings.focus!=='explore'||exploring?.kind==='area'))
+  const markers = useMemo(() => {
+    const ancestors=locationRows?[...locationRows.values()]:context.data?.items
+    return needsContext&&ancestors ? withMatchedAncestors(matches,ancestors as ExplorerItemV1[]) : matches
+  },[matches,context.data,locationRows,needsContext])
+  const areaRead=useSearchAreas(ctx,active&&(!locations&&settings.focus!=='explore'||exploring?.kind==='area'))
   const {overview,pins,unavailable,filtered}=useGeographicMap(ctx,map,active,query,appearance,areaRead)
   // The discovery layer owns the details and tap action for shared search areas.
   const selectedId=ctx.params.get('selected')
@@ -137,6 +142,8 @@ export default function ExplorerMap({ ctx, browseArea, onVisibility, query, sele
     active:Boolean(active && catalog && !overview && !discoveryOnly && !global && !manifest.data?.offlinePack),
     hiddenKinds:appearance.hiddenKinds,hiddenStages:appearance.hiddenStages
   })
+  // A matched climb may only be locatable through its rock or region.
+  const frameItems=useMemo(()=>locationRows&&!extent(items)?[...locationRows.values()]:items,[locationRows,items])
   const fitted = useRef('')
   useEffect(() => {
     if (!active || !map) return
@@ -147,8 +154,8 @@ export default function ExplorerMap({ ctx, browseArea, onVisibility, query, sele
   useEffect(() => {
     if (!map || !active || !places.data || selected || fitted.current === query) return
     fitted.current = query
-    if (global && !ctx.params.has('bounds') && items.length) fit(map, items)
-  }, [active, map, places.data, query, selected, items, global, ctx.params])
+    if (global && !ctx.params.has('bounds') && frameItems.length) fit(map, frameItems)
+  }, [active, map, places.data, query, selected, frameItems, global, ctx.params])
   // The shared map frames places. A walk is a line without a place of its own, so frame its path here.
   const walk = selected?.kind === 'APPROACH' ? selected : undefined
   useEffect(() => { if (map && active && walk) fit(map, [walk]) }, [map, active, walk?.id, focus])
@@ -229,7 +236,7 @@ export default function ExplorerMap({ ctx, browseArea, onVisibility, query, sele
   }
   const msg = places.failed ? t('Places unavailable','Locais indisponíveis')
     : places.data && places.data.total > items.length ? t('Only the first results are mapped','Só os primeiros resultados estão no mapa')
-    : global && places.data && !extent(items) ? t('No mapped results','Sem resultados no mapa') : null
+    : global && places.data && !extent(frameItems) ? t('No mapped results','Sem resultados no mapa') : null
   return <section className="rx-map rockexplorer-workspace" aria-label={t('Map','Mapa')}>
     {choices.length>0&&<DialogPanel open unmountOnClose title={t('Choose an object','Escolha um objeto')} onDismiss={()=>setChoices([])}>
       <div className="rx-group">{choices.map(hit=><button type="button" className="rx-row" key={hit.kind+':'+hit.id} onClick={()=>openChoice(hit)}>
@@ -241,7 +248,7 @@ export default function ExplorerMap({ ctx, browseArea, onVisibility, query, sele
       </button>)}</div>
     </DialogPanel>}
     {display.key}
-    <WaitingPlaces ctx={ctx} map={map??null} active={Boolean(active && catalog)} />
+    <WaitingPlaces ctx={ctx} map={map??null} active={Boolean(active && catalog && !locations)} />
     {catalog && tile ? <ExplorerProvider kitControls locale={ctx.lang} t={mapText}>
       <CatalogMap key={scope} trackedLocation={trackedLocation} discoveryLegend={explores(ctx)?discoveryLegendGroups(
           settings.focus==='explore'?undefined:{settings,write:writeExploration}
@@ -262,7 +269,7 @@ export default function ExplorerMap({ ctx, browseArea, onVisibility, query, sele
         augmentStyle={augmentStyle} relief={relief} contextActions={contextActions} pointConsumer={consume}
         toolbarExtension={<>
           <Button icon={<Focus size={18}/>} aria-label={t('Fit results','Enquadrar resultados')}
-            disabled={!map || !extent(selected ? [selected] : items)} onClick={() => map && fit(map, selected ? [selected] : items)} />
+            disabled={!map || !extent(selected ? [selected] : frameItems)} onClick={() => map && fit(map, selected ? [selected] : frameItems)} />
           {relief && <Button icon={<Compass size={18}/>} aria-label={t('Reset orientation','Repor orientação')}
             onClick={() => map?.jumpTo({ pitch: 45, bearing: 0 })} />}
         </>}
@@ -274,7 +281,7 @@ export default function ExplorerMap({ ctx, browseArea, onVisibility, query, sele
       />
       {map&&<GeographicPins location={trackedLocation.source} filtered={filtered} map={map} pins={pins} ctx={ctx} browse={browseArea}/>}
       {unavailable&&<span className="rx-lead-key" role="status">{t('Geographic totals unavailable','Totais geográficos indisponíveis')}</span>}
-      <ExplorationLayers ctx={ctx} searchAreas={areaRead.areas} overview={overview} map={map} active={active} box={viewport} selected={exploring?.id ?? null} lead={exploring?.kind === 'lead'} />
+      <ExplorationLayers ctx={ctx} searchAreas={areaRead.areas} overview={overview} map={map} active={active&&(!locations||!!exploring)} box={viewport} selected={exploring?.id ?? null} lead={exploring?.kind === 'lead'} />
       <ExplorerPanelHost open={inspection} onClose={()=>dismiss(n=>n+1)} />
     </ExplorerProvider> : <LoadingIndicator label={t('Loading map…','A carregar o mapa…')} />}
     {mark && <div className="rx-mark" data-mark={markParam} role="group" aria-label={t('Marked location','Localização marcada')}>

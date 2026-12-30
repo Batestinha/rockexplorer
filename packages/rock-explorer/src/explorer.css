@@ -454,3 +454,24 @@
 .rx-geo-pin button:is(:hover,:focus-visible) .geo-symbol { border-color:var(--ui-accent-ink); box-shadow:0 0 0 2px var(--ui-focus),0 3px 8px #0003 }
 
 .rx-guide-overlay { position:absolute; inset:0; width:100%; height:100%; pointer-events:none }
+
+.rx-locations { border:0; margin:0; padding:0; min-width:0 }
+.rx-locations legend { font-weight:600; padding:0 0 6px }
+.rx-location-level { background:var(--ui-view-bg); padding:0 10px; border:1px solid var(--ui-frame) }
+.rx-location-level + .rx-location-level { border-top:0 }
+.rx-location-level:first-of-type { border-radius:var(--adw-radius-xs) var(--adw-radius-xs) 0 0 }
+.rx-location-level:last-child { border-radius:0 0 var(--adw-radius-xs) var(--adw-radius-xs) }
+.rx-location-level button { display:flex; align-items:center; gap:6px; cursor:pointer; color:inherit; border:0; background:transparent }
+.rx-location-level > button { width:100%; min-height:44px; padding:0 }
+.rx-location-level > button span { margin-inline-start:auto; color:var(--ui-accent-ink) }
+.rx-location-level > button[aria-expanded=true] svg { transform:rotate(180deg) }
+.rx-location-tags { max-height:130px; overflow:auto; display:flex; flex-wrap:wrap; gap:5px; padding-bottom:8px }
+.rx-location-tags button { max-width:100%; padding:6px 9px; background:var(--ui-accent-tint); color:var(--ui-accent-ink); border-radius:16px; overflow-wrap:anywhere; text-align:start }
+.rx-location-tags svg { flex:none }
+.rx-location-options { max-height:min(32dvh,260px); overflow:auto; overscroll-behavior:contain; padding:4px 0 }
+.rx-location-options label { display:flex; align-items:center; gap:8px; min-height:44px; padding:4px; cursor:pointer; overflow-wrap:anywhere }
+.rx-location-options label:hover { background:var(--ui-hover) }
+.rx-location-options input { width:18px; height:18px; flex:none; accent-color:var(--ui-accent) }
+.rx-location-options small { display:block; opacity:.8 }
+
+.rx-locations > small { display:block; margin-bottom:8px; color:var(--ui-dim-fg) }
