@@ -1,5 +1,7 @@
 const { test } = process.env.VITEST ? await import('vitest') : await import('node:test')
 import assert from 'node:assert/strict'
+import {depicted} from '../src/guide.ts'
+import {toneQuery} from '../src/photo-tone.ts'
 import {markedView,guideKey,pairedOriginal,fullFrames,originalFallback,guideAlbum,printedMembers,printedNumber,printedPhoto,photos,photoPanels,splitPhoto,preferPanels,linkedSheet,sameNumbering,coversNumbering} from '../src/album.ts'
 
 const raw='a'.repeat(64), output='b'.repeat(64), published='c'.repeat(64)
@@ -561,4 +563,51 @@ test('documentary images are independent of marked plates, guide fallback and se
   assert.equal(photos({...alone,view:undefined})[0].documentaryPhoto,undefined)
   const list={...alone,view:undefined,details:{documentaryPhotos:[action]}}
   assert.deepEqual(photos(list)[0].documentaryPhoto,action.documentaryPhoto)
+})
+
+for(const kind of ['ROUTE','PROBLEM']){
+  test(kind+' keeps marked originals first and adds only explicitly cited documentary photos',()=>{
+    const guide=(sha256,prefix='guide-photo:')=>({...original,sha256,id:prefix+sha256,
+      attribution:'Identical guide credit',problemIds:[]})
+    const candidate=guide(raw)
+    const ambiguous=guide('d'.repeat(64))
+    const prefix=kind==='ROUTE'?'guide-plate:':'guide-photo:'
+    const plates=[output,published].map(sha=>({...guide(sha,prefix),problemIds:['one',item.id]}))
+    const media=[candidate,ambiguous,...plates]
+    const row={...item,kind,media,details:{mediaOrder:media.map(m=>m.id)},view:{media}}
+    // The attribution, position and lack of members are identical before review.
+    const before=photos(row)
+    assert.deepEqual(before.slice(0,2).map(m=>m.id),plates.map(m=>m.id))
+    assert(!before.some(m=>m.documentaryPhoto))
+    assert(!markedView(row,candidate))
+    const citation={originalSha256:raw,evidenceId:'review'}
+    const cited={...candidate,documentaryPhoto:citation}
+    const after={...row,view:{media:[cited,ambiguous,...plates]}}
+    const slides=photos(after)
+    assert.deepEqual(slides.filter(m=>m.documentaryPhoto),[cited])
+    assert.deepEqual(slides.filter(m=>markedView(after,m)).map(m=>m.id),plates.map(m=>m.id))
+    assert.deepEqual(depicted(after,slides[0]),['one',item.id])
+    assert.deepEqual(depicted(after,cited),[])
+    assert.equal(toneQuery(cited),'')
+    assert.deepEqual(photos(after,new Set([raw])).map(m=>m.id),[...plates,ambiguous].map(m=>m.id))
+    assert.deepEqual(photos(after,new Set([output,published])).filter(m=>m.documentaryPhoto),[cited])
+    assert.deepEqual(photos(row),before)
+    for(const stale of [{...cited,sha256:ambiguous.sha256},{...cited,id:ambiguous.id}]){
+      assert(!photos({...row,view:{media:[stale,...plates]}}).some(m=>m.documentaryPhoto))
+    }
+  })
+}
+
+test('a digital topo keeps its own original and background alongside a cited photograph',()=>{
+  const sha256='d'.repeat(64)
+  const photo={...original,sha256,id:'guide-photo:'+sha256,problemIds:[]}
+  const cited={...photo,documentaryPhoto:{originalSha256:sha256,evidenceId:'review'}}
+  const row={...item,media:[photo,...item.media],view:{media:[cited,...item.media]}}
+  const slides=photos(row)
+  assert.deepEqual(slides.map(m=>m.id),[render.id,photo.id])
+  assert.equal(slides[0].background.sha256,output)
+  assert.equal(slides[0].originalPhoto.sha256,raw)
+  assert.deepEqual(slides[1],cited)
+  assert.equal(pairedOriginal(slides[1]),undefined)
+  assert.deepEqual(photos(row,new Set([published])).filter(m=>m.documentaryPhoto),[cited])
 })
