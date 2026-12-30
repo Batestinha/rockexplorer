@@ -219,6 +219,44 @@ const open={basis:'field-verified',status:'OPEN'}
 const journey={scope:'PARTIAL',start:'PARKING',end:'GAP',from:[10,20],to:[10,22]}
 const fragment={...route,...open,journey}
 const sharedPath={...path,...open,direction:'BOTH'}
+function originalClimb(kind='PROBLEM'){
+  const id=uid(),subjectId=uid(),previous={...empty,point:{type:'Point',coordinates:[11,21]},
+    precision:'PRECISE',horizontalUncertaintyMetres:10,evidenceIds:[uid()]}
+  const fields={...state(id,kind,rock,'Leaf')[1].contributions[0].fields,
+    sources:[{guide:'Example',sourceId,subjectId,kind:'file'}],spatial:previous,
+    climb:{schemaVersion:1,sectorId,areaId:area,regionId:region,ownership:'ROCK',rockId:rock,routeId:null,omissions:[],drawings:[]}}
+  const entry={id,fields,revision:1,evidenceIds:previous.evidenceIds}
+  const s=core.RecordStateSchema.parse({record:{...fields,id,revision:1},createdByHuman:false,corrections:{},
+    contributions:[{key:'rocksuite:'+sourceId+':'+id,revision:1,fields,withdrawn:false,claimIds:entry.evidenceIds}]})
+  s.record={...core.resolveRecordState(s),revision:1}
+  const value={...unknown,kind,placement:'ROCK',rock:{id:rock,revision:1},subjectId,previous}
+  const proof={id,head:1,field:'placementSource',source:sourceId,delivery:sha('delivery'),document:uid(),digest:sha('guide'),entry}
+  return {id,s,value,proof}
+}
+for(const kind of ['PROBLEM','ROUTE'])test(kind+' placement needs an exact sealed decision and retains the original and host',()=>{
+  const {id,s,value,proof}=originalClimb(kind)
+  const g=new Map([...graph,[id,s]]),history=new Map([[id,[proof]]])
+  const apply=v=>revise(g,amend([[id,v]]),core,history).get(id)
+  const next=apply(value)
+  assert.equal(next.record.spatial.point,null)
+  assert.equal(next.record.parentId,rock)
+  assert.deepEqual(next.contributions,s.contributions)
+  assert.deepEqual(apply({...value,...pos,placement:'INDEPENDENT'}).record.spatial.point,point)
+  for(const delta of [{rock:{id:rock,revision:2}},{previous:empty},{subjectId:uid()},{placement:'AUTO'},
+    {point},{placement:'INDEPENDENT'},{footprint},{sectorRevision:2}])
+    assert.throws(()=>apply({...value,...delta}))
+  for(const change of [
+    (s,w,host)=>host.reviewHold=true,s=>s.pendingUpdate={},s=>s.createdByHuman=true,
+    s=>s.confirmations=[{field:'spatial'}],s=>s.record.spatial.measurement={method:'MANUAL',observedAt:null},
+    s=>s.corrections.spatial=s.record.spatial,(s,w)=>w.digest=sha('other'),(s,w)=>w.entry.revision++,
+    s=>s.contributions[0].withdrawn=true
+  ]){
+    const copy=structuredClone(g),w=structuredClone(proof)
+    change(copy.get(id),w,copy.get(rock))
+    assert.throws(()=>revise(copy,amend([[id,value]]),core,new Map([[id,[w]]])))
+  }
+  assert.throws(()=>revise(g,amend([[id,value]]),core),/sealed placement/)
+})
 const compared=()=>new Map([...graph,...revise(graph,network({...parking,...open},sharedPath,fragment),core,histories)])
 function viewer(g){
   setRecordViewLocation(true)
@@ -471,6 +509,35 @@ test('the owner persists, reconciles and reads back the precise decision and wal
         packets.push(make('cartography',[[plain,{...pos,kind:'AREA'}]],child),
           make('cartography',[[child,{...pos,kind:'SECTOR',precision:'SKETCH'}]],child))
         const arrival=uid()
+        const leg=uid(),legValue={...sharedPath,basis:'documented',status:'UNKNOWN',
+          sectorRevision:(await visible(sectorId)).revision}
+        await db.query(`INSERT INTO climbing.approach_evidence_receipts(proof_sha256,source_id,request,
+          coverage,graph_sha256,trace,authored_sections,issued_at,expires_at)
+          VALUES($1,$2,$3,'INSIDE',$4,'{"status":"MATCHED"}','[]',now(),now()+interval '1 day')`,
+          [proofSha256,sourceId,row.request,graphSha256])
+        packets.push(make('walkingNetwork',[[leg,legValue,0]]))
+        const {id,s,value,proof}=originalClimb()
+        await db.query('INSERT INTO climbing.records(id,revision,state) VALUES($1,1,$2)',[id,s])
+        await db.query("INSERT INTO climbing.changes(record_id,revision,state,operation,actor,mutation_id,decision_id) VALUES($1,1,$2,'CLIMB_DELIVERY','service:rockingest',$3,$4)",[id,s,uid(),uid()])
+        const revisionId=uid(),idempotencyKey=uid(),assembly={id:uid(),dependencySha256:sha('dependency')}
+        const payload={contract:'rocksuite.source-contribution.v2',schemaVersion:2,operation:'UPSERT',sourceId,
+          climbId:id,revision:1,revisionId,idempotencyKey,assembly,sourceDocumentId:proof.document,sourceSha256:proof.digest,
+          sources:[{sourceDocumentId:proof.document,sha256:proof.digest}],records:[proof.entry]}
+        const payloadSha256=digest(payload)
+        const receipt={contract:'rocksuite.climb-receipt.v1',idempotencyKey,revisionId,payloadSha256}
+        const seal={contract:'rocksuite.climb-seal.v1',idempotencyKey,payloadSha256,assemblyId:assembly.id,
+          evidenceSha256:sha('evidence'),dependencySha256:assembly.dependencySha256}
+        await db.query(`INSERT INTO climbing.climb_deliveries(id,idempotency_key,source_id,climb_id,revision,revision_id,
+          payload_sha256,payload,proof,receipt) VALUES($1,$2,$3,$4,1,$5,$6,$7,$8,$9)`,
+          [uid(),idempotencyKey,sourceId,id,revisionId,payloadSha256,payload,seal,receipt])
+        await db.query("INSERT INTO climbing.climb_heads VALUES($1,$2,1,$3,'UPSERT','{}')",[sourceId,id,revisionId])
+        value.sectorRevision=legValue.sectorRevision
+        value.rock.revision=(await visible(rock)).revision
+        const releasePoint=amend([[id,value]])
+        const previous={...empty,evidenceIds:['rockingest:cartography:v1','basis:unknown',
+          releasePoint.edits[0].assessment,releasePoint.original]}
+        packets.push(releasePoint,amend([[id,{...value,previous,placement:'INDEPENDENT',
+          basis:'documented',point,precision:'APPROXIMATE',horizontalUncertaintyMetres:22},2]]))
         packets.push(make('walkingNetwork',[[arrival,{...fragment,sectorRevision:(await visible(sectorId)).revision,
           parking:{id:lot,revision:(await visible(lot)).revision},segments:[{id:edge,revision:(await visible(edge)).revision}]},0]]))
         packets.push(make('walkingNetwork',[[uid(),{...fragment,sectorRevision:(await visible(sectorId)).revision,

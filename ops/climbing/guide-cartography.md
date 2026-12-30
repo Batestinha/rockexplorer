@@ -111,3 +111,21 @@ Use Show on map to frame the branch when the owner supplies openingBounds withou
 Send an ordered array of walkingNetwork AMEND packets to preview a whole network across sectors. Use distinct request and scope UUIDs per packet and write each target once. Put the packet creating or correcting a leg or parking before its consumers. Use the reviewed before revision throughout, including 0 for new records. Set shared true on each cross-sector leg reference. The same parent, source, direction, comparison and continuity checks apply. The preview lists the exact revision bindings under projection.revisionRefresh.walkingDependencies. Review them and the projected records. Publish the identical original input.
 
 Publication commits and verifies one packet at a time. If interrupted, inspect the receipt for each request and reread the owner before preparing any remaining work. Never resubmit the entire batch blindly.
+
+## Correct a climb point on its existing formation
+
+Read the public PROBLEM or ROUTE, its BOULDER or CLIFF and the sector with `rock record`. Explorer and saved views prefer a stated climb position. If the leaf has no position they can locate it through the verified rock relationship. No sector point or walking connector fills a gap. A rock correction leaves independent leaf testimony intact. The resident decides whether the leaf point belongs there.
+
+Use the cartography AMEND envelope above, decision `correct`, with the exact current climb UUID and revision. Bind the source subject from the climb, current rock and sector revisions and the entire previous spatial object verbatim. This synthetic edits[].value relinquishes the leaf pin while keeping the parent relationship.
+
+```json
+{"kind":"PROBLEM","sectorRevision":8,"rock":{"id":"11111111-1111-4111-8111-111111111111","revision":4},"subjectId":"22222222-2222-4222-8222-222222222222","previous":{"precision":"APPROXIMATE","horizontalUncertaintyMetres":25,"point":{"type":"Point","coordinates":[10,20]},"footprint":null,"evidenceIds":["example"]},"placement":"ROCK","basis":"unknown","precision":"UNKNOWN","horizontalUncertaintyMetres":null,"point":null,"footprint":null}
+```
+
+For a separately reviewed point use `"placement":"INDEPENDENT"` with an explicit Point, known precision, uncertainty in metres and the applicable basis. Footprint stays null. Use the actual authorized original SHA256, guide, sourceId and a fresh assessment. A single active contribution must match its current sealed single-document delivery and claims. Ambiguous sources, measurements, holds, confirmations and protected corrections stop the operation. Submit formation changes separately. Never infer a copied point by proximity.
+
+Verify projection.rows[].geography.spatial, parentId, the signed receipt's cartography.previous, stored, record, rock and placement, and fresh owner and Explorer record views. The correction retains the original contribution and immutable history. An UNKNOWN leaf remains without its own pin even if its formation moves again.
+
+## A standalone compared leg
+
+A walkingNetwork AMEND can contain just one PATH_SEGMENT action with a fresh ID, revision 0 and decision enrich. Include the reviewed exact line, proofSha256, graphSha256, sectorRevision, name, description, active stage, basis, precision, horizontalUncertaintyMetres, status and direction. Omit parking, journey, segments and destinations. Check projection.rows[].geography.line vertex by vertex. Comparison coverage and matching do not establish completeness or permission. A collision, invalid identity response, missing source proof or changed trace stops the request. Reconcile the exact ticket and receipt before preparing any further request.

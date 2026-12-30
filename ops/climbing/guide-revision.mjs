@@ -2186,6 +2186,43 @@ export function checkTrace(value,sourceId,row){
   assert.deepEqual(row.request.trace,value.line.coordinates,'Comparison is for another line')
 }
 
+// Whether a printed position belongs to the climb is a reviewed decision.
+// Never infer it from equality, precision or distance to a formation.
+function climbPlacement(graph,p,state,value,rows){
+  const {record:r}=state,{placement,subjectId,rock,previous}=value
+  assert(!r.generated&&!state.routeHistory&&!state.createdByHuman&&!state.beforeArchiveStage&&
+    !state.corrections.sources&&!r.spatial.footprint&&!r.verification?.unverified?.some(x=>
+      ['spatial','sources','parentId','climb'].includes(x.field))&&
+    !r.sourceResolution?.unresolved?.length,'Protected or unresolved climb placement')
+  const host=available(graph.get(r.parentId))
+  assert(r.climb?.ownership==='ROCK'&&r.climb.rockId===host.id&&r.climb.sectorId===p.plan.sectorId&&
+    host.parentId===p.plan.sectorId&&['BOULDER','CLIFF'].includes(host.kind)&&
+    isDeepStrictEqual(rock,{id:host.id,revision:host.revision})&&
+    !p.plan.actions.some(a=>a.recordId===host.id||a.recordId===host.parentId),
+    'Stale or mismatched rock. Review the current formation separately')
+  assert(isDeepStrictEqual(previous,r.spatial),'Refresh the exact previous climb spatial object')
+  const active=state.contributions.filter(c=>!c.withdrawn),claim=active[0]
+  assert(active.length===1&&claim.key==='rocksuite:'+p.sourceId+':'+r.id&&!claim.unverified&&
+    !claim.markedReview&&!claim.assertedFields,'Expected one active verified climb contribution')
+  const [source]=claim.fields.sources
+  assert(uuid(subjectId)&&claim.fields.sources.length===1&&source.sourceId===p.sourceId&&
+    source.subjectId===subjectId&&source.guide===p.guide&&isDeepStrictEqual(r.sources,claim.fields.sources),
+    'Wrong placement source or subject')
+  const witnesses=rows.filter(x=>x.field==='placementSource'),w=witnesses[0],x=w?.entry
+  assert(witnesses.length===1&&w.id===r.id&&w.head===r.revision&&w.source===p.sourceId&&
+    hex(w.delivery)&&uuid(w.document)&&w.digest===p.original&&x?.id===r.id&&x.revision===claim.revision&&
+    !x.unverified&&!x.assertedFields&&x.evidenceIds?.length&&isDeepStrictEqual(x.evidenceIds,claim.claimIds)&&
+    digestValue(x.fields)===digestValue(claim.fields),'No matching current sealed placement delivery')
+  const old=state.corrections.spatial
+  assert(isDeepStrictEqual(r.spatial,old??claim.fields.spatial)&&
+    (!old||old.evidenceIds[0]==='rockingest:cartography:v1'&&old.evidenceIds[3]===p.original),
+    'Protected or unrelated position')
+  assert(value.footprint===null&&(placement==='ROCK'?value.point===null:
+    placement==='INDEPENDENT'&&value.point?.type==='Point'&&value.horizontalUncertaintyMetres!==null),
+    'Use ROCK without a climb point or INDEPENDENT with a point and uncertainty')
+  return {placement,subjectId,rock,previous}
+}
+
 function geographyAmendment(graph,p,core,histories){
   const {subject,actions,sectorId}=p.plan,walk=subject==='walkingNetwork'
   const anchorRecord=available(graph.get(sectorId)),parent=anchorRecord.parentId&&available(graph.get(anchorRecord.parentId))
@@ -2217,9 +2254,11 @@ function geographyAmendment(graph,p,core,histories){
     if(a.revision===0)assert(walk&&a.decision==='enrich'&&!state,'Expected a new walking identity')
     else assert(r&&r.id===id&&r.revision===a.revision&&r.kind===kind&&a.decision==='correct','Stale or incompatible target')
     if(!walk){
-      assert.deepEqual(value,{...base,point,footprint})
+      const leaf=['PROBLEM','ROUTE'].includes(kind)
+      const binding=leaf?climbPlacement(graph,p,state,value,histories.get(id)??[]):{}
+      assert.deepEqual(value,{...base,point,footprint,...binding})
       const rock=['BOULDER','CLIFF'].includes(kind)
-      assert(id===sectorId||id===parent?.id||(kind==='REGION'&&parent?.kind==='AREA'&&parent.parentId===id)||
+      assert(leaf||id===sectorId||id===parent?.id||(kind==='REGION'&&parent?.kind==='AREA'&&parent.parentId===id)||
         (rock&&r.parentId===sectorId),'Outside the verified branch')
       assert((precision==='UNKNOWN')===(!point&&!footprint)&&(basis==='unknown')===(precision==='UNKNOWN')&&
         (precision!=='UNKNOWN'||horizontalUncertaintyMetres===null),'Inconsistent uncertainty')
@@ -3125,6 +3164,12 @@ async function run(){
       if(proofs.length)for(const row of (await query(`SELECT proof_sha256,source_id,request,coverage,graph_sha256,trace
         FROM climbing.approach_evidence_receipts WHERE proof_sha256=ANY($1::text[]) FOR UPDATE`,[proofs])).rows)
         histories.set(row.proof_sha256,row)
+    }
+    if(p.plan.subject==='cartography'&&p.edits.some(e=>['PROBLEM','ROUTE'].includes(e.value.kind))){
+      for(const row of (await query(gradeDeliverySQL,[p.sourceId,ids])).rows){
+        assert(!histories.has(row.id),'Ambiguous climb placement delivery')
+        histories.set(row.id,[{...row,field:'placementSource'}])
+      }
     }
     if(p.plan.subject==='placeAccess'&&p.edits[0]?.field==='locationHint'){
       for(const row of (await query(gradeDeliverySQL,[p.sourceId,ids])).rows){

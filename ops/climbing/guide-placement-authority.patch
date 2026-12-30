@@ -1,0 +1,33 @@
+--- a/project.py
++++ b/project.py
+@@ -152,2 +152,9 @@
+         history.setdefault(row['record_id'],[]).append(row)
++    if packets[0]['plan']['subject']=='cartography' and any(e['value']['kind'] in ('PROBLEM','ROUTE') for e in packets[0]['edits']):
++        sealed=Path('ops/guide-revision.mjs').read_text().split('export const gradeDeliverySQL=`',1)[1].split('`',1)[0]
++        rows=query("SELECT coalesce(json_agg(g),'[]') FROM ("+sealed.replace('$1',literal(packets[0]['sourceId'])).replace(
++            '$2','ARRAY['+','.join(ids)+']')+") g")
++        for row in rows:
++            check(row['id'] not in history,'Ambiguous climb placement delivery')
++            history[row['id']]=[dict(row,field='placementSource')]
+     proofs=[key for packet in packets for key in walk_proofs(packet)]
+--- a/authorize.py
++++ b/authorize.py
+@@ -482,3 +482,8 @@
+             refs=','.join(map(literal,sorted(new)))
+-            check(not query("SELECT to_json(EXISTS(SELECT 1 FROM climbing.records WHERE id IN ("+refs+") UNION ALL SELECT 1 FROM climbing.aliases WHERE alias IN ("+refs+")))"),'Walking identity collision')
++            try:
++                collision=query("SELECT to_json(EXISTS(SELECT 1 FROM climbing.records WHERE id IN ("+refs+") UNION ALL SELECT 1 FROM climbing.aliases WHERE alias IN ("+refs+")))")
++            except json.JSONDecodeError:
++                raise ValueError('Walking identity check returned invalid JSON. Check receipt before any retry.') from None
++            check(type(collision) is bool,'Expected a boolean walking identity result')
++            check(not collision,'Walking identity collision')
+             ids-=new
+@@ -688,2 +693,8 @@
+                 previous=digest(before[rid]['spatial']),stored=digest(spatial),record=digest(after[rid]))
++            if 'placement' in e['value']:
++                v=e['value']
++                check(before[rid]['spatial']==v['previous'] and after[rid]['parentId']==v['rock']['id'] and
++                      digest(after[rid])==projected[rid]['afterRecord'],'Climb placement readback changed')
++                done[-1]['cartography'].update(placement=v['placement'],rock=v['rock'],subjectId=v['subjectId'],
++                                              assessment=e['assessment'],original=packet['original'])
+         if e.get('field')=='ropedFacts' and 'legacy' in e['value']:

@@ -7,7 +7,7 @@ import {writeFileSync} from 'node:fs'
 import {execFile,execFileSync} from 'node:child_process'
 import {promisify} from 'node:util'
 import {canonicalValue} from '../../dist/climbing/record-state.js'
-import {mapDocumentSQL,spatialSQL} from './guide-revision.mjs'
+import {gradeDeliverySQL,mapDocumentSQL,spatialSQL} from './guide-revision.mjs'
 
 const digest=x=>createHash('sha256').update(canonicalValue(x)).digest('hex')
 export async function signedCartography(db,store,url,packets){
@@ -37,7 +37,12 @@ export async function signedCartography(db,store,url,packets){
       const fixture=plan.subject==='fixtureRetirement'
       const proof=fixture?Object.fromEntries(p.edits.map(e=>[e.value.id,e.value])):plan.subject==='sourceMapSpread'
         ? {[p.sourceId]:(await db.query(mapDocumentSQL,[p.sourceId])).rows} : {[id]:history}
-      const named=!!p.edits[0].value.destinations,env=named?testGate:{}
+      const v=p.edits[0].value
+      if(v.placement)for(const source of (await db.query(gradeDeliverySQL,[p.sourceId,[id]])).rows)
+        history.push({...source,field:'placementSource'})
+      if(v.proofSha256)proof[v.proofSha256]=(await db.query(
+        'SELECT * FROM climbing.approach_evidence_receipts WHERE proof_sha256=$1',[v.proofSha256])).rows[0]
+      const named=!!v.destinations,env=named?testGate:{}
       const project=env=>JSON.parse(execFileSync(process.execPath,['/proof/project.mjs'],{env,
         input:canonicalValue([[p],before,false,[],proof])}))
       if(named)assert.throws(()=>project({}),/Formation destination reader gate is off/)
@@ -97,6 +102,17 @@ export async function signedCartography(db,store,url,packets){
         const index=await store.explorer(['PUBLIC']),item=index.item(id)
         assert.deepEqual(stored.record.segmentIds,row.geography.segmentIds)
         assert.equal(stored.record.parkingId,row.geography.parkingId)
+        if(v.kind==='PATH_SEGMENT'){
+          assert.equal(item.details.journey,undefined)
+          assert.deepEqual(stored.record.line,v.line)
+          assert.deepEqual(item.geometry,v.line)
+          assert.equal(stored.record.parkingId,null)
+          assert.deepEqual(stored.record.segmentIds,[])
+          assert(stored.record.spatial.evidenceIds.includes('access:UNKNOWN'))
+          assert.deepEqual(index.snapshot({kind:v.kind}).items.find(x=>x.id===id).geometry,v.line)
+          console.log('PASS signed standalone leg without parking or invented journey')
+          continue
+        }
         if(p.edits[0].value.destinations){
           assert.deepEqual(row.geography.rockIds,p.edits[0].value.destinations.map(d=>d.id))
           assert.deepEqual(stored.record.rockIds,row.geography.rockIds)
@@ -111,6 +127,20 @@ export async function signedCartography(db,store,url,packets){
         ['rockingest:cartography:v1','basis:'+p.edits[0].value.basis,p.edits[0].assessment,original])
       const index=await store.explorer(['PUBLIC']),item=index.item(id)
       const {point,footprint,horizontalUncertaintyMetres}=stored.record.spatial
+      if(v.placement){
+        const prior=before.find(s=>s.record.id===id)
+        assert.deepEqual(stored.contributions,prior.contributions)
+        assert.deepEqual(prior.record.spatial,v.previous)
+        assert.deepEqual(stored.record.climb,prior.record.climb)
+        assert.equal(item.geometry,null)
+        assert.equal(item.view.ancestors.at(-1).id,v.rock.id)
+        assert.deepEqual(item.view.record.spatial,stored.record.spatial)
+        const saved=index.snapshot({kind:item.kind}).items.find(x=>x.id===id)
+        assert.deepEqual(saved.view.record.spatial,stored.record.spatial)
+        assert.equal(saved.view.ancestors.at(-1).id,v.rock.id)
+        console.log('PASS signed climb placement, original retained, public and offline readback')
+        continue
+      }
       assert.deepEqual(item.extent,footprint)
       assert.deepEqual(item.geometry,point)
       assert.equal(item.details.horizontalUncertaintyMetres,horizontalUncertaintyMetres)
