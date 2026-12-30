@@ -475,3 +475,8 @@
 .rx-location-options small { display:block; opacity:.8 }
 
 .rx-locations > small { display:block; margin-bottom:8px; color:var(--ui-dim-fg) }
+
+.rx-pitch-owner { background:none; border:0; color:var(--ui-accent-ink); cursor:pointer; padding:4px 0; text-align:start; font:inherit; max-width:100%; overflow-wrap:anywhere }
+.rx-pitch-owner:hover { text-decoration:underline }
+.rx-pitch-readings { margin:2px 0 8px; padding-inline-start:10px; border-inline-start:2px solid currentColor }
+.rx-pitch-readings p { white-space:pre-wrap }

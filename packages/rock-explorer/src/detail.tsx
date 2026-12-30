@@ -8,7 +8,7 @@ import { ActionMenu, Alert, Button } from '@topomare/ui'
 import { BookOpen, BookPlus, BookmarkPlus, Camera, CircleCheck, CircleSlash, Ellipsis, Footprints, MapPinned, Move, Pencil, PenTool, Plus, Route as PathIcon, Spline, Mountain } from 'lucide-react'
 import { contextualActions, type ToolAction } from './actions'
 import type { Context } from '@rock/contract'
-import { grade, isClimb, label, marked, unlocated, useRead, type Entry, type Item, type PageData } from './records'
+import { grade, isClimb, label, marked, unlocated, useRead, type Entry, type Item, type PageData, type Observation, type Translate } from './records'
 import { SectorGuide } from './SectorGuide'
 import { readSector, type GuideActions } from './guide'
 import { guidePlace } from './album'
@@ -17,11 +17,21 @@ import { accessText } from '@topomare/rockexplorer/climbing/access-text'
 import { ApproachFacts, approachKeys, FromParking, GettingThere, SourceLocation, Restrictions, useAccessScope } from './getting-there'
 import { Crumbs, GuideName, Mark } from './entries'
 import { orderedPitches, pitchCount, pitchTitle, styleChoices } from './pitches'
+import { usePitchDirectory, matchingPitch } from './use-pitch-directory'
 import { Here } from './here'
 import { asksForClimbs, filters } from './filters'
 
 const safe = (url?: string) => url && /^https?:\/\//i.test(url) ? url : undefined
 const metres = (n?: number) => n != null ? n + ' m' : undefined
+
+function readingOrigin(t:Translate,row:Observation){
+  switch(row.kind){
+    case 'TABLE':return t('Table','Tabela')
+    case 'SCHEMATIC':return t('Schematic','Esquema')
+    case 'PHOTO_CAPTION':return t('Photo caption','Legenda da fotografia')
+    case 'HIGHLIGHT':return t('Highlight','Destaque')
+  }
+}
 
 function Facts({ ctx, item }: { ctx: Context; item: Item }) {
   const { t } = ctx
@@ -90,10 +100,7 @@ function Facts({ ctx, item }: { ctx: Context; item: Item }) {
       const rows = d.information?.[key]?.filter(row=>key!=='classifications'||!choices.includes(row))
       return rows?.length ? <section key={key}><h3>{info[key]}{marked(item,'information',key) && <Mark t={t} />}</h3>
         {rows.map((row,i) => {
-          const origin = key==='gradeReadings' && (
-            row.kind==='TABLE' ? t('Table','Tabela') :
-            row.kind==='SCHEMATIC' ? t('Schematic','Esquema') :
-            row.kind==='PHOTO_CAPTION' && t('Photo caption','Legenda da fotografia'))
+          const origin = key==='gradeReadings' && readingOrigin(t,row)
           const date = row.sourceDate || row.observedAt?.slice(0,10)
           return <p key={i}>{row.text} <small>{[origin,date].filter(Boolean).join(' · ')}</small></p>
         })}
@@ -107,22 +114,75 @@ const toolIcons: Record<ToolAction['id'], typeof Pencil> = {
   draw: PenTool, geometry: PathIcon, searched: Footprints, complete: CircleCheck, bust: CircleSlash, terrain: Mountain
 }
 
-function PitchSummary({pitch,ctx}:{pitch:Entry;ctx:Context}) {
+// A saved catalogue relates pitches by physical parent. Online, a shared
+// pitch may instead be reachable through the route's explicit sequence.
+// Older catalogues can omit a child from both lists while still serving
+// its exact detail. Only look up missing, readable children, two at a time.
+async function readSequence(key:string,read:(url:string)=>Promise<PageData|Item>){
+  const [ids,paths]:[string[],string[]]=JSON.parse(key)
+  const missing=new Set(ids)
+  const rows=new Map<string,Item>()
+  const accept=(row:Item)=>{
+    if(!missing.delete(row.id) || row.kind!=='PITCH' || row.lifecycle==='ARCHIVED' || row.details.routeHistory)return
+    rows.set(row.id,row)
+  }
+  let revision:PageData['revision']
+  for(const path of paths){
+    const page=await readSector(path,async url=>{
+      const result=await read(url)
+      if(!('items' in result))throw Error('Expected pitch inventory')
+      return result
+    })
+    if(revision!==undefined && revision!==page.revision)throw Error('Pitch inventory changed')
+    revision=page.revision
+    for(const row of page.items)accept(row)
+    if(!missing.size)break
+  }
+  const queue=[...missing]
+  async function next(){
+    while(queue.length){
+      const id=queue.shift()!
+      try{
+        const result=await read('/v1/explorer/detail?'+new URLSearchParams({id}))
+        if('id' in result && result.id===id)accept(result)
+      }catch(error){
+        if(error instanceof Error && error.name==='AbortError')throw error
+        // A pitch outside the saved scope has no accessible detail.
+      }
+    }
+  }
+  await Promise.all([next(),next()])
+  return rows
+}
+
+function PitchSummary({pitch,ctx,own,loading}:{pitch:Entry;ctx:Context;own:Item|undefined;loading:boolean}) {
   const {t,navigate}=ctx
   const r=pitch.roped
-  const detail=useRead<Item>(ctx,r?.protectionStyle==='UNKNOWN'||!pitch.printedLabel&&pitch.name.startsWith('Unnamed climb · ')
-    ? '/v1/explorer/detail?'+new URLSearchParams({id:pitch.id}) : null)
-  const own=detail.data?.id===pitch.id && detail.data.kind==='PITCH'?detail.data:undefined
+  const readings=own?.details.information?.gradeReadings
+  const difficulty=pitch.grade || (own && !own.details.gradeDerived ? grade(own) : undefined)
+  const sources=own?.view?.record?.sources??own?.provenance?.sources
   const choices=styleChoices(own)
   return <li>
-    <Button flat onClick={()=>navigate('explore',{selected:pitch.id})}>{pitchTitle(pitch,own?.view?.record?.printedLabel) || label(t,'PITCH')}</Button>
+    <Button flat onClick={()=>navigate('explore',{selected:pitch.id})}>{pitchTitle(own?.name===pitch.name ? own : pitch,own?.view?.record?.printedLabel??pitch.printedLabel) || label(t,'PITCH')}</Button>
     {marked(pitch,'name') && <Mark t={t}/>}
-    {' · '}{pitch.grade || t('Grade unknown','Grau desconhecido')}{marked(pitch,'grade') && <Mark t={t}/>}
+    {difficulty ? <> · {difficulty}</> : !readings?.length && !loading &&
+      <> · {own ? t('Grade unknown','Grau desconhecido') : t('Grade unavailable','Grau indisponível')}</>}
+    {marked(pitch,'grade') && <Mark t={t}/>}
     {r?.lengthMetres != null && <> · {metres(r.lengthMetres)}{marked(pitch,'roped','lengthMetres') && <Mark t={t}/>}</>}
     {choices.length>0 ? <> · {choices.map(row=>row.text).join(t(' or ',' ou '))}{own && marked(own,'information','classifications') && <Mark t={t}/>}</>
       : r?.protectionStyle && <> · {label(t,r.protectionStyle)}{marked(pitch,'roped','protectionStyle') && <Mark t={t}/>}</>}
     {r?.boltCount != null && <> · {t('Bolts','Plaquetes')} {r.boltCount}{marked(pitch,'roped','boltCount') && <Mark t={t}/>}</>}
     {r?.aidGrade && <> · {t('Aid','Artificial')} {r.aidGrade}{marked(pitch,'roped','aidGrade') && <Mark t={t}/>}</>}
+    {!!readings?.length && <div className="rx-pitch-readings">
+      <small>{difficulty ? t('Grades in sources','Graus nas fontes') : t('Source grades · unconfirmed','Graus na fonte · por confirmar')}
+        {own && marked(own,'information','gradeReadings') && <Mark t={t}/>}</small>
+      {readings.map((reading,i)=>{
+        const credits=new Set(sources?.filter(s=>reading.sourceId && s.sourceId===reading.sourceId)
+          .map(s=>s.guide || s.title).filter(Boolean))
+        const origin=[readingOrigin(t,reading),...credits,reading.sourceDate || reading.observedAt?.slice(0,10)]
+        return <p key={i}>{reading.text} <small>{origin.filter(Boolean).join(' · ')}</small></p>
+      })}
+    </div>}
   </li>
 }
 
@@ -151,6 +211,12 @@ export function Detail({ ctx, item, showMap, guide }: { guide:GuideActions; ctx:
     ?? inventory.data?.items.filter(child=>child.parentId===id) ?? related.data?.items ?? []
   const ids = kind === 'ROUTE' ? details.route?.pitchIds ?? [] : []
   const pitches = orderedPitches(ids,children)
+  const pitchOwner=matchingPitch(item,usePitchDirectory(ctx,[item]).data)
+  const readable=pitches.flatMap(p=>p?[p.id]:[])
+  const pitchPaths=readable.length ? [...new Set([item.parentId,id])].flatMap(related=>related?[browsePath('items',
+    new URLSearchParams({related,kind:'PITCH',mode:'FLAT',limit:'5000'}),access)]:[]) : []
+  const sequence=useRead<Map<string,Item>,PageData|Item>(ctx,
+    readable.length?JSON.stringify([readable,pitchPaths]):null,{load:readSequence})
   const accessEntries = view?.access ?? []
   const paths = new Set(accessEntries.map(child => child.id))
   const credits = view?.credits ?? item.provenance?.documents?.map(doc => ({label:doc.title,url:doc.url}))
@@ -167,6 +233,9 @@ export function Detail({ ctx, item, showMap, guide }: { guide:GuideActions; ctx:
       {t('Back to guide map','Voltar ao mapa do guia')}</Button>}
     <div><small>{label(t,kind)}{unlocated(item) && <> · {t('Unlocated','Por localizar')}</>}</small>
       <h2><ObjectIcon kind={item.kind} context="heading" mix={item.details.disciplineMix} lang={ctx.lang}/><GuideName item={item} t={t} /> {difficulty && !details.gradeDerived && <span className="rx-grade">{difficulty}{marked(item,'grade') && <Mark t={t} />}</span>}</h2>
+      {pitchOwner && <button className="rx-pitch-owner" type="button" onClick={()=>navigate('explore',{selected:pitchOwner.owner.id})}>
+        {t('Route','Via')} · <GuideName item={pitchOwner.owner} t={t}/>{pitchOwner.suffix}
+      </button>}
       <Disciplines mix={details.disciplineMix} t={t}/>
       {view && view.counts.climbs > 0 && !isClimb(kind) && <small>{t('Problems','Problemas')} {view.counts.problems} · {t('Routes','Vias')} {view.counts.routes}</small>}
     </div>
@@ -224,7 +293,7 @@ export function Detail({ ctx, item, showMap, guide }: { guide:GuideActions; ctx:
       <h3>{t('Pitch sequence','Sequência de largos')}</h3>
       <ol>{pitches.map((pitch,index) => {
         if (!pitch) return <li key={index}>{t('Pitch unavailable','Largo indisponível')}</li>
-        return <PitchSummary key={pitch.id} ctx={ctx} pitch={pitch}/>
+        return <PitchSummary key={pitch.id+":"+index} ctx={ctx} pitch={pitch} own={sequence.data?.get(pitch.id)} loading={sequence.loading}/>
       })}</ol>
     </section>}
     {details.endsShortMetres != null && <Alert tone="warning" title={t('Approach ends short of the sector','A aproximação termina antes do setor')}

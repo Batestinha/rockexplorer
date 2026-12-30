@@ -153,7 +153,7 @@ export interface Item extends Entry {
   hasChildren?: boolean
   hasProblems?: boolean
   media: Media[]
-  provenance?: { documents?: Array<{ title: string; url?: string; edition?: string }> }
+  provenance?: { sources?: Array<{sourceId:string;guide?:string;title?:string}>; documents?: Array<{ title: string; url?: string; edition?: string }> }
   view?: {
     record?: { information?: Facts['information']; sources?:Array<{sourceId:string;subjectId?:string;guide?:string;title?:string}>; visibility?:string; review?:string; printedLabel?: string; spatial?: { precision?: string; point?: Shape; footprint?: Shape } }
     children: Entry[]
