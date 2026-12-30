@@ -43,6 +43,23 @@ members lists the children's evidence hashes in draft order followed by any exis
 
 On interruption use **rock receipt DELIVERY_SHA256** and compare the current owner revisions. Never resubmit an uncertain outcome. Stop on a hold.
 
+## Creating physical parents when every climb already exists
+
+Use one **rock preview** packet with no staged assets. Choose the exact authorized file, the matching guide and sourceId on the active child contributions, and one existing sector. Read each public child and use the read-only status check above for guideIndexEvidence. Check archived formations too. A matching archived identity requires separate restoration review.
+
+Use the current rockingest.guide-revision.v1 AMEND envelope with fresh request and scope UUIDs and the SHA256 of /library/guide-revision.mjs as importer. Set plan.subject to **physicalParent**. Set sectorId and context on the plan exactly as for a single-sector hierarchy operation, including sector, area and region before revisions. Do not supply destination. Use one fresh stable formation UUID per action, revision 0 and decision enrich. Each matching edit has field physicalParent, the formation assessment SHA256, finding and value. As usual, finding is SHA256 of canonical [assessment,value] and review is SHA256 of the completed plan.
+
+```json
+{"kind":"<CLIFF or BOULDER>","name":"<reviewed formation name>","stage":"<DEVELOPMENT_STARTED or DEVELOPMENT_ADVANCED>","members":[{"id":"<current child uuid>","revision":2,"kind":"<ROUTE or PROBLEM>","name":"<exact current name>","label":"<verified printed mark>","page":"<first 16 file digest characters>-<sheet>","beforeEvidence":"<active guide index claim sha256>","evidence":"<fresh child assessment sha256>"}]}
+```
+
+Use the child's actual current revision. Supply the empty string for a genuinely unnamed record. The assessment for each witness binds the exact source location, mark, stable identity and reviewed physical relationship. Use the existing mark where present. Witness labels do not change records. Order members as reviewed. Include 1–128 distinct direct sector witnesses across the packet, at least one per formation. BOULDER accepts PROBLEM. CLIFF accepts ROUTE or PROBLEM. The file or edition title must uniquely identify the authorized original. This operation never consumes an unrelated climb creation.
+
+Check projection.rows[].physicalParent.record and witnesses. Review the actual ancestry, source, typed identity and unchanged witness list. Publish the identical reviewed packet only after acceptance. The locked owner rechecks identity, name history, aliases, evidence, holds and revisions. It creates only the named formations, with unknown location, no media and no inferred access. Use rock receipt with the delivery digest on uncertainty. Read back the new IDs before doing anything else.
+
+After confirming the parents, refresh revisions and use a **separate hierarchy AMEND** to move the chosen current children, including any required pitches. Use the hierarchy label evidence above only for missing marks. If a move is held, the reviewed parent persists. Do not create a replacement parent or resubmit an uncertain publication.
+
+
 ## Inspect protective history and restore a retired sector
 
 Use the read-only **rock preview** inspect form above. Each status row includes protectionEvents, ordered transitions for stage and presentation corrections, completion, review and draft in the last 128 revisions. Each event has revision, field, origin, receipt and operation. Origin names known services or uses OTHER_SERVICE, USER or UNKNOWN. Missing predecessors cannot establish attribution. The receipt is a service request SHA256 when available. No user identity is returned. Absence of an event does not prove absence of a hold. Check the current flags. An old cached receipt will retain its old schema. Inspect a fresh subset of current identities if necessary.

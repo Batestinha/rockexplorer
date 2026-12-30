@@ -20,7 +20,7 @@ export function packet(bytes){
   assert.deepEqual(p,{contract:'rockingest.guide-revision.v1',request,scope,original,operation,plan,review,edits,guide,sourceId,importer})
   const {job,subject,comparison,sectorId,actions}=plan
   const {context}=plan
-  assert.deepEqual(plan,{job,subject,comparison,sectorId,actions,...(['hierarchy','placeTree'].includes(subject)?{context}:{})})
+  assert.deepEqual(plan,{job,subject,comparison,sectorId,actions,...(['hierarchy','placeTree','physicalParent'].includes(subject)?{context}:{})})
   if(['hierarchy','placeTree'].includes(subject)){
     assert(operation==='AMEND'&&context,'Missing hierarchy scope')
     const d=context.destination
@@ -39,7 +39,7 @@ export function packet(bytes){
   for(const a of actions){
     const {recordId,revision,decision,finding}=a
     assert.deepEqual(a,{recordId,revision,decision,finding})
-    assert(uuid(recordId)&&Number.isSafeInteger(revision)&&(revision>=1||revision===0&&['walkingNetwork','placeTree'].includes(subject)&&operation==='AMEND'&&decision==='enrich')&&hex(finding)&&(subject==='editorialReview'?decision==='accept':operation==='SUPERSEDE'?decision==='merge':['correct','enrich'].includes(decision)))
+    assert(uuid(recordId)&&Number.isSafeInteger(revision)&&(revision>=1||revision===0&&['walkingNetwork','placeTree','physicalParent'].includes(subject)&&operation==='AMEND'&&decision==='enrich')&&hex(finding)&&(subject==='editorialReview'?decision==='accept':operation==='SUPERSEDE'?decision==='merge':['correct','enrich'].includes(decision)))
   }
   return p
 }
@@ -568,6 +568,87 @@ function restore(state,p,value,assessment,placement,core){
 
 export function omitRefresh(changes,p){
   for(const [i,e] of p.edits.entries())if(e.value.mode==='refresh')changes.delete(p.plan.actions[i].recordId)
+}
+
+// A physical parent is a sector amendment. Witnesses are read dependencies,
+// never implicit moves or new child records. Use hierarchy for the later move.
+function physicalParents(graph,p,core){
+  const {sectorId,context,actions}=p.plan
+  const {revision,area,region}=context
+  assert.deepEqual(context,{revision,area,region})
+  assert(p.operation==='AMEND'&&p.plan.subject==='physicalParent')
+  const origin=ancestry(graph,sectorId,context)
+  const normalize=s=>s.normalize('NFKC').trim().toLowerCase()
+  const names=new Set(),used=new Set(),changed=new Map()
+  for(const s of graph.values()){
+    const r=s.record
+    if(!physical(r)||r.parentId!==sectorId)continue
+    // Include archived identities and source names obscured by a correction.
+    names.add(normalize(r.name))
+    for(const c of [...s.contributions,...s.priorEditions??[]]){
+      if(c.fields.parentId===sectorId&&c.fields.name)names.add(normalize(c.fields.name))
+      if(c.key==='guide_index:'+r.id)for(const key of c.claimIds)
+        if(key.startsWith('formation-child:'))used.add(key.slice('formation-child:'.length))
+    }
+  }
+  let count=0
+  for(const [i,a] of actions.entries()){
+    const id=a.recordId,e=p.edits[i],{value,assessment}=e
+    assert(a.decision==='enrich'&&a.revision===0&&!graph.has(id)&&!changed.has(id),'Expected a fresh formation identity')
+    assert.deepEqual(e,{field:'physicalParent',assessment,value,finding:a.finding})
+    assert(hex(assessment)&&assessment!==p.original&&a.finding===digestValue([assessment,value]),'Unbound formation assessment')
+    const {name,kind,stage,members}=value
+    assert.deepEqual(value,{name,kind,stage,members})
+    assert(['CLIFF','BOULDER'].includes(kind)&&['DEVELOPMENT_STARTED','DEVELOPMENT_ADVANCED'].includes(stage),
+      'Use a typed physical formation and supported stage')
+    assert(typeof name==='string'&&name===name.trim()&&normalize(name)&&!/[\p{Cc}\p{Zl}\p{Zp}]/u.test(name),'Invalid formation name')
+    assert(!names.has(normalize(name)),'Formation name already present in sector history')
+    names.add(normalize(name))
+    assert(Array.isArray(members)&&members.length&&(count+=members.length)<=128,'Use 1–128 existing witnesses per packet')
+    const slots=new Set(),claimIds=[assessment,p.original]
+    for(const m of members){
+      const {id:child,revision,kind:type,name:current,label,page,beforeEvidence,evidence}=m
+      assert.deepEqual(m,{id:child,revision,kind:type,name:current,label,page,beforeEvidence,evidence})
+      const r=referenced(graph,{id:child,revision}),state=graph.get(child)
+      assert(!used.has(child),'Repeated or previously witnessed child '+child)
+      used.add(child)
+      available(state)
+      assert(!state.createdByHuman&&!state.confirmations?.length&&!state.priorEditions?.length&&
+        !state.producerMarks?.length&&!state.beforeArchiveStage&&!state.routeHistory&&!r.review&&
+        !['parentId','climb','sources'].some(k=>Object.hasOwn(state.corrections,k)),'Protected child '+child)
+      const c=r.climb
+      assert(type===r.kind&&(type==='PROBLEM'||type==='ROUTE'&&kind==='CLIFF')&&r.name===current&&
+        r.parentId===sectorId&&c?.ownership==='SECTOR'&&!c.rockId&&!c.routeId&&c.sectorId===sectorId&&
+        c.areaId===origin.areaId&&c.regionId===origin.regionId,'Wrong witness type, identity or ancestry '+child)
+      const active=state.contributions.filter(x=>!x.withdrawn),claim=active[0]
+      assert(active.length===1&&claim.key==='guide_index:'+child&&!claim.unverified&&!claim.markedReview&&
+        claim.fields.kind===type&&claim.fields.parentId===sectorId&&digestValue(claim.fields.climb)===digestValue(c)&&
+        claim.fields.sources.length===1&&r.sources.length===1,'Expected one current guide index witness '+child)
+      const source=claim.fields.sources[0]
+      assert(source.kind==='file'&&!source.url&&source.sourceId===p.sourceId&&source.guide===p.guide&&
+        digestValue(claim.fields.sources)===digestValue(r.sources)&&hex(beforeEvidence)&&beforeEvidence!==p.original&&
+        claim.claimIds.includes(beforeEvidence),'Child source or evidence changed '+child)
+      assert(hex(evidence)&&evidence!==p.original&&!claim.claimIds.includes(evidence)&&
+        typeof page==='string'&&page.startsWith(p.original.slice(0,16)+'-')&&page.slice(17).trim()&&page.length<=512,
+        'Bind a fresh witness assessment to an original page')
+      assert(typeof label==='string'&&label===label.trim()&&label.length&&label.length<=24&&
+        !/[\p{Cc}\p{Zl}\p{Zp}]/u.test(label)&&(!r.printedLabel||r.printedLabel===label)&&
+        (!claim.fields.printedLabel||claim.fields.printedLabel===label)&&
+        (!Object.hasOwn(state.corrections,'printedLabel')||r.printedLabel===label),'Protected or invalid printed label')
+      const slot=normalize(label).replace(/[’′]/gu,"'")
+      assert(!slots.has(slot),'Repeated printed label on formation')
+      slots.add(slot)
+      claimIds.push('formation-child:'+child,beforeEvidence,evidence)
+    }
+    const fields={kind,name,stage,parentId:sectorId,description:'',visibility:'PUBLIC',generated:false,
+      spatial:{point:null,footprint:null,precision:'UNKNOWN',horizontalUncertaintyMetres:null,evidenceIds:[]},
+      sectorId:null,sectorIds:[],parkingId:null,segmentIds:[],line:null,media:[],characteristics:[],establishment:[],
+      sources:[{kind:'file',guide:p.guide,title:p.guide,sourceId:p.sourceId,subjectId:id,url:null}],grade:null}
+    const next=core.newSourceRecord(id,{key:'guide_index:'+id,revision:1,withdrawn:false,fields,claimIds})
+    assert(next.record.name===name&&next.record.revision===1&&next.record.parentId===sectorId)
+    changed.set(id,next)
+  }
+  return changed
 }
 
 export function hierarchy(graph,p,core,histories){
@@ -1988,6 +2069,7 @@ export function revise(graph,p,core,histories=new Map()){
     assert(hex(p.plan.context.seal),'Preview the complete tree before signing')
     return projectTree(graph,p,core,histories).changes
   }
+  if(p.plan.subject==='physicalParent')return physicalParents(graph,p,core)
   if(p.plan.subject==='hierarchy')return hierarchy(graph,p,core,histories)
   const changed=new Map(),sector=graph.get(p.plan.sectorId).record
   assert(sector.kind==='SECTOR'&&sector.stage!=='ARCHIVED'&&!sector.obsolete&&sector.visibility==='PUBLIC')
@@ -2239,7 +2321,7 @@ async function run(){
       assert.equal(refs.rowCount,0,'Dependent climb')
     }
     const graph=await store.loadGraph(client),histories=new Map()
-    const repair=p.plan.subject==='hierarchy'
+    const repair=p.plan.subject==='hierarchy',formation=p.plan.subject==='physicalParent'
     const aliases=async()=> (await query(`SELECT alias,record_id FROM climbing.aliases
       WHERE alias=ANY($1::text[]) OR record_id=ANY($1::text[]) ORDER BY alias,record_id`,[ids])).rows
     if(tree){
@@ -2251,6 +2333,8 @@ async function run(){
         histories.get(row.record_id).push(row)
       }
     }
+    const beforeAliasesForFormation=formation?await aliases():[]
+    assert(!beforeAliasesForFormation.length,'Formation identity already aliased')
     let beforeAliases=repair?await aliases():[]
     if(repair){
       const withdrawn=p.plan.actions.flatMap((a,i)=>p.edits[i].value.mode==='restore'?[a.recordId]:[])
@@ -2324,7 +2408,7 @@ async function run(){
       [[...protectedIds]])).rows
     const protectedBefore=reviewing?await ancestors():[]
     assert.equal(protectedBefore.length,protectedIds.size,'Missing review ancestor')
-    if(tree){
+    if(tree||formation){
       ids=[...changes.keys()].sort()
       beforeAliases=await aliases()
       for(const next of changes.values())assert.deepEqual(await store.normalizeAliases(client,next),next,'Alias resolution changed')
@@ -2333,7 +2417,7 @@ async function run(){
     // Refresh actions describe the store's own dependency events. Never
     // manufacture one. The complete result must match the signed projection.
     if(repair)omitRefresh(changes,p)
-    await store.persistGraph(client,{id:actor,decisionId:grant.id},p.request,graph,changes,new Map(),reviewing?'ACCEPT_REVIEW':'EDIT',p.request,spatial||tree)
+    await store.persistGraph(client,{id:actor,decisionId:grant.id},p.request,graph,changes,new Map(),reviewing?'ACCEPT_REVIEW':'EDIT',p.request,spatial||tree||formation)
     if(proofs.length){
       const {ApproachEvidenceLedger}=await import('../services/climbing-api/dist/approach-ledger.js')
       await ApproachEvidenceLedger.markReferenced(client,proofs,p.request)
@@ -2347,7 +2431,7 @@ async function run(){
       await query(`INSERT INTO climbing.review_receipts(record_id,revision,request_id,actor_id,contribution_key,fields)
         VALUES($1,$2,$3,$4,$5,$6::jsonb)`,[id,revision,r.requestId,actor,r.contributionKey,JSON.stringify(r.fields)])
     }
-    if(repair||tree){
+    if(repair||tree||formation){
       assert.deepEqual(await aliases(),beforeAliases,'Unexpected alias change')
       assert.deepEqual([...changes.keys()].sort(),ids,'Unexpected dependent write, include the full closure')
     }

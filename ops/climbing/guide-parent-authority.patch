@@ -1,0 +1,60 @@
+--- a/authorize.py
++++ b/authorize.py
+@@ -124,2 +124,8 @@
+     chapter=packet['original']
++    if packet['plan']['subject']=='physicalParent':
++        check((root/'authorized').read_text().splitlines()==[chapter],'Use one authorized formation source')
++        docs=read(root/'library.json')['documents']
++        matching=[d['id'] for d in docs if d.get('authorized') is True and
++                  packet['guide'] in ((d.get('edition') or {}).get('file'),(d.get('edition') or {}).get('title'))]
++        check(matching==[chapter],'Use a unique authorized file matching the guide on the child claims')
+     if packet['plan']['subject']=='webGallery':
+@@ -137,3 +143,3 @@
+         if a['recordId'] in additions(packet):
+-            check(a['recordId'] not in chart,'Existing walking identity')
++            check(a['recordId'] not in chart,'Existing record identity')
+             continue
+@@ -254,3 +260,3 @@
+ def additions(p):
+-    if p['plan']['subject'] not in ('walkingNetwork','placeTree'):return set()
++    if p['plan']['subject'] not in ('walkingNetwork','placeTree','physicalParent'):return set()
+     return {a['recordId'] for a in p['plan']['actions'] if a['revision']==0 and a['decision']=='enrich'}
+@@ -275,2 +281,20 @@
+     ids={p['plan']['sectorId']} | {a['recordId'] for a in p['plan']['actions']}
++    if p['plan']['subject']=='physicalParent':
++        check(1<=len(p['edits'])<=128 and len(additions(p))==len(p['edits']),'Expected new physical parents')
++        members=[m['id'] for e in p['edits'] for m in e['value']['members']]
++        check(1<=len(members)<=128 and len(set(members))==len(members),'Expected distinct existing witnesses')
++        if not after:
++            fresh=','.join(map(literal,sorted(additions(p))))
++            check(not query("SELECT to_json(EXISTS(SELECT 1 FROM climbing.records WHERE id IN ("+fresh+
++                  ") UNION ALL SELECT 1 FROM climbing.aliases WHERE alias IN ("+fresh+") OR record_id IN ("+fresh+")))"),
++                  'Formation identity collision')
++            ids-=additions(p)
++        records=public_graph(ids|set(members))
++        # Include archived siblings in the same sector. The locked owner independently checks all names.
++        siblings=query("SELECT coalesce(json_agg(jsonb_build_object('state',state)),'[]') FROM (SELECT state FROM climbing.records "
++                       "WHERE state#>>'{record,parentId}'="+literal(p['plan']['sectorId'])+
++                       " AND state#>>'{record,kind}' IN ('CLIFF','BOULDER') LIMIT 4097) s")
++        check(len(siblings)<=4096,'Physical sibling snapshot too large')
++        seen={x['state']['record']['id'] for x in records}
++        return records+[x for x in siblings if x['state']['record']['id'] not in seen]
+     if p['plan']['subject']=='sourceMapSpread':
+@@ -376,3 +400,3 @@
+     check(original['edits'][0].get('field')!='guideGallery','Use receipt lookup and a fresh reviewed request')
+-    check(original['plan']['subject'] not in ('placeTree','hierarchy','editorialReview','placeAccess','topoRevision','routeHistory','webGallery','walkingNetwork','cartography'),'Use receipt lookup and a fresh reviewed request')
++    check(original['plan']['subject'] not in ('physicalParent','placeTree','hierarchy','editorialReview','placeAccess','topoRevision','routeHistory','webGallery','walkingNetwork','cartography'),'Use receipt lookup and a fresh reviewed request')
+     return dict(original,**{k:str(uuid.uuid5(uuid.UUID(original[k]),str(n))) for k in ('scope','request')})
+--- a/project.py
++++ b/project.py
+@@ -17 +17,3 @@
++if any(p.get('plan',{}).get('subject')=='physicalParent' for p in packets):
++    check(len(packets)==1 and not read(Path('assets.json')),'One dedicated physical parent packet without media')
+ if any(p.get('plan',{}).get('subject')=='webGallery' for p in packets):
+--- a/ops/project.mjs
++++ b/ops/project.mjs
+@@ -60,2 +60,4 @@
+         photo:next.record.media.find(m=>m.assetId===p.edits[0].value.asset.assetId),members:p.edits[0].value.members}}:{}),
++      ...(p.plan.subject==='physicalParent'?{physicalParent:{record:next.record,
++        witnesses:p.edits[i].value.members.map(({id,revision,label})=>({id,revision,label,unchanged:true}))}}:{}),
+       ...(p.plan.subject==='routeHistory'?{routeHistory:next.routeHistory}:{}),
