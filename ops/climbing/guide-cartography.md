@@ -105,3 +105,9 @@ Use `rock coverage '{"id":"UUID","geometry":true}'` on containers and `rock reco
 A container may have neither geometry nor extent. It stays in the browse tree. The map can use a descendant as a dashed browsing reference and a box of visible members for framing. Neither supplies a position, boundary, route start or permission. Check markers[].displayAnchor, the selected identity and the screenshot separately. A branch without a positioned member can remain list-only. Check both the current detail and a fresh export with the viewer inspection in TOOLS.md. An older download can still contain an earlier projection.
 
 Use Show on map to frame the branch when the owner supplies openingBounds without a place position. It can show different levels at different screen sizes. Check the zoom and the visible members. A dashed chooser for unlocated items can share a recorded parent point. A parent outline alone never positions a missing item. If the offline manifest returns HTTP 413, inspect a smaller descendant scope and check its actual coverage. A partial export does not verify a larger branch.
+
+## Connected walking packets
+
+Send an ordered array of walkingNetwork AMEND packets to preview a whole network across sectors. Use distinct request and scope UUIDs per packet and write each target once. Put the packet creating or correcting a leg or parking before its consumers. Use the reviewed before revision throughout, including 0 for new records. Set shared true on each cross-sector leg reference. The same parent, source, direction, comparison and continuity checks apply. The preview lists the exact revision bindings under projection.revisionRefresh.walkingDependencies. Review them and the projected records. Publish the identical original input.
+
+Publication commits and verifies one packet at a time. If interrupted, inspect the receipt for each request and reread the owner before preparing any remaining work. Never resubmit the entire batch blindly.

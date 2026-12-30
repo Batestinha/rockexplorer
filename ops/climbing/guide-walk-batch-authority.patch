@@ -1,0 +1,48 @@
+--- a/authorize.py
++++ b/authorize.py
+@@ -395,3 +395,3 @@
+-def snapshot(p,after=False):
++def snapshot(p,after=False,*,planned=frozenset()):
+     if p['plan']['subject']=='topoRevision':return panel_graph(p)
+     ids={p['plan']['sectorId']} | {a['recordId'] for a in p['plan']['actions']}
+@@ -457,3 +457,5 @@
+             ids-=new
++        # Only the offline projector supplies earlier additions. Signing and
++        # readback always require the actual committed dependencies.
+-        return public_graph(ids)
++        return public_graph(ids-planned)
+     ids.update(e['value']['parentId'] for e in p['edits'] if e.get('field')=='parent')
+--- a/project.py
++++ b/project.py
+@@ -127,3 +127,5 @@
+-    check(len(packets)==1 and 1<=len(packets[0]['plan']['actions'])<=128,'One geography amendment at a time')
+-    p=packets[0]
+-    ids=[literal(a['recordId']) for a in p['plan']['actions']]
++    check(len(packets)==1 or all(p.get('operation')=='AMEND' and p.get('plan',{}).get('subject')=='walkingNetwork'
++          for p in packets),'Only walkingNetwork amendments may be grouped across geography packets')
++    check(all(1<=len(p['plan']['actions'])<=128 for p in packets),'Expected 1 to 128 actions per geography packet')
++    ids=[literal(a['recordId']) for p in packets for a in p['plan']['actions']]
++    check(len(ids)==len(set(ids)),'Repeated geography target')
+@@ -132,3 +134,3 @@
+         history.setdefault(row['record_id'],[]).append(row)
+-    proofs=walk_proofs(p)
++    proofs=[key for packet in packets for key in walk_proofs(packet)]
+     if proofs:
+@@ -210,3 +212,7 @@
++from authorize import additions
++planned=set()
+ for packet in ([] if inspect or topo or grade_inspect else packets):
+-    chart={v['state']['record']['id']:v for v in snapshot(packet)}
++    chart={v['state']['record']['id']:v for v in snapshot(packet,planned=planned)}
+     preflight(packet,chart)
++    if packet['plan']['subject']=='walkingNetwork':
++        planned.update(additions(packet))
+--- a/ops/project.mjs
++++ b/ops/project.mjs
+@@ -90,3 +90,6 @@
+   }
++  // Match sequential owner transactions, after capturing every before image.
++  if(!isolate&&documents.length>1&&p.plan.subject==='walkingNetwork')
++    for(const [id,state] of changes)graph.set(id,state)
+   approved.push(payload)
+   }catch(e){
