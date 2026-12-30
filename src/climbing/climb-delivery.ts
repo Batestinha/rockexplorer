@@ -412,7 +412,8 @@ export function validateCurrentClimbDelivery(raw:unknown):RockSuiteClimbDelivery
       }
       }
     }
-    for(const media of r.media)if(media.source?.joinedPages)
+    for(const media of r.media)require(media.source?.role!=='WEB','indexed_web_map_requires_signed_revision');
+    for(const media of r.media)if(media.source?.role!=='WEB'&&media.source?.joinedPages)
       require(media.source.joins?.length===media.source.joinedPages.length-1,'guide_spread_continuity_required');
     if(r.kind==='PARKING'&&r.parkingEstimate)
       require(r.parkingEstimate.evidenceIds.every(id=>evidence.has(id)),'estimated_parking_evidence_required');
@@ -462,7 +463,7 @@ export function validateCurrentClimbDelivery(raw:unknown):RockSuiteClimbDelivery
     }
     // A guide drawing (2.7.1) is this source's own page: its figure names this source and a delivered document version.
     for(const media of r.media)if(media.kind==='GUIDE_DRAWING')
-      require(media.source?.sourceId===delivery.sourceId&&delivery.sources.some(s=>s.sourceDocumentId===media.source?.sourceDocumentId),'guide_drawing_source_binding');
+      require(media.source?.sourceId===delivery.sourceId&&delivery.sources.some(s=>media.source?.role!=='WEB'&&s.sourceDocumentId===media.source?.sourceDocumentId),'guide_drawing_source_binding');
     for(const media of r.media)if(media.kind==='PHOTO'){
       if(media.documentaryPhoto){
         const citation=media.documentaryPhoto;

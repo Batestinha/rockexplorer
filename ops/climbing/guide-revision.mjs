@@ -2867,6 +2867,11 @@ SELECT t.head::integer,t.revision::integer,t.fields,
      (t.operation,m.request->>'operation') IN (('SOURCE_WITHDRAWAL','REPAIR_GUIDE_MAP_SCOPE'),('EDIT','TRANSFER_GUIDE_MAP_SCOPE')))
    OR (t.actor='service:rockexplorer:guide-access-retirement' AND t.operation='SOURCE_WITHDRAWAL'
      AND t.fields=ARRAY['container'] AND t.state#>'{record,container,guideMaps}'=t.prior#>'{record,container,guideMaps}')
+   OR (t.actor='service:rockexplorer:guide-maps' AND t.operation='MEDIA'
+     AND m.request->>'operation'='GUIDE_MAPS' AND m.request->>'planDigest' ~ '^[0-9a-f]{64}$'
+     AND t.decision_id='guide-maps:'||(m.request->>'planDigest')
+     AND t.fields <@ ARRAY['media','container']
+     AND (t.state#>'{record,media}') @> (t.prior#>'{record,media}'))
    OR (t.actor='service:rockingest' AND t.operation='EDIT' AND m.request#>>'{p,plan,subject}'='sourceMapSpread'
      AND m.request#>>'{grant,id}'=t.decision_id AND m.request#>>'{grant,kind}'='SERVICE'
      AND m.request#>>'{grant,manifest}'=m.request_sha256 AND m.request#>>'{p,request}'=t.mutation_id::text)
@@ -2886,7 +2891,8 @@ function replacementPage(state,p,documents,events){
     !state.confirmations?.some(c=>['media','presentation','container','sources'].includes(c.field))&&
     (!r.container||r.container.guideMaps.status==='PRESENT'),'Protected map repair')
   const value=p.edits[0].value
-  assert(Object.keys(value).every(k=>['areaId','areaRevision','sectorRevision','replacePage','adjoin','views','mapId'].includes(k)),
+  const web=value.webMap
+  if(!web)assert(Object.keys(value).every(k=>['areaId','areaRevision','sectorRevision','replacePage','adjoin','views','mapId'].includes(k)),
     'Unexpected map replacement field')
   const prior=r.media.filter(m=>m.kind==='SOURCE_MAP'&&m.source.mapId===ref.source.mapId)
   const page=prior[0]
@@ -2898,19 +2904,26 @@ function replacementPage(state,p,documents,events){
     'Changed legacy page reference')
   const snapshots=state.providerMedia??[]
   const holders=snapshots.filter(s=>s.assetIds.includes(page.id))
-  assert(holders.length===1&&holders[0].provider==='CATALOG'&&holders[0].media.some(m=>isDeepStrictEqual(m,page)),
+  const delivered=web&&!holders.length&&state.contributions.some(c=>!c.withdrawn&&!c.unverified&&!c.markedReview&&
+    c.key==='rocksuite:'+p.sourceId+':'+r.id&&c.fields.media.some(m=>isDeepStrictEqual(m,page))&&
+    c.fields.sources.some(s=>s.kind==='web'&&s.sourceId===p.sourceId&&s.subjectId===web.subjectId))
+  assert(delivered||holders.length===1&&holders[0].provider==='CATALOG'&&holders[0].media.some(m=>isDeepStrictEqual(m,page)),
     'Missing exact provider snapshot')
   assert(!snapshots.some(s=>s.media.some(m=>m.source?.mapId===mapId))&&
     !r.media.some(m=>m.source?.mapId===mapId)&&!adjoin.includes(ref.source.mapId),'Use a fresh replacement group')
-  assert(Array.isArray(documents)&&documents.length<=256&&documents.some(d=>d.active===true&&
-    d.document===page.source.sourceDocumentId&&d.digest===p.original)&&
-    !documents.some(d=>(d.document===page.source.sourceDocumentId)!==(d.digest===p.original))&&
-    r.sources.some(s=>s.sourceId===p.sourceId&&s.kind==='file'&&!s.url&&s.guide===p.guide),
-    'Missing or conflicting active map document')
-  const claims=state.contributions.filter(c=>!c.withdrawn&&c.fields.sources?.some(s=>
-    s.sourceId===p.sourceId&&s.kind==='file'&&!s.url&&s.guide===p.guide&&
-    r.sources.some(current=>isDeepStrictEqual(s,current))))
-  assert(claims.length&&claims.every(c=>!c.markedReview&&!c.unverified),'Missing or unresolved active page citation')
+  if(web){
+    assert(web.order===page.source.order,'Retain the original web map order')
+  }else{
+    assert(Array.isArray(documents)&&documents.length<=256&&documents.some(d=>d.active===true&&
+      d.document===page.source.sourceDocumentId&&d.digest===p.original)&&
+      !documents.some(d=>(d.document===page.source.sourceDocumentId)!==(d.digest===p.original))&&
+      r.sources.some(s=>s.sourceId===p.sourceId&&s.kind==='file'&&!s.url&&s.guide===p.guide),
+      'Missing or conflicting active map document')
+    const claims=state.contributions.filter(c=>!c.withdrawn&&c.fields.sources?.some(s=>
+      s.sourceId===p.sourceId&&s.kind==='file'&&!s.url&&s.guide===p.guide&&
+      r.sources.some(current=>isDeepStrictEqual(s,current))))
+    assert(claims.length&&claims.every(c=>!c.markedReview&&!c.unverified),'Missing or unresolved active page citation')
+  }
   const selected=[page.id,...adjoin.map(id=>r.media.find(m=>m.kind==='SOURCE_MAP'&&m.source.mapId===id)?.id)]
   assert(events?.length&&events.at(-1).revision===r.revision&&events.every(e=>e.head===r.revision&&
     (!e.fields.length||e.automated===true&&selected.every(id=>e.retained.includes(id)))),
@@ -2918,12 +2931,67 @@ function replacementPage(state,p,documents,events){
   assert(![r.presentation?.photoId,r.presentation?.documentId].some(id=>selected.includes(id)),
     'Preserve selected presentation media')
   const used=r.media.concat(snapshots.flatMap(s=>s.media))
-  for(const view of views){
+  for(const view of views??[]){
     assert(!used.some(m=>m.id===view.assetId||m.assetId===view.assetId||m.sha256===view.hash)&&
       !state.suppressedMediaIds?.includes(view.assetId),'Use distinct staged images or explicitly adjoin an existing page')
     assert(view.source.order===page.source.order&&view.source.crop===null,'Retain map order and use full images')
   }
   return page
+}
+
+// A legacy WEB citation may point to a publisher root shared by several
+// captures. The archive proof identifies the page, the explicit subject
+// identifies the place claim. Never use a composite's PDF index as either.
+function webMap(state,p,events,core){
+  const r=state.record,[a]=p.plan.actions
+  const {webMap:selection,areaId,areaRevision,sectorRevision,mapId,replacePage}=p.edits[0].value
+  const {asset,caption,purpose,order,subjectId}=selection
+  assert.deepEqual(selection,{asset,caption,purpose,order,subjectId})
+  const repair=Object.hasOwn(p.edits[0].value,'replacePage')
+  assert.deepEqual(p.edits[0].value,{areaId,areaRevision,sectorRevision,mapId,webMap:selection,...(repair?{replacePage}:{})})
+  assert(uuid(mapId)&&uuid(subjectId)&&a.decision===(repair?'correct':'enrich')&&
+    !state.beforeArchiveStage&&!state.corrections.sources&&!state.corrections.presentation&&
+    !state.confirmations?.some(c=>['media','container','presentation','sources'].includes(c.field))&&
+    state.corrections.container?.guideMaps?.status!=='ABSENT','Protected map or wrong action')
+  const photo=webImage(p,asset,caption,[])
+  const capture=new URL(asset.web.url)
+  const claims=r.sources.filter(s=>s.kind==='web'&&s.sourceId===p.sourceId&&s.subjectId===subjectId&&
+    (s.guide??s.title)===p.guide&&s.url)
+  assert.equal(claims.length,1,'Use one current web source subject and its guide or title')
+  const site=new URL(claims[0].url)
+  assert(site.protocol==='https:'&&!site.username&&!site.password&&!site.search&&!site.hash&&
+    (site.href===capture.href||site.pathname==='/'&&site.host.replace(/^www[.]/,'')===capture.host.replace(/^www[.]/,'')),
+    'Expected the cited archive page or its publisher root')
+  const contributions=state.contributions.filter(c=>!c.withdrawn&&c.fields.sources.some(s=>isDeepStrictEqual(s,claims[0])))
+  assert(contributions.length&&contributions.every(c=>!c.unverified&&!c.markedReview),'Unresolved web source claim')
+  assert(events?.length&&events.at(-1).revision===r.revision&&events.every(e=>e.head===r.revision&&
+    (!e.fields.length||e.automated===true)),'Protected or unresolved web map history')
+  const old=repair?replacementPage(state,p,null,events):null
+  const used=r.media.concat((state.providerMedia??[]).flatMap(s=>s.media))
+  assert(!used.some(m=>m.source?.mapId===mapId||m.id===asset.assetId||m.assetId===asset.assetId||
+    m.sha256===asset.sha256||m.source?.web?.original===asset.web.original)&&
+    !state.suppressedMediaIds?.includes(asset.assetId),'Use a fresh map group and an unassigned web original')
+  const source={role:'WEB',mapId,sourceId:p.sourceId,subjectId,order,purpose,caption,receipt:asset.receipt,web:asset.web}
+  const image={...photo,id:asset.assetId,kind:'SOURCE_MAP',source}
+  const media=old?r.media.map(m=>m.id===old.id?image:m):[...r.media,image]
+  const ids=r.container?.guideMaps.mapIds??[]
+  assert(!ids.includes(mapId)&&(!old||!r.container||ids.includes(old.source.mapId)),'Map association changed')
+  const mapIds=old?ids.map(id=>id===old.source.mapId?mapId:id):[...ids,mapId]
+  const container=r.container&&{...r.container,guideMaps:{status:'PRESENT',mapIds}}
+  const next=core.RecordStateSchema.parse(core.editRecord(state,{expectedRevision:r.revision,mutationId:p.request,
+    patch:{media,...(container?{container}:{})},reset:[]},[image]))
+  const stable=({revision,media,presentation,container,...rest})=>rest
+  assert.deepEqual(stable(next.record),stable(r),'Unexpected web map collateral change')
+  assert.deepEqual(next.record.container,container)
+  assert.deepEqual(next.contributions,state.contributions)
+  assert.deepEqual(next.providerMedia,state.providerMedia)
+  const managed=old&&state.providerMedia?.some(s=>s.assetIds.includes(old.id))
+  assert.deepEqual(new Set(next.suppressedMediaIds),new Set([...(state.suppressedMediaIds??[]),...(managed?[old.id]:[])]))
+  const ordered=list=>[...list].sort((a,b)=>a.id.localeCompare(b.id))
+  assert.deepEqual(ordered(next.record.media),ordered(media))
+  const stableView=({mediaOrder=[],...rest}={})=>({...rest,mediaOrder:mediaOrder.filter(id=>id!==old?.id&&id!==image.id)})
+  assert.deepEqual(stableView(next.record.presentation),stableView(r.presentation),'Preserve other presentation choices')
+  return new Map([[r.id,next]])
 }
 
 function originalMaps(graph,p,core,documents,events){
@@ -2938,6 +3006,7 @@ function originalMaps(graph,p,core,documents,events){
   const state=core.RecordStateSchema.parse(graph.get(a.recordId)),r=available(state)
   assert(!state.createdByHuman&&r.revision===a.revision&&r.id===a.recordId&&
     ({SECTOR:sector.id,AREA:areaId,REGION:area.parentId})[r.kind]===r.id,'Wrong map owner')
+  if(Object.hasOwn(item.value,'webMap'))return webMap(state,p,events,core)
   assert(typeof mapId==='string'&&mapId.trim()&&Array.isArray(views)&&views.length>0&&Array.isArray(adjoin))
   const group=id=>r.media.filter(m=>m.kind==='SOURCE_MAP'&&m.source.mapId===id)
   const replaced=Object.hasOwn(item.value,'replacePage')?replacementPage(state,p,documents,events):null
@@ -3682,7 +3751,7 @@ async function run(){
       assert.equal(rows.length,1,'Missing unique signed photo history')
       histories.set(ids[0],rows[0])
     }
-    if(p.plan.subject==='sourceMapSpread'&&p.edits[0].value.replacePage)
+    if(p.plan.subject==='sourceMapSpread'&&(p.edits[0].value.replacePage||p.edits[0].value.webMap))
       histories.set('mapRepair',(await query(mapRepairSQL,[ids[0]])).rows)
     if(p.plan.subject==='sourceMapSpread')
       histories.set(p.sourceId,(await query(mapDocumentSQL,[p.sourceId])).rows)

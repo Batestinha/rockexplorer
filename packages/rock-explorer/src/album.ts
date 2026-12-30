@@ -130,10 +130,10 @@ export function guideAlbum(item: Item, rows: Item[], failed = new Set<string>())
   for (const [id,m] of [...maps].sort(([,a],[,b])=>(a.source?.order??0)-(b.source?.order??0))) {
     const pages=originals.get(id)
     if (!pages || pages.length<2) { add(m); continue }
-    pages.sort((a,b)=>a.source!.page-b.source!.page)
+    pages.sort((a,b)=>a.source!.page!-b.source!.page!)
     if (m.source?.role!=='FIGURE') { pages.forEach(add); continue }
     const printed=pages.every(p=>p.source!.printedPage!==undefined)
-    add({...m,pages:pages.map(p=>printed ? p.source!.printedPage! : p.source!.page)})
+    add({...m,pages:pages.map(p=>printed ? p.source!.printedPage! : p.source!.page!)})
   }
   const show=(m:Slide)=>m.kind!=='SOURCE_MAP' && !hidden.has(m.sha256!) && !covered.has(m.sha256!)
     && !hidden.has(m.publication?.originalSha256 ?? m.imageView?.originalSha256 ?? '')

@@ -215,7 +215,7 @@ export function evaluateImportPolicy(states:ReadonlyMap<string,RecordState>):Imp
   for(const id of ids){const state=states.get(id)!,record=active.get(id);if(!record||!state.providerMedia?.length)continue;
     const maps:{mapId:string;id:string;sourceId:string;page:number}[]=[];
     for(const media of state.providerMedia.flatMap(snapshot=>snapshot.media))
-      if(media.kind==='SOURCE_MAP'&&media.source&&!maps.some(m=>m.mapId===media.source!.mapId))
+      if(media.kind==='SOURCE_MAP'&&media.source&&media.source.role!=='WEB'&&!maps.some(m=>m.mapId===media.source!.mapId))
         maps.push({mapId:media.source.mapId,id:media.id,sourceId:media.source.sourceId,page:media.source.page});
     if(maps.length>3)note(record,'source_maps_capped',{reason:'cap',kept:maps.slice(0,3).map(m=>m.mapId),dropped:maps.slice(3)});
   }

@@ -140,7 +140,17 @@ export const MediaReferenceSchema=z.object({
       .refine(([x,y,w,h])=>x+w<=1+1e-9&&y+h<=1+1e-9,'A crop stays on its page').nullable(),order:z.number().int().nonnegative().safe(),
     printedPage:z.number().int().positive().optional(),
     joins:z.array(z.object({pages:z.tuple([z.number().int().positive(),z.number().int().positive()]),evidence:z.string().trim().min(1).max(2000),reason:z.string().min(1).max(200)}).strict()).min(1).optional(),
-    joinedPages:z.array(z.number().int().positive()).min(2).optional()}).strict().optional(),
+    joinedPages:z.array(z.number().int().positive()).min(2).optional()}).strict().or(
+    z.object({role:z.literal('WEB'),sourceId:z.string().uuid(),subjectId:z.string().uuid(),mapId:z.string().uuid(),
+      order:z.number().int().nonnegative().safe(),purpose:z.enum(['OVERVIEW','ACCESS_DRAWING','HISTORICAL']),
+      caption:z.string().min(1).max(1800),receipt:z.string().regex(/^[a-f0-9]{64}$/u),
+      web:z.object({url:z.string().url().max(2000).refine(raw=>{
+          if(!URL.canParse(raw))return false;const u=new URL(raw);return u.protocol==='https:'&&!u.username&&!u.password&&!u.search&&!u.hash;
+        }),gallery:z.number().int().positive().safe(),entry:z.number().int().positive().safe(),
+        variant:z.enum(['original','image']),source:z.string().regex(/^[a-f0-9]{64}$/u),
+        index:z.string().regex(/^[a-f0-9]{64}$/u),original:z.string().regex(/^[a-f0-9]{64}$/u),
+        image:z.string().regex(/^[a-f0-9]{64}$/u)}).strict()
+    }).strict()).optional(),
 }).strict();
 
 /** One record shape is used by the editor, viewer, imports and offline storage.
@@ -303,7 +313,7 @@ export const ClimbingRecordSchema=z.object({
     // A guide's drawn topo (user, 2026-11-20): the guide's original illustration of the climbs it lists. It comes from the
     // catalog, names its source page like a source map figure, is read-only and is never a topo or drawing base.
     if(media.kind==='GUIDE_DRAWING'){
-      if(!media.source||!media.problemIds.length||media.presentation||media.publication||media.imageView||media.preparation||(media.provider&&media.provider!=='CATALOG'))
+      if(!media.source||media.source.role==='WEB'||!media.problemIds.length||media.presentation||media.publication||media.imageView||media.preparation||(media.provider&&media.provider!=='CATALOG'))
         issue('A guide drawing comes from the catalog, names its source page and the climbs it shows, and is never a topo base');
       if(!['BOULDER','CLIFF','SECTOR','PROBLEM','ROUTE','PITCH'].includes(record.kind))issue('A guide drawing belongs to a rock, a sector or a climb');
       if(media.source?.role==='PAGE'&&(media.source.crop||media.source.joinedPages||media.source.joins))issue('An original page retains its full image');
@@ -321,20 +331,33 @@ export const ClimbingRecordSchema=z.object({
   }
   for(const group of maps.values()){
     if(!['REGION','AREA','SECTOR'].includes(record.kind))issue('A guide map belongs to a region, area or sector');
-    const pages=group.filter(s=>s.role==='PAGE').map(s=>s.page).sort((a,b)=>a-b);
-    const figures=group.filter(s=>s.role==='FIGURE'),joined=figures[0]?.joinedPages;
+    const [first]=group;
+    if(group.some(s=>s.role==='WEB')){
+      if(group.length!==1||first?.role!=='WEB')issue('A web map has one indexed image and no page or figure');
+      else{
+        const m=record.media[at.get(first)!.index]!;
+        if(m.provider!=='CATALOG'||m.status!=='READY'||m.id!==m.assetId||!m.byteSize||!m.attribution?.trim()||
+          m.sha256!==first.web[first.web.variant]||m.mimeType!=='image/jpeg'||m.publication||m.imageView||m.preparation||
+          m.versionId||!first.caption.trim())issue('Expected the exact ready catalog web map');
+      }
+      continue;
+    }
+    const pdf=group.filter(s=>s.role!=='WEB');
+    const mixed=pdf.some(s=>s.order!==pdf[0]!.order||s.sourceId!==pdf[0]!.sourceId||s.sourceDocumentId!==pdf[0]!.sourceDocumentId);
+    const pages=pdf.filter(s=>s.role==='PAGE').map(s=>s.page).sort((a,b)=>a-b);
+    const figures=pdf.filter(s=>s.role==='FIGURE'),joined=figures[0]?.joinedPages;
     const joins=figures[0]?.joins;
     if(joins&&(!joined||joins.length!==joined.length-1||joins.some((j,i)=>j.pages[0]!==joined[i]||j.pages[1]!==joined[i+1])))
       issue('Each join must document continuity between its two original pages');
     if(!pages.length||figures.length>1||new Set(pages).size!==pages.length||
-      group.some(s=>s.order!==group[0]!.order||s.sourceId!==group[0]!.sourceId||s.sourceDocumentId!==group[0]!.sourceDocumentId)||
+      mixed||
       (joined?JSON.stringify(joined)!==JSON.stringify(pages)||joined.some((p,i)=>i>0&&p!==joined[i-1]!+1):pages.length!==1)||
       (figures.length&&figures[0]!.page!==pages[0])){
       const where=at.get(figures[0]??group[0]!);
       ctx.addIssue({code:'custom',path:where?['media',where.index]:[],message:'A guide figure must identify every consecutive original page exactly once: '+
-        `${where?.id??'?'} (map ${group[0]!.mapId}) pages [${group.filter(s=>s.role==='PAGE').map(s=>s.page).join(',')}]`+
+        `${where?.id??'?'} (map ${group[0]!.mapId}) pages [${pdf.filter(s=>s.role==='PAGE').map(s=>s.page).join(',')}]`+
         (joined?` joined [${joined.join(',')}]`:'')+(figures.length>1?` figures ${figures.length}`:'')+(figures[0]?` figure page ${figures[0].page}`:'')+
-        (group.some(s=>s.order!==group[0]!.order||s.sourceId!==group[0]!.sourceId||s.sourceDocumentId!==group[0]!.sourceDocumentId)?' mixed order or source':'')});
+        (mixed?' mixed order or source':'')});
     }
   }
   if(record.sourceGradeFindings&&!isClimb(record.kind))issue('Only a climb has grade findings');

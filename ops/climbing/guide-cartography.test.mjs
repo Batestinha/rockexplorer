@@ -708,12 +708,13 @@ test('the owner persists, reconciles and reads back the precise decision and wal
           parking:null,segments:[{id:edge,revision:(await visible(edge)).revision}],
           journey:{...journey,start:'GAP',end:'DESTINATION'},destinations:[{id:rock,revision:(await visible(rock)).revision}]},0]]))
         packets.push(make('sourceMapSpread',[[plain,firstMap(plain,2,2),2]],child))
-        const repair=legacyMap()
+        for(const repair of [legacyMap(),webExample()]){
         for(const [key,seed] of [[repair.target,repair.before],[repair.anchor,repair.g.get(repair.anchor)]]){
           await db.query('INSERT INTO climbing.records(id,revision,state) VALUES($1,1,$2)',[key,seed])
           await db.query("INSERT INTO climbing.changes(record_id,revision,state,operation,actor,mutation_id,decision_id) VALUES($1,1,$2,'CREATE','service:rockingest',$3,$4)",[key,seed,uid(),uid()])
         }
         packets.push(repair.packet())
+        }
         const {fixtureTest}=await import('./guide-fixture-test.mjs')
         packets.push(await fixtureTest(db,store,url,region,area))
         packets.push(make('administrative',[[isolated,{kind:'AREA',previous:null,status:'ASSIGNED',
@@ -923,4 +924,68 @@ test('administrative decisions have independent grant, status, catalogue members
   const reset=revise(live,amend({...choice,previous:p.request,status:'UNKNOWN',members:[]},2),core).get(region)
   assert.equal(reset.administrative.status,'UNKNOWN')
   assert.deepEqual(reset.record.spatial,graph.get(region).record.spatial)
+})
+
+function webExample(repair=true){
+  const x=legacyMap(),{value,before,events,target,anchor,g}=x
+  const subjectId=uid(),[claim]=before.contributions
+  claim.fields.sources=[{kind:'web',guide:null,title:'Example',sourceId,subjectId,url:'https://guide.example/'}]
+  claim.key='rocksuite:'+sourceId+':'+target
+  claim.fields.media=repair?before.record.media:[]
+  if(!repair){
+    delete value.replacePage
+    delete claim.fields.container
+  }
+  delete before.providerMedia
+  before.record={...core.resolveRecordState(before),revision:1}
+  delete value.adjoin
+  delete value.views
+  const h=sha(uid()),item={sha256:h,assetId:[h.slice(0,8),h.slice(8,12),'5'+h.slice(13,16),'a'+h.slice(17,20),h.slice(20,32)].join('-'),
+    width:200,height:100,byteSize:322,mimeType:'image/jpeg'}
+  const web={url:'https://www.guide.example/plate',gallery:1,entry:3,index:sha('archive'),source:sha('guide'),
+    variant:'original',original:h,image:sha('rendition')}
+  const asset={...item,web,receipt:digest({schemaVersion:1,contract:'rocksuite.photo-asset.receipt.v1',...item})}
+  value.webMap={subjectId,caption:'Archive example',asset,purpose:'HISTORICAL',order:0}
+  const create=()=>{
+    const p=make('sourceMapSpread',[[target,value]],anchor)
+    if(!repair){
+      p.plan.actions[0].decision='enrich'
+      p.review=digest(p.plan)
+    }
+    return packet(Buffer.from(JSON.stringify(p)))
+  }
+  return {...x,packet:create,apply:()=>revise(g,create(),core,new Map([['mapRepair',events]])).get(target)}
+}
+for(const repair of [false,true])test('one direct web original, explicit context and role, repair '+repair,()=>{
+  const {before,apply,value}=webExample(repair),old=structuredClone(before)
+  const next=apply(),[m]=next.record.media
+  assert.deepEqual(before,old)
+  assert.deepEqual(next.contributions,before.contributions)
+  if(repair)assert.deepEqual(next.record.container.guideMaps.mapIds,[value.mapId])
+  assert.equal(next.record.media.length,1)
+  assert.equal(m.kind,'SOURCE_MAP')
+  assert.equal(m.source.role,'WEB')
+  assert.equal(m.source.purpose,'HISTORICAL')
+  assert.equal(m.sha256,value.webMap.asset.web.original)
+  assert.deepEqual(m.source.web,value.webMap.asset.web)
+  assert(!('page' in m.source||'sourceDocumentId' in m.source||m.attribution.includes('PDF')))
+  assert.throws(()=>core.editRecord(before,{expectedRevision:1,mutationId:uid(),patch:{media:[m]},reset:[]}),/archive receipt/)
+  assert.throws(()=>core.RecordStateSchema.parse({...next,record:{...next.record,media:[{...m,source:{...m.source,page:1}}]}}))
+})
+test('web map requires exact archive, source, receipt, scope, ancestry and intact history',()=>{
+  for(const mutate of [
+    x=>x.value.webMap.asset.web.source=sha('other'), x=>x.value.webMap.asset.web.url='https://other.example/plate',
+    x=>x.value.webMap.asset.web.variant='image', x=>x.value.webMap.asset.receipt=sha('wrong'),
+    x=>x.value.webMap.asset.web.gallery=0,x=>x.value.webMap.subjectId=uid(),x=>x.value.webMap.order++,
+    x=>x.value.webMap.purpose='SAFE',x=>x.value.replacePage.hash=sha('wrong'),x=>x.value.views=[],
+    x=>x.value.areaRevision++,x=>x.value.sectorRevision++,x=>x.before.createdByHuman=true,
+    x=>x.before.contributions[0].withdrawn=true,x=>x.events[0].fields=['media'],x=>x.events.length=0,
+    x=>x.g.get(x.anchor).reviewHold={},x=>x.before.reviewHold={},x=>x.value.mapId=x.value.replacePage.source.mapId
+  ]){
+    const x=webExample()
+    mutate(x)
+    const snapshot=structuredClone(x.g)
+    assert.throws(x.apply,undefined,String(mutate))
+    assert.deepEqual(x.g,snapshot)
+  }
 })

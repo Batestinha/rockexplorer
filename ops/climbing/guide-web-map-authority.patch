@@ -1,0 +1,48 @@
+--- a/authorize.py
++++ b/authorize.py
+@@ -310,3 +310,4 @@
+         check(packet['plan']['subject']=='sourceMapSpread','Use the dedicated sourceMapSpread subject')
+-    if packet['plan']['subject']=='sourceMapSpread':
++    web_map=packet['plan']['subject']=='sourceMapSpread' and 'webMap' in packet['edits'][0]['value']
++    if packet['plan']['subject']=='sourceMapSpread' and not web_map:
+         owner=chart[packet['plan']['actions'][0]['recordId']]['state']['record']
+@@ -334,6 +335,10 @@
+         grade_capture(root, chapter, packet['edits'])
+-    if packet['plan']['subject']=='webGallery':
++    if web_map or packet['plan']['subject']=='webGallery':
+         from ops.web_gallery import check_asset
+         check((root/'authorized').read_text().splitlines()==[chapter],'One web capture only')
+-        asset=packet['edits'][0]['value']['asset']
++        selection=packet['edits'][0]['value']
++        asset=(selection['webMap'] if web_map else selection)['asset']
++        if web_map:
++            check(len(packet['edits'])==1 and len(read(Path('plans.json'))['packets'])==1 and
++                  read(Path('assets.json'))=={asset['sha256']:asset},'Use one exact indexed web map deposit')
+         check_asset(Path(read(root/'source-paths.json')[chapter]),root,chapter,asset,read(Path('assets.json')))
+@@ -386,3 +391,3 @@
+             continue
+-        photos={'sourcePhoto':lambda:[e['value']],'sourceMapSpread':lambda:e['value']['views']}
++        photos={'sourcePhoto':lambda:[e['value']],'sourceMapSpread':lambda:[] if web_map else e['value']['views']}
+         for value in photos.get(e.get('field'),lambda:[])():
+@@ -633,2 +638,4 @@
+           'Check the grade receipt and refresh source inspection')
++    check(original['plan']['subject']!='sourceMapSpread' or 'webMap' not in original['edits'][0]['value'],
++          'Reconcile the archived map ticket and receipt before a fresh reviewed operation')
+     check(original['edits'][0].get('field')!='guideGallery','Use receipt lookup and a fresh reviewed request')
+@@ -758,2 +765,9 @@
+             done[-1]['mapViews']=views
++            if 'webMap' in e['value']:
++                v=e['value']['webMap']
++                asset=v['asset']
++                check(len(views)==1 and views[0]['source']['web']==asset['web'] and
++                      views[0]['source']['purpose']==v['purpose'] and views[0]['hash']==asset['sha256'] and
++                      views[0]['assetId']==asset['assetId'] and digest(after[rid])==projected[rid]['afterRecord'],
++                      'Web map archive or record readback drift')
+             if 'replacePage' in e['value']:
+--- a/project.py
++++ b/project.py
+@@ -233,3 +233,3 @@
+     history[source]=query("SELECT coalesce(json_agg(g),'[]') FROM ("+sql.replace('$1',literal(source))+") g")
+-    if not map_inspect and 'replacePage' in p['edits'][0]['value']:
++    if not map_inspect and {'replacePage','webMap'}.intersection(p['edits'][0]['value']):
+         target=literal(p['plan']['actions'][0]['recordId'])

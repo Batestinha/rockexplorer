@@ -7,12 +7,12 @@ import {useExplorerLanguage} from './ExplorerProvider.js';
 
 /** A guide's own map of a place (SOURCE_MAP media), as one card: the cropped figure, or the
  * page when the map fills it, with the full printed page one click away (user, 2026-11-10). */
-export type SourceMapView={mapId:string;pageNumber:number;order:number;citation:string;
+export type SourceMapView={mapId:string;pageNumber:number|null;order:number;citation:string;
   /** The image shown: the figure when the map was cropped, otherwise the page. */
   shownUrl:string|undefined;
   /** The whole printed page, opened by "Full page". */
   pageUrl:string|undefined;
-  originals:{number:number;url:string|undefined}[];
+  originals:{number:number|null;url:string|undefined}[];
   cropped:boolean};
 
 type SourceMapReference=Pick<ClimbingRecord['media'][number],'id'|'kind'|'attribution'|'source'>;
@@ -25,16 +25,17 @@ export function sourceMapViews<T extends SourceMapReference>(media:readonly T[],
   for(const reference of media){
     if(reference.kind!=='SOURCE_MAP'||!reference.source)continue;
     const entry=maps.get(reference.source.mapId)??{pages:[]};
-    if(reference.source.role==='PAGE')entry.pages.push(reference);else entry.figure??=reference;
+    if(reference.source.role!=='FIGURE')entry.pages.push(reference);else entry.figure??=reference;
     maps.set(reference.source.mapId,entry);
   }
-  return [...maps.values()].flatMap(({pages,figure})=>{
-    pages.sort((a,b)=>a.source!.page-b.source!.page);const page=pages[0];
-    if(figure?.source?.joinedPages&&JSON.stringify(figure.source.joinedPages)!==JSON.stringify(pages.map(p=>p.source!.page)))return [];
+  const numberOf=(m:T)=>m.source?.role==='WEB'?null:m.source?.page??null;
+  return [...maps.values()].flatMap<SourceMapView>(({pages,figure})=>{
+    pages.sort((a,b)=>(numberOf(a)??0)-(numberOf(b)??0));const page=pages[0];
+    if(figure?.source?.role!=='WEB'&&figure?.source?.joinedPages&&JSON.stringify(figure.source.joinedPages)!==JSON.stringify(pages.map(numberOf)))return [];
     if(!page?.source)return [];
     const pageUrl=url(page),figureUrl=figure?url(figure):undefined;
-    return [{mapId:page.source.mapId,pageNumber:page.source.page,order:page.source.order,citation:page.attribution??'',
-      shownUrl:figureUrl??pageUrl,pageUrl,originals:pages.map(p=>({number:p.source!.printedPage??p.source!.page,url:url(p)})),cropped:Boolean(figure)}];
+    return [{mapId:page.source.mapId,pageNumber:numberOf(page),order:page.source.order,citation:page.attribution??'',
+      shownUrl:figureUrl??pageUrl,pageUrl,originals:pages.map(p=>({number:p.source?.role==='WEB'?null:p.source?.printedPage??numberOf(p),url:url(p)})),cropped:Boolean(figure)}];
   }).sort((a,b)=>a.order-b.order||a.mapId.localeCompare(b.mapId));
 }
 

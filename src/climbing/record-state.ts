@@ -259,8 +259,8 @@ function verified(state:RecordState,active:readonly Contribution[],record:Record
 let sketchParkingEstimates=false;
 export function setSketchParkingEstimates(enabled:boolean){sketchParkingEstimates=enabled;}
 /** A guide-map page's identity (2.8.9): its map, printed page and role (PAGE or FIGURE). Undefined for any other media. */
-export function guideMapPage(media:{kind:string;source?:{mapId:string;page:number;role:string}|null|undefined}){
-  return media.kind==='SOURCE_MAP'&&media.source?media.source.mapId+'\0'+media.source.page+'\0'+media.source.role:undefined;
+export function guideMapPage(media:{kind:string;source?:{mapId:string;page?:number;role:string}|null|undefined}){
+  return media.kind==='SOURCE_MAP'&&media.source?media.source.mapId+'\0'+(media.source.page??'')+'\0'+media.source.role:undefined;
 }
 const sourceOwnedMedia=(media:ClimbingRecord['media'][number])=>media.kind==='GUIDE_DRAWING'||Boolean(media.documentaryPhoto);
 /** Receipt-only assessment work cannot be originated by a generic source
@@ -754,9 +754,9 @@ export function editRecord(state:RecordState,input:Edit,verifiedMedia:readonly C
     }
   }
   const protectedMedia=(media:ClimbingRecord['media'][number])=>{const {visibility:_,...content}=media;return canonicalValue(content);};
-  for(const media of edit.patch.media??[])if(media.publication&&
+  for(const media of edit.patch.media??[])if((media.publication||media.source?.role==='WEB')&&
     ![...shown.media,...verifiedMedia].some(previous=>protectedMedia(previous)===protectedMedia(media)))
-    throw new CoreConflict('DELIVERY_CONFLICT','Published topos require a verified media-provider proof');
+    throw new CoreConflict('DELIVERY_CONFLICT',media.source?.role==='WEB'?'An indexed map requires an authorized archive receipt':'Published topos require a verified media-provider proof');
   // A guide drawing is the guide's original (user 2026-11-20, "read-only, never editable"): people may hide one, never
   // add, change or remove it. Only its producer's delivery does.
   const drawings=(media:readonly ClimbingRecord['media'][number][])=>canonicalValue(media.filter(m=>m.kind==='GUIDE_DRAWING').map(protectedMedia).sort());

@@ -481,3 +481,7 @@
 .rx-pitch-owner:hover { text-decoration:underline }
 .rx-pitch-readings { margin:2px 0 8px; padding-inline-start:10px; border-inline-start:2px solid currentColor }
 .rx-pitch-readings p { white-space:pre-wrap }
+
+.rx-ink-select.rx-map-select { display:grid; grid-template-columns:minmax(0,1fr); margin:0 0 6px }
+.rx-ink-select.rx-map-select select { width:100%; max-width:100%; box-sizing:border-box }
+.rx-map-caption,.rx-caption + small,.rx-lightbox + small { display:block; white-space:normal; overflow-wrap:anywhere }

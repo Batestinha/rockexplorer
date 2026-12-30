@@ -65,3 +65,27 @@ Check the receipt's webGallery members and each photo attribution. Read back the
 Use a trimmed public caption. Attribution includes it, the guide, the captured URL, gallery, entry and variant. The complete binding also retains the source and index digests and both media digests. PDF sourcePhoto and PDF panel inputs cannot substitute for a web capture.
 
 Inspect `rock preview` rows for webGallery.asset, photo, members and resulting revisions. Only after your review use `rock publish` with the identical body. Inspect `rock receipt DELIVERY_SHA256`, current records, exact `rock photo UUID SHA256` bytes and Explorer. Stop on uncertainty. A stage or preview does not publish a record.
+
+## Indexed web maps for a region, area or sector
+
+Use the gallery inspection and stage-web deposit in steps 1–3 above. The source digest belongs to the authorized archive page JSON. Choose `original` for the immutable archived JPEG, or explicitly choose `image` for the separately indexed rendition. Both hashes remain visible. Neither the old composite document nor a printed page number identifies a web entry.
+
+Read the target and its sector and area with `rock record`. The sector must belong to this area. A region must own this area. Pick the target's active web citation with the matching page URL or publisher root. Use its sourceId, subjectId and guide (title if guide is null). A shared publisher root is only evidence of the publisher. You decide the exact page, image, meaning and placement.
+
+Use the AMEND envelope above with one packet, one staged run, one action and one edit. Use current revisions and the active importer digest. The following notation names JSON fields.
+
+```js
+webMap = {asset,subjectId,order,caption,purpose}
+value = {areaId,areaRevision,sectorRevision,mapId,webMap}
+edit = {field:"sourceMapSpread",assessment,value,finding:hash([assessment,value])}
+action = {recordId,revision,decision:"enrich",finding:edit.finding}
+plan = {job,subject:"sourceMapSpread",comparison,sectorId,actions:[action]}
+```
+
+Choose a fresh mapId UUID, nonnegative order, explicit caption and purpose `OVERVIEW`, `ACCESS_DRAWING` or `HISTORICAL`. Set asset to the entire stage-web receipt entry. Supply neither views nor adjoin. No web map supplies navigation, permissions, safety or current access. Historical references are labelled in compact and expanded views.
+
+For a **replacement**, set decision to `correct` and add `value.replacePage = {id,assetId,revision,hash,source}` before computing finding and review. Copy the complete current source object and use the exact media revision and sha256 as hash. Keep the existing order and use a new mapId. Only a sole public PAGE backed by the same active web contribution or exact provider snapshot can be retired. The old bytes and original evidence stay in history. Other cards and other records retain their own associations. Make each reviewed context a separate operation and refresh ancestry between decisions. Human corrections, holds, unavailable evidence and stale associations stop the operation.
+
+Run `rock preview` with `{"packets":[packet],"staged":[run]}`. Inspect projection.rows[0].mapViews, replacedPage when supplied, and the complete projected hash. Expect one SOURCE_MAP with source.role WEB, purpose, caption, subjectId, receipt and source.web containing source, index, url, gallery, entry, variant, original and image. No PDF fields are added. Publish only the identical reviewed input through the usual signed operation. If interrupted, inspect the existing ticket and receipt first. Do not retry an uncertain publication.
+
+Compare the receipt and fresh owner record. Check one current group, its exact digest and all unrelated references. Allow the public snapshot to refresh. Check Original guide map, the Map view selector when multiple views exist, attribution and exact image in both app entries and a refreshed saved copy. Recheck older downloads separately.

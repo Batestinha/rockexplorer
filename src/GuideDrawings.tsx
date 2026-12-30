@@ -14,7 +14,7 @@ export function guideDrawingViews(media:readonly Media[],covered:ReadonlySet<str
   const groups=new Map<string,{figure?:Media;page?:Media}>();
   for(const m of media){
     if(m.kind!=='GUIDE_DRAWING'||m.status==='ARCHIVED'||!m.sha256)continue;
-    const key=m.source?`${m.source.sourceDocumentId}:${m.source.mapId}`:m.id,group=groups.get(key)??{};
+    const key=m.source&&m.source.role!=='WEB'?`${m.source.sourceDocumentId}:${m.source.mapId}`:m.id,group=groups.get(key)??{};
     if(m.source?.role==='FIGURE')group.figure??=m;else group.page??=m;groups.set(key,group);
   }
   return [...groups].flatMap(([key,{figure,page}])=>{
@@ -31,7 +31,7 @@ export function GuideDrawings({views,imageUrl,problems,sources,onClimb}:{views:r
   if(!views.length)return null;
   return <div className="rockexplorer-guide-drawings">{views.map(view=>{
     const source=view.shown.source,title=sources.find(s=>s.sourceId===source?.sourceId)?.title,
-      page=source?(source.printedPage??source.page):undefined;
+      page=source&&source.role!=='WEB'?(source.printedPage??source.page):undefined;
     const caption=[t('Guide drawing'),[title,page!==undefined?t('p. {page}',{page}):undefined].filter(Boolean).join(', ')].filter(Boolean).join(' · ');
     const rows=view.climbIds.flatMap(id=>problems.find(p=>p.id===id)??[]);
     const original=view.page?<TopoViewer url={imageUrl(view.page)} alt={`${caption} · ${t('Original page')}`}/>:undefined;

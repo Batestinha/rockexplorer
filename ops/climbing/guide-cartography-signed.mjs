@@ -38,7 +38,7 @@ export async function signedCartography(db,store,url,packets){
       const proof=fixture?Object.fromEntries(p.edits.map(e=>[e.value.id,e.value])):plan.subject==='sourceMapSpread'
         ? {[p.sourceId]:(await db.query(mapDocumentSQL,[p.sourceId])).rows} : {[id]:history}
       const v=p.edits[0].value
-      if(v.replacePage)proof.mapRepair=(await db.query(mapRepairSQL,[id])).rows
+      if(v.replacePage||v.webMap)proof.mapRepair=(await db.query(mapRepairSQL,[id])).rows
       if(plan.subject==='placeTree'){
         const ids=before.map(s=>s.record.id)
         for(const sql of [treeSQL,treePhotoSQL])for(const event of (await db.query(sql,[ids])).rows)
@@ -118,13 +118,18 @@ export async function signedCartography(db,store,url,packets){
         continue
       }
       if(plan.subject==='sourceMapSpread'){
-        const views=p.edits[0].value.views
+        const views=v.webMap?row.mapViews.map(m=>({...m,byteSize:v.webMap.asset.byteSize})):v.views
+        if(v.webMap){
+          const {asset,subjectId,purpose,order,caption}=v.webMap
+          assert.deepEqual(row.mapViews,[{assetId:asset.assetId,hash:asset.sha256,source:{role:'WEB',sourceId:p.sourceId,
+            subjectId,purpose,order,caption,mapId:v.mapId,receipt:asset.receipt,web:asset.web}}])
+        }
         if(v.replacePage){
           const old=before.find(s=>s.record.id===id)
           assert.deepEqual(row.replacedPage,v.replacePage)
           assert.deepEqual(stored.providerMedia,old.providerMedia)
           assert.deepEqual(stored.contributions,old.contributions)
-          assert.deepEqual(stored.suppressedMediaIds,[v.replacePage.id])
+          assert.deepEqual(stored.suppressedMediaIds,v.webMap?undefined:[v.replacePage.id])
           assert.deepEqual(stored.record.container.guideMaps.mapIds,[v.mapId])
           // Service epochs may reuse the last complete audience snapshot
           // until normal warming. Never accept a partially updated card.
@@ -154,6 +159,7 @@ export async function signedCartography(db,store,url,packets){
           assert.deepEqual(await snapshot(),after)
           const history=await db.query('SELECT state FROM climbing.changes WHERE record_id=$1 ORDER BY revision',[id])
           assert.deepEqual(history.rows.map(r=>r.state),[old,stored])
+          if(v.webMap)console.log('PASS signed indexed web map and exact archived asset replay')
           console.log('PASS signed provider map replacement, replay, independent journal, online and saved projections')
         }
         assert.deepEqual(row.mapViews,views.map(({assetId,hash,source})=>({assetId,hash,source})))

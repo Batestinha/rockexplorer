@@ -12,6 +12,21 @@ import { grade, isClimb, label, marked, useRead, type Entry, type Item, type Pag
 import { climbNotes, legendPath, type Note } from './legend'
 import { markedView, guideKey, pairedOriginal, fullFrames, originalFallback, printedPhoto, printedMembers, printedNumber, guideAlbum, guidePlace, placeMapViews, photos, photoPanels, splitPhoto, preferPanels, linkedSheet, coversNumbering, sameNumbering, type Slide, type Sheet } from './album'
 
+function webCaption(image:Slide,t:Context['t']){
+  const source=image.source
+  if(source?.role!=='WEB'||!source.web)return
+  const purpose=source.purpose==='HISTORICAL'?t('Historical reference','Referência histórica'):
+    source.purpose==='ACCESS_DRAWING'?t('Access illustration','Ilustração de acesso'):t('Geographic overview','Enquadramento geográfico')
+  const {gallery,entry,variant}=source.web
+  return [purpose,t('Gallery','Galeria')+' '+gallery,t('Entry','Entrada')+' '+entry,
+    variant==='original'?t('Original','Original'):t('Indexed JPEG','JPEG indexado')].join(' · ')
+}
+
+function mapNotice(image:Slide,t:Context['t']){
+  if(image.source?.role==='WEB')return t('Archive image. Current access and safety are unverified.','Imagem de arquivo. Acesso atual e segurança por verificar.')
+  return t('Guide illustration. Paths shown here may be unverified.','Ilustração do guia. Os caminhos assinalados podem estar por verificar.')
+}
+
 function inspect(img: HTMLImageElement, image: Slide): Sheet {
   const width=img.naturalWidth, height=img.naturalHeight
   const scale=Math.min(1,600/Math.max(width,height))
@@ -114,8 +129,10 @@ export function PlaceMaps({ctx,item}:{ctx:Context;item:Item}) {
   const image=index===undefined?undefined:views[index]
   function caption(m:Slide) {
     const s=m.source
+    const web=webCaption(m,t)
+    if(web)return web
     const figure=s?.role==='FIGURE'||m.pages
-    const role=figure?t('Figure','Figura'):s?.role==='PAGE'?t('Full page','Página inteira'):t('Guide map','Mapa do guia')
+    const role=s?.joinedPages?t('Joined figure','Figura unida'):figure?t('Figure','Figura'):s?.role==='PAGE'?t('Full page','Página inteira'):t('Guide map','Mapa do guia')
     const pages=s?.joinedPages ?? (m.pages ? undefined : s ? [s.page] : undefined)
     return [role,pages && 'PDF '+pages.join('–'),
       m.pages && !s?.joinedPages ? t('Pages','Páginas')+' '+m.pages.join('–')
@@ -128,18 +145,19 @@ export function PlaceMaps({ctx,item}:{ctx:Context;item:Item}) {
         <Button flat icon={zoom?<ZoomOut/>:<ZoomIn/>} aria-label={zoom?t('Fit','Ajustar'):t('Zoom','Ampliar')} onClick={()=>setZoom(!zoom)} />
         <Button onClick={()=>select()}>{t('Close','Fechar')}</Button>
       </>}>
-      {views.length>1 ? <label className="rx-ink-select">{t('Map view','Vista do mapa')}
+      {views.length>1 ? <label className="rx-ink-select rx-map-select">{t('Map view','Vista do mapa')}
         <select value={index} onChange={e=>select(Number(e.target.value))}>
           {views.map((view,i)=><option key={view.id} value={i}>{i+1} / {views.length} · {caption(view)}</option>)}
         </select>
-      </label> : <strong>{caption(image)}</strong>}
+      </label> : null}
+      <strong className="rx-map-caption" aria-live="polite">{caption(image)}</strong>
       {failed ? <div role="alert">{t('Image unavailable','Imagem indisponível')}
         <Button onClick={()=>select(index)}>{t('Retry','Repetir')}</Button></div>
         : <div key={image.id} className="rx-lightbox" data-zoom={zoom} tabIndex={0}>
           <img alt={caption(image)+' · '+item.name} src={'/api/v1/explorer/media/'+image.sha256} onError={()=>setFailed(true)}/>
         </div>}
       {image.attribution && <small>{image.attribution}</small>}
-      <p className="rx-dim">{t('Guide illustration. Paths shown here may be unverified.','Ilustração do guia. Os caminhos assinalados podem estar por verificar.')}</p>
+      <p className="rx-dim">{mapNotice(image,t)}</p>
     </DialogPanel>}
   </div>
 }
@@ -345,7 +363,7 @@ function Photo({ctx,item,rows,guide,album,current,index,stack,setPosition,siblin
   const kind = image.documentaryPhoto ? t('Documentary photo','Fotografia documental') : image.frame || image.beforeCleanup ? t('Guide reference','Referência do guia') : original ? originalLabel : image.id==='guide-plate:'+image.sha256 ? t('Marked illustration','Ilustração marcada') : printed ? t('Guide photo','Foto do guia') : label(t, image.kind)
   const references=guideKey(item,image,rows)
   const mapLinks=image.kind==='SOURCE_MAP' && <>
-    <p className="rx-dim">{t('Guide illustration. Paths shown here may be unverified.','Ilustração do guia. Os caminhos assinalados podem estar por verificar.')}</p>
+    <p className="rx-dim">{mapNotice(image,t)}</p>
     {references.length>0 && <nav className="rx-map-key" aria-label={t('Boulders on this map','Blocos neste mapa')}>
     {references.map(ref=><Button flat size="small" key={ref.id} title={ref.name} aria-label={ref.name}
       onClick={()=>{setLarge(false);if(!guide?.jump.current?.(ref.id))ctx.navigate('explore',{selected:ref.id,search:null,guideMap:item.id+'/'+image.sha256})}}>{ref.number}</Button>)}
@@ -364,7 +382,7 @@ function Photo({ctx,item,rows,guide,album,current,index,stack,setPosition,siblin
     <button className="rx-original" type="button" aria-label={t('Open photo','Abrir foto')+' · '+item.name} onClick={()=>setLarge(true)}>{photo}</button>
     <figcaption>
       <div className="rx-caption">{!versions && <strong>{kind}</strong>}
-        {image.pages ? <span>{t('Pages','Páginas')} {image.pages.join('–')}</span> : image.source && <span>{t('Page','Página')} {image.source.printedPage ?? image.source.page}</span>}
+        {image.source?.role==='WEB'? <span>{webCaption(image,t)}</span> : image.pages ? <span>{t('Pages','Páginas')} {image.pages.join('–')}</span> : image.source && <span>{t('Page','Página')} {image.source.printedPage ?? image.source.page}</span>}
         {pager}{!large && versions}{!large && adjustment}
         <Button flat icon={<Expand />} aria-label={t('Enlarge','Ampliar')} onClick={() => setLarge(true)} />
       </div>

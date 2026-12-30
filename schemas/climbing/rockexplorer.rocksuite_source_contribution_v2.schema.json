@@ -4063,136 +4063,251 @@
                       "additionalProperties": false
                     },
                     "source": {
-                      "type": "object",
-                      "properties": {
-                        "sourceId": {
-                          "type": "string",
-                          "format": "uuid"
-                        },
-                        "sourceDocumentId": {
-                          "type": "string",
-                          "format": "uuid"
-                        },
-                        "mapId": {
-                          "type": "string",
-                          "minLength": 1,
-                          "maxLength": 512,
-                          "pattern": "^[^\\s\\x00-\\x1f\\x7f]+$"
-                        },
-                        "page": {
-                          "type": "integer",
-                          "exclusiveMinimum": 0,
-                          "maximum": 100000
-                        },
-                        "role": {
-                          "type": "string",
-                          "enum": [
-                            "FIGURE",
-                            "PAGE"
-                          ]
-                        },
-                        "crop": {
-                          "anyOf": [
-                            {
-                              "type": "array",
-                              "minItems": 4,
-                              "maxItems": 4,
-                              "items": [
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "sourceId": {
+                              "type": "string",
+                              "format": "uuid"
+                            },
+                            "sourceDocumentId": {
+                              "type": "string",
+                              "format": "uuid"
+                            },
+                            "mapId": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 512,
+                              "pattern": "^[^\\s\\x00-\\x1f\\x7f]+$"
+                            },
+                            "page": {
+                              "type": "integer",
+                              "exclusiveMinimum": 0,
+                              "maximum": 100000
+                            },
+                            "role": {
+                              "type": "string",
+                              "enum": [
+                                "FIGURE",
+                                "PAGE"
+                              ]
+                            },
+                            "crop": {
+                              "anyOf": [
                                 {
-                                  "type": "number",
-                                  "minimum": 0,
-                                  "maximum": 1
+                                  "type": "array",
+                                  "minItems": 4,
+                                  "maxItems": 4,
+                                  "items": [
+                                    {
+                                      "type": "number",
+                                      "minimum": 0,
+                                      "maximum": 1
+                                    },
+                                    {
+                                      "type": "number",
+                                      "minimum": 0,
+                                      "maximum": 1
+                                    },
+                                    {
+                                      "type": "number",
+                                      "exclusiveMinimum": 0,
+                                      "maximum": 1
+                                    },
+                                    {
+                                      "type": "number",
+                                      "exclusiveMinimum": 0,
+                                      "maximum": 1
+                                    }
+                                  ]
                                 },
                                 {
-                                  "type": "number",
-                                  "minimum": 0,
-                                  "maximum": 1
-                                },
-                                {
-                                  "type": "number",
-                                  "exclusiveMinimum": 0,
-                                  "maximum": 1
-                                },
-                                {
-                                  "type": "number",
-                                  "exclusiveMinimum": 0,
-                                  "maximum": 1
+                                  "type": "null"
                                 }
                               ]
                             },
-                            {
-                              "type": "null"
-                            }
-                          ]
-                        },
-                        "order": {
-                          "type": "integer",
-                          "minimum": -9007199254740991,
-                          "maximum": 9007199254740991
-                        },
-                        "printedPage": {
-                          "type": "integer",
-                          "exclusiveMinimum": 0
-                        },
-                        "joins": {
-                          "type": "array",
-                          "items": {
-                            "type": "object",
-                            "properties": {
-                              "pages": {
-                                "type": "array",
-                                "minItems": 2,
-                                "maxItems": 2,
-                                "items": [
-                                  {
-                                    "type": "integer",
-                                    "exclusiveMinimum": 0
-                                  },
-                                  {
-                                    "type": "integer",
-                                    "exclusiveMinimum": 0
-                                  }
-                                ]
-                              },
-                              "evidence": {
-                                "type": "string",
-                                "minLength": 1,
-                                "maxLength": 2000
-                              },
-                              "reason": {
-                                "type": "string",
-                                "minLength": 1,
-                                "maxLength": 200
-                              }
+                            "order": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
                             },
-                            "required": [
-                              "pages",
-                              "evidence",
-                              "reason"
-                            ],
-                            "additionalProperties": false
+                            "printedPage": {
+                              "type": "integer",
+                              "exclusiveMinimum": 0
+                            },
+                            "joins": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "pages": {
+                                    "type": "array",
+                                    "minItems": 2,
+                                    "maxItems": 2,
+                                    "items": [
+                                      {
+                                        "type": "integer",
+                                        "exclusiveMinimum": 0
+                                      },
+                                      {
+                                        "type": "integer",
+                                        "exclusiveMinimum": 0
+                                      }
+                                    ]
+                                  },
+                                  "evidence": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 2000
+                                  },
+                                  "reason": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 200
+                                  }
+                                },
+                                "required": [
+                                  "pages",
+                                  "evidence",
+                                  "reason"
+                                ],
+                                "additionalProperties": false
+                              },
+                              "minItems": 1
+                            },
+                            "joinedPages": {
+                              "type": "array",
+                              "items": {
+                                "type": "integer",
+                                "exclusiveMinimum": 0
+                              },
+                              "minItems": 2
+                            }
                           },
-                          "minItems": 1
+                          "required": [
+                            "sourceId",
+                            "sourceDocumentId",
+                            "mapId",
+                            "page",
+                            "role",
+                            "crop",
+                            "order"
+                          ],
+                          "additionalProperties": false
                         },
-                        "joinedPages": {
-                          "type": "array",
-                          "items": {
-                            "type": "integer",
-                            "exclusiveMinimum": 0
+                        {
+                          "type": "object",
+                          "properties": {
+                            "role": {
+                              "type": "string",
+                              "const": "WEB"
+                            },
+                            "sourceId": {
+                              "type": "string",
+                              "format": "uuid"
+                            },
+                            "subjectId": {
+                              "type": "string",
+                              "format": "uuid"
+                            },
+                            "mapId": {
+                              "type": "string",
+                              "format": "uuid"
+                            },
+                            "order": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            "purpose": {
+                              "type": "string",
+                              "enum": [
+                                "OVERVIEW",
+                                "ACCESS_DRAWING",
+                                "HISTORICAL"
+                              ]
+                            },
+                            "caption": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 1800
+                            },
+                            "receipt": {
+                              "type": "string",
+                              "pattern": "^[a-f0-9]{64}$"
+                            },
+                            "web": {
+                              "type": "object",
+                              "properties": {
+                                "url": {
+                                  "type": "string",
+                                  "format": "uri",
+                                  "maxLength": 2000
+                                },
+                                "gallery": {
+                                  "type": "integer",
+                                  "exclusiveMinimum": 0,
+                                  "minimum": -9007199254740991,
+                                  "maximum": 9007199254740991
+                                },
+                                "entry": {
+                                  "type": "integer",
+                                  "exclusiveMinimum": 0,
+                                  "minimum": -9007199254740991,
+                                  "maximum": 9007199254740991
+                                },
+                                "variant": {
+                                  "type": "string",
+                                  "enum": [
+                                    "original",
+                                    "image"
+                                  ]
+                                },
+                                "source": {
+                                  "type": "string",
+                                  "pattern": "^[a-f0-9]{64}$"
+                                },
+                                "index": {
+                                  "type": "string",
+                                  "pattern": "^[a-f0-9]{64}$"
+                                },
+                                "original": {
+                                  "type": "string",
+                                  "pattern": "^[a-f0-9]{64}$"
+                                },
+                                "image": {
+                                  "type": "string",
+                                  "pattern": "^[a-f0-9]{64}$"
+                                }
+                              },
+                              "required": [
+                                "url",
+                                "gallery",
+                                "entry",
+                                "variant",
+                                "source",
+                                "index",
+                                "original",
+                                "image"
+                              ],
+                              "additionalProperties": false
+                            }
                           },
-                          "minItems": 2
+                          "required": [
+                            "role",
+                            "sourceId",
+                            "subjectId",
+                            "mapId",
+                            "order",
+                            "purpose",
+                            "caption",
+                            "receipt",
+                            "web"
+                          ],
+                          "additionalProperties": false
                         }
-                      },
-                      "required": [
-                        "sourceId",
-                        "sourceDocumentId",
-                        "mapId",
-                        "page",
-                        "role",
-                        "crop",
-                        "order"
-                      ],
-                      "additionalProperties": false
+                      ]
                     }
                   },
                   "required": [
