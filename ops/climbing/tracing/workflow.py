@@ -799,6 +799,19 @@ def publication_group(db,first,excluded):
     return dict(first,companions=peers) if peers else first
 
 
+def resume_staged(db,claimed):
+    # A prior publication refusal already has the reviewed edition. Route
+    # it to the publisher without occupying or waiting for a visual slot.
+    # prepare_packet still checks Catalog, lookup still checks any existing
+    # commit, and every new write still needs a fresh owner decision.
+    waiting=db.execute("""select key,photo from job where live=1 and stage='waiting-owner'
+                          and due<=unixepoch()""").fetchall()
+    for key,photo in waiting:
+        root=STATE/key
+        if photo not in claimed and (root/'edition.json').is_file() and (root/'approved.json').is_file():
+            advance(db,key,'ready')
+
+
 def drain(db,stop):
     # The outer file lock gives a single dispatcher ownership of all claims.
     # Exclude the photo itself across lanes, even when a scan changes its key.
@@ -814,6 +827,8 @@ def drain(db,stop):
             blocked=False
             claimed={record['photo'] for job,_ in active.values()
                      for record in [job,*dict(job).get('companions',())]}
+            if not stop.is_set() and not (ROOT/'review-only').exists():
+                resume_staged(db,claimed)
             for visual,capacity,stages in ((False,1,PUBLICATION),(True,visual_capacity(),VISUAL)):
                 if (visual and cooling_down()) or (not visual and (ROOT/'review-only').exists()):
                     continue

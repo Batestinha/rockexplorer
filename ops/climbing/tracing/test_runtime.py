@@ -53,7 +53,7 @@ class RuntimeReadiness(unittest.TestCase):
                                 {**self.good,target:'created '+role+'-pin'},self.good]
                 self.restarts=[]
                 stop=threading.Event()
-                with patch.object(w,'scan') as scan,patch.object(w,'visual_capacity',return_value=2), \
+                with patch.object(w,'scan') as scan,patch.object(w,'resume_staged'),patch.object(w,'visual_capacity',return_value=2), \
                      patch.object(w,'select_job',return_value=None),patch.object(stop,'wait') as wait:
                     w.serve(None,stop)
                 scan.assert_called_once_with(None)

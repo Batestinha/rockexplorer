@@ -211,6 +211,33 @@ class Workflow(unittest.TestCase):
         self.assertNotIn('apply',self.actions)
         self.assertNotIn('vision',self.actions)
 
+    def test_staged_owner_retry_needs_no_visual_slot(self):
+        a,b,c,d,e,f=self.publication_jobs()
+        for job in [a,b,c,d,e,f]:
+            w.advance(self.db,job['key'],'waiting-owner','declined',3600 if job==e else 0)
+        (self.state/b['key']/'approved.json').unlink()
+        (self.state/c['key']/'edition.json').unlink()
+        self.db.execute('update job set live=0 where key=?',(f['key'],))
+        w.resume_staged(self.db,{d['photo']})
+        self.assertEqual(w.summary(self.db)['counts'],{'ready':1,'waiting-owner':4})
+        self.assertEqual(w.select_job(self.db,w.PUBLICATION)['key'],a['key'])
+        # Put the active claim back on hold before simulating a cooldown.
+        w.advance(self.db,d['key'],'waiting-owner','declined',3600)
+        w.advance(self.db,a['key'],'waiting-owner','declined')
+        with patch.object(w,'cooling_down',return_value=True):
+            w.drain(self.db,threading.Event())
+            # The fixture loses the apply response. A fresh lookup recovers
+            # that receipt on the scheduled retry, without a second write.
+            self.assertTrue(self.committed)
+            self.db.execute('update job set due=0 where key=?',(a['key'],))
+            self.db.commit()
+            w.drain(self.db,threading.Event())
+        self.assertEqual(self.actions.count('apply'),1)
+        self.assertEqual(w.summary(self.db)['counts'],{'verified':1,'waiting-owner':4})
+        self.assertNotIn('vision',self.actions)
+        for action in ['check','lookup','preview','rehearse','apply','verify']:
+            self.assertIn(action,self.actions)
+
     def test_priority_is_not_authority(self):
         second={**self.row,'sha':w.sha(b'other'),'id':'q','members':['q'],'compare':True}
         self.page.update(rows=[self.row,second],ids=['p','q'])

@@ -8,7 +8,7 @@ The private owner authorizes a reviewed guide frame and its public subjects sepa
 
 The owner reconstructs the permitted change from the stored snapshot before authorizing it. Only the guide frame, its correction, its ordering entry and the holder revision may change. The existing provider snapshots, visibility choices, suppressed IDs, corrections and relative order must survive unchanged. The owner resolves the result again, checks the publicly readable subjects, rehearses the sealed transaction, then checks the public view before and after commit. A regular gallery edit still requires authority over the complete replacement.
 
-On first startup with this operation the dispatcher makes prior gallery refusals eligible once. It retains existing approvals and Catalog receipts. Missing approvals still go through visual review. The owner reevaluates each publication independently.
+On first startup with this operation the dispatcher makes prior gallery refusals eligible once. It retains existing approvals and Catalog receipts. When a retry becomes due, a staged edition with a saved approval returns directly to the publisher even if the visual slots are busy or the model is cooling down. Missing approvals still go through visual review. The owner reevaluates each publication independently.
 
 ## Testing
 
