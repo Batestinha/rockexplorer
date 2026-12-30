@@ -64,7 +64,7 @@ function Section({ ctx, section }: { ctx: Context; section: AccessSection }) {
       <button type="button" className="rx-row" onClick={() => navigate('explore', { selected: parking.id })}>
         <span className="rx-icon" aria-hidden><ObjectIcon kind="PARKING"/></span>
         <span className="rx-entry"><strong><Name entry={parking} t={t} /></strong>
-          <small>{t('Parking','Estacionamento')}{!walks.length && <> · {t('no approach recorded from here','sem aproximação registada a partir daqui')}</>}</small></span>
+          <small>{t('Parking','Estacionamento')}{!walks.length && <> · {t('no linked approach from here','sem aproximação associada a partir daqui')}</>}</small></span>
         <ChevronRight className="rx-next" aria-hidden size={16} />
       </button>
       {!!walks.length && <Walks ctx={ctx} walks={walks} />}
@@ -157,6 +157,33 @@ function placesOf(item: Item): Place[] {
   return [...item.view?.children ?? [], ...ancestors(item), item, ...item.details.accessPlaces ?? []]
 }
 
+function locationNote(item:Item){
+  const hint=item.details.climb?.locationHint
+  if(!hint?.description)return
+  const ids=hint.evidenceIds??[],sources=item.view?.record?.sources??[]
+  const [prefix,type,version,role,sourceId,subjectId,request,...extra]=(ids[2]??'').split(':')
+  const source=sources.find(s=>s.sourceId===sourceId&&s.subjectId===subjectId)
+  const bound=source&&!hint.inheritedFrom&&ids.length===3&&ids.slice(0,2).every(id=>/^[a-f0-9]{64}$/.test(id))&&
+    prefix==='rockingest'&&type==='hint'&&version==='v1'&&!extra.length&&
+    [sourceId,subjectId,request].every(id=>/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id))
+  const origin=item.view?.ancestors.find(a=>a.id===hint.inheritedFrom?.id&&a.kind===hint.inheritedFrom.kind)
+  const attribution=bound?source:sources.length===1?sources[0]:undefined
+  return {text:hint.description,role:bound?role:undefined,guide:attribution?.guide??attribution?.title,origin}
+}
+
+export function SourceLocation({ctx:{t},item}:Pick<Scoped,'ctx'|'item'>){
+  const note=locationNote(item)
+  if(!note||note.role==='VERIFIED_NAVIGATION')return null
+  const title=note.role==='HISTORICAL_APPROACH'?t('Historical approach observation','Observação histórica de acesso'):
+    note.role==='APPROXIMATE_LOCATION'?t('Approximate location reference','Referência de localização aproximada'):
+    t('Source location note','Nota de localização da fonte')
+  return <section className="rx-there">
+    <strong>{title}{note.origin&&' · '+note.origin.name}</strong>
+    <p>{note.text}{marked(item,'climb','locationHint')&&<Mark t={t}/>}</p>
+    <small>{t('Not verified for navigation','Sem confirmação para navegação')}{note.guide&&' · '+note.guide}</small>
+  </section>
+}
+
 /** How a climber reaches a place: where to park first, because that decides which walks are open to them. */
 export function GettingThere({ ctx, item, scope }: Scoped) {
   const { t } = ctx
@@ -169,22 +196,30 @@ export function GettingThere({ ctx, item, scope }: Scoped) {
   })
   const wide = ['REGION','AREA'].includes(item.kind)
   const sections = accessSections(entries, places, wide, record => measure(record, item))
-  const local=directions(item)
-  const inherited=!sections.length&&!local.length&&scope.complete&&walkingAllowed(scope.places)
+  const note=locationNote(item)
+  const climb=item.details.climb
+  const allowed=scope.complete&&walkingAllowed(scope.places)
+  const verified=note?.role==='VERIFIED_NAVIGATION'&&allowed&&!marked(item,'climb','locationHint')&&
+    scope.places.some(p=>p.kind==='AREA')&&scope.places.some(p=>p.kind==='SECTOR'&&p.id===climb?.sectorId)&&
+    (climb?.rockId?!!formationRef(item):item.parentId===climb?.sectorId)
+  const withheld=scope.places.some(p=>rules(p).some(r=>r.id==='rockingest:withheld'||r.kind==='CLOSURE'))
+  const local=scope.loading||withheld||(!allowed&&navigation(item))?[]:directions(item)
+  const inherited=!sections.length&&!local.length&&!verified&&allowed
     ? scope.places.slice(1).find(p=>['SECTOR','AREA'].includes(p.kind)&&directions(p).length) : undefined
   const notes=inherited?directions(inherited):local
   const source=inherited??item
   const sector = item.kind === 'SECTOR' ? undefined : ancestors(item).filter(p => p.kind === 'SECTOR').at(-1)
-  if (!sections.length && !notes.length && (wide || !(sector || item.kind === 'SECTOR'))) return null
+  if (!sections.length && !notes.length && !verified && (wide || !(sector || item.kind === 'SECTOR'))) return null
   return <section className="rx-there">
     <h3>{t('Getting there','Como chegar')}{sector && !!sections.length && <small> · {sector.name}</small>}</h3>
+    {verified&&<><strong>{t('Verified navigation','Indicações verificadas')}{note.guide&&' · '+note.guide}</strong><p>{note.text}</p></>}
     {!!notes.length && <strong>{inherited
       ? (inherited.kind==='SECTOR'?t('Written directions for sector','Indicações escritas para o setor'):t('Written directions for area','Indicações escritas para a zona'))+' · '+inherited.name
       : t('Written directions','Indicações escritas')}</strong>}
     {notes.map((note, i) => <p key={i}>{note}{(navigation(source)?marked(source,'information','accessRules'):marked(source, 'description')) && <Mark t={t} />}</p>)}
     {sections.slice(0, limit).map(section => <Section key={section.place?.id ?? 'other'} ctx={ctx} section={section} />)}
     {sections.length > limit && <Button fullWidth onClick={() => setLimit(n => n + 12)}>{t('Show more','Mostrar mais')}</Button>}
-    {!sections.length && !notes.length && (scope.loading
+    {!sections.length && !notes.length && !verified && (scope.loading
       ? <p role="status">{t('Checking directions…','A verificar indicações…')}</p>
       : <p className="rx-dim">{t('No verified directions to display','Sem indicações verificadas para apresentar')}</p>)}
   </section>

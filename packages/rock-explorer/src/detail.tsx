@@ -12,7 +12,7 @@ import { SectorGuide } from './SectorGuide'
 import { readSector, type GuideActions } from './guide'
 import { Gallery } from './gallery'
 import { accessText } from '@topomare/rockexplorer/climbing/access-text'
-import { ApproachFacts, approachKeys, FromParking, GettingThere, Restrictions, useAccessScope } from './getting-there'
+import { ApproachFacts, approachKeys, FromParking, GettingThere, SourceLocation, Restrictions, useAccessScope } from './getting-there'
 import { Crumbs, GuideName, Mark } from './entries'
 import { orderedPitches, pitchCount, pitchTitle, styleChoices } from './pitches'
 import { Here } from './here'
@@ -51,7 +51,6 @@ function Facts({ ctx, item }: { ctx: Context; item: Item }) {
     [t('Obligatory grade','Grau obrigatório'), r?.obligatoryGrade?.value,'roped','obligatoryGrade'],
     [t('Aid grade','Grau artificial'), r?.aidGrade,'roped','aidGrade'],
     [t('Start','Início'), d.route?.startDirections],
-    [t('Location','Localização'), d.climb?.locationHint?.description,'climb','locationHint'],
     [t('Notes','Notas'), d.cliff?.notes,'cliff','notes'],
     [t('Distance','Distância'), item.kind === 'APPROACH' ? undefined : metres(d.distanceMetres)],
     [t('Status','Estado'), gym && label(t,gym.status)],
@@ -211,6 +210,7 @@ export function Detail({ ctx, item, showMap, guide }: { guide:GuideActions; ctx:
     {kind !== 'APPROACH' && description && <p className="rx-description">{description}{marked(item,'description') && <Mark t={t} />}</p>}
     {!sector && <Gallery key={item.id} item={item} ctx={ctx} childrenHere={children}/>}
     {kind === 'APPROACH' && <ApproachFacts ctx={ctx} item={item} />}
+    <SourceLocation item={item} ctx={ctx} />
     <Facts item={item} ctx={ctx} />
     {pitches.length > 0 && <section>
       <h3>{t('Pitch sequence','Sequência de largos')}</h3>
