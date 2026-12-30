@@ -31,6 +31,7 @@ class Workflow(unittest.TestCase):
         action=args.get('action',role)
         self.actions.append(action)
         if action=='scan':return self.page
+        if action=='current':return dict(comparisons=getattr(self,'comparisons',[]))
         if action=='read':return dict(image=base64.b64encode(b'marked').decode())
         if role=='vision':return self.answer
         if role=='artwork':
@@ -41,6 +42,17 @@ class Workflow(unittest.TestCase):
             raise OSError('lost acknowledgement')
         if action=='lookup':return dict(committed=self.committed)
         return {}
+
+    def test_priority_is_not_authority(self):
+        second={**self.row,'sha':w.sha(b'other'),'id':'q','members':['q'],'compare':True}
+        self.page.update(rows=[self.row,second],ids=['p','q'])
+        w.scan(self.db)
+        self.assertEqual(list(map(tuple,self.db.execute('select * from comparison_queue'))),[(second['sha'],)])
+        self.assertEqual(w.summary(self.db)['counts'],{'pending':2})
+        self.assertEqual(w.binding([second]),w.binding([{**second,'compare':False}]))
+        self.page.update(through=4,rows=[self.row,{**second,'id':'p','members':['p'],'compare':False}])
+        w.scan(self.db)
+        self.assertEqual(self.db.execute('select count(*) from comparison_queue').fetchone()[0],2)
 
     def test_changefeed(self):
         w.scan(self.db)
@@ -93,6 +105,22 @@ class Workflow(unittest.TestCase):
         self.assertEqual(w.summary(self.db)['counts'],{'deferred':1})
         self.assertEqual(self.actions.count('vision'),3)
         self.assertNotIn('stage',self.actions)
+
+    def test_alternate_scan_requires_independent_confirmation(self):
+        self.comparisons=[dict(photo=self.photo,asset='legacy',render='drawing',revision='first',background='base')]
+        w.tick(self.db)
+        self.answer=dict(decision='approve',reason='faithful trace')
+        w.tick(self.db)
+        self.answer=dict(reason='different angle',equivalent=[])
+        w.tick(self.db,self.photo,True)
+        self.answer=dict(reason='same panel, trees, edges, holds and ink',equivalent=[1])
+        w.tick(self.db,self.photo,True)
+        self.assertFalse(list(self.state.glob('*/paired.json')))
+        w.tick(self.db,self.photo,True)
+        self.assertNotIn('stage',self.actions)
+        ticket=json.loads(next(self.state.glob('*/paired.json')).read_bytes())
+        self.assertEqual(ticket['trace']['equivalents'],self.comparisons)
+        self.assertEqual(ticket['inspection']['equivalents'],self.comparisons)
 
     def test_no_self_approval(self):
         self.answer=dict(decision='approve',reason='skipped drawing')

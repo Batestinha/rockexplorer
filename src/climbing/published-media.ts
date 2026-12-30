@@ -157,6 +157,10 @@ const panelDecision=z.object({
 });
 const ownerTrace=z.object({
   contract:z.literal('rockexplorer.trace.v2'),version:z.string().uuid(),parent:z.string(),
+  equivalents:z.array(z.union([
+    z.object({photo:z.string(),asset:z.string(),origin:z.string()}),
+    z.object({photo:z.string(),asset:z.string(),background:z.string(),render:z.string(),revision:z.string()})
+  ])).optional(),
   original:z.string().regex(/^[a-f0-9]{64}$/),origin:z.string(),asset:z.string(),backgroundId:z.string(),
   clean:z.string().regex(/^[a-f0-9]{64}$/),size:z.tuple([pixel.positive(),pixel.positive()]),
   lines:z.array(z.object({climbId:z.string(),revision:pixel,label:z.string().min(1),
@@ -187,7 +191,17 @@ export function ownerTraces(item:ClimbingRecord,media:ClimbingRecord['media'],re
         pendingSourceLine(r,{sha256:t.original,imageView:{id:t.origin,role:'ORIGINAL',originalSha256:t.original,processing:'READY'}})||
         (l.gaps?.some(i=>i>=l.points.length-1))||(l.placement.point!==undefined&&l.placement.point>=l.points.length))return [];
     }
-    return [{...t,memberIds:media.find(source)!.problemIds}];
+    // The alternate source is bound to the exact approved preparation.
+    // A changed legacy rendering must be reconsidered independently.
+    const equivalents=t.equivalents?.filter(pair=>'origin' in pair?
+      pair.photo!==t.original&&['guide-photo:'+pair.photo,'guide-plate:'+pair.photo].includes(pair.origin)&&
+      ids.every(id=>records.get(id)?.media.some(m=>exact(m)&&m.id===pair.origin&&m.assetId===pair.asset&&
+        m.sha256===pair.photo&&m.problemIds.length===ids.length&&ids.every(k=>m.problemIds.includes(k)))):
+      media.some(m=>m.provider==='CATALOG'&&m.kind==='PHOTO'&&
+      !m.documentaryPhoto&&m.sha256===pair.photo&&m.assetId===pair.asset&&m.status==='READY'&&m.imageView?.role==='ORIGINAL')&&
+      media.some(m=>m.provider==='CATALOG'&&m.sha256===pair.background&&m.preparation?.originalSha256===pair.photo&&
+        m.preparation.outputSha256===pair.background))
+    return [{...t,equivalents,memberIds:media.find(source)!.problemIds}];
   });
 }
 

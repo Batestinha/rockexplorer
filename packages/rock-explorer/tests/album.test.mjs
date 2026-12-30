@@ -491,3 +491,34 @@ test('owner trace pairs only its current frame and never shows the clean frame a
   page.media=[frame]
   assert.deepEqual(photos(page),[])
 })
+
+test('two exports of the same guide view resolve to one topo only with an exact visual receipt',()=>{
+  const marked={...original,sha256:'6'.repeat(64),id:'guide-photo:'+'6'.repeat(64),problemIds:['one','other']}
+  const prior={...original,imageView:{role:'ORIGINAL',processing:'PENDING',originalSha256:raw}}
+  const frame={...original,sha256:'7'.repeat(64),id:'guide-frame:'+'7'.repeat(64),revisionId:'current'}
+  const lines=marked.problemIds.map((climbId,i)=>({climbId,label:String(i+1),points:[{x:0,y:0},{x:1,y:1}]}))
+  const pair={photo:raw,asset:prior.id,background:output,render:published,revision:'r'}
+  const trace={contract:'rockexplorer.trace.v2',version:'current',origin:marked.id,original:marked.sha256,clean:frame.sha256,
+    size:[900,650],lines,equivalents:[pair]}
+  const page={...item,kind:'BOULDER',id:'wall',media:[prior,clean,render,marked,frame],view:{media:[marked]},details:{ownerTraces:[trace]}}
+  const ids=(failed=[])=>photos(page,new Set(failed)).map(m=>m.id)
+  assert.deepEqual(ids(),[marked.id])
+  assert.equal(pairedOriginal(photos(page)[0]).sha256,marked.sha256)
+  assert.deepEqual(ids([frame.sha256]),[render.id])
+  assert.deepEqual(ids([published]),[marked.id])
+  const current=photos(page)[0]
+  const panel={...render,sourceRender:published,sha256:'2'.repeat(64),publication:{...render.publication,imageSha256:'2'.repeat(64)}}
+  const sibling={...panel,publication:{...panel.publication,routes:[{climbId:'elsewhere',number:3}]}}
+  assert.deepEqual(preferPanels([panel,current,sibling]),[current,sibling])
+  const second={...marked,id:'guide-photo:'+'9'.repeat(64),sha256:'9'.repeat(64)}
+  const other={...page,media:[marked,frame,second],view:{media:[marked,second]}}
+  assert.equal(photos(other).length,2)
+  trace.equivalents=[{origin:second.id,photo:second.sha256,asset:'other'}]
+  assert.deepEqual(photos(other).map(m=>m.id),[marked.id])
+  assert.deepEqual(photos(other,new Set([frame.sha256])).map(m=>m.id),[marked.id,second.id])
+  trace.equivalents=[pair]
+  pair.revision='different'
+  assert.equal(ids().length,2)
+  trace.equivalents=[]
+  assert.equal(ids().length,2)
+})

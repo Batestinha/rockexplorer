@@ -3,7 +3,8 @@ import type { Item, Media, OriginalFrame, GuideLine } from './records'
 type Point = [number, number]
 export interface Panel { x: number; y: number; width: number; height: number }
 export interface Sheet { width: number; height: number; panels: Panel[] }
-export type Slide = Media & { originals?:Array<{photo:Media;climbIds:string[];labels:string[]}>; originalPhoto?: Media; background?: Media; layer?: GuideLine[]; reviewed?:boolean; size?: Point; replaces?:string[]; frame?: OriginalFrame; beforeCleanup?: boolean; crop?: Panel; inspect?: boolean; cleaned?: boolean; rock?: string | null; pages?: number[] }
+type Comparison = NonNullable<NonNullable<Item['details']['ownerTraces']>[number]['equivalents']>[number]
+export type Slide = Media & { compared?:Comparison[]; sourceRender?:string; originals?:Array<{photo:Media;climbIds:string[];labels:string[]}>; originalPhoto?: Media; background?: Media; layer?: GuideLine[]; reviewed?:boolean; size?: Point; replaces?:string[]; frame?: OriginalFrame; beforeCleanup?: boolean; crop?: Panel; inspect?: boolean; cleaned?: boolean; rock?: string | null; pages?: number[] }
 
 const hash = (value?: string | null) => !!value && /^[a-f0-9]{64}$/i.test(value)
 // The owner attaches the exact catalogue verdict to promoted renders, even
@@ -72,7 +73,7 @@ export function guideAlbum(item: Item, rows: Item[], failed = new Set<string>())
     const rocks=new Set(routes.map(r=>parents.get(r.climbId)))
     v.duplicates?.forEach(h=>covered.add(h))
     equivalents.set(v.sha,v.duplicates ?? [])
-    panels.push({...asset,kind:'TOPO',replaces:[...(v.duplicates??[]),v.original,v.inputs[0]],rock:rocks.size===1 ? parents.get(routes[0].climbId) ?? null : null,
+    panels.push({...asset,kind:'TOPO',sourceRender:source.sha256!,replaces:[...(v.duplicates??[]),v.original,v.inputs[0]],rock:rocks.size===1 ? parents.get(routes[0].climbId) ?? null : null,
       publication:{...pub,imageSha256:v.sha,routes},...(source.presentation ? {presentation:source.presentation} : {})})
   }
   // One owner map can bind several full pages to a single joined figure.
@@ -128,7 +129,7 @@ export function guideAlbum(item: Item, rows: Item[], failed = new Set<string>())
     if (frame.rock && panels[i+1]?.rock!==frame.rock) flush(frame.rock)
   })
   for (const key of byRock.keys()) flush(key)
-  return frames
+  return distinctPanels(frames)
 }
 
 // A guide photo is the immutable annotated crop. Its labels are printed in
@@ -379,7 +380,7 @@ function standardPhotos(item: Item, failed: Set<string>): Slide[] {
     .sort((a,b) => priority(a) - priority(b) || rank(a) - rank(b))
   // Replace only the matching printed slide. Missing offline assets, stale
   // associations and failed backgrounds leave the original and its legend.
-  return guideViews(item,visible,failed).map(slide=>{
+  const resolved=guideViews(item,visible,failed).map((slide):Slide=>{
     if(!printedPhoto(slide))return slide
     const trace=item.details.ownerTraces?.find(t=>t.contract==='rockexplorer.trace.v2'&&
       t.origin===slide.id&&t.original===slide.sha256&&t.clean!==slide.sha256&&hash(t.clean))
@@ -395,9 +396,46 @@ function standardPhotos(item: Item, failed: Set<string>): Slide[] {
       members.length===trace.lines.length&&trace.lines.every((l,i)=>l.climbId===members[i])
     if(!background||!members.length||!bound||ids.size!==trace.lines.length||
       trace.lines.some(l=>l.points.length<2))return slide
-    return {...slide,kind:'TOPO',revisionId:trace.version,background,originalPhoto:slide,inspect:false,reviewed:true,
+    return {...slide,kind:'TOPO',revisionId:trace.version,compared:trace.equivalents,background,originalPhoto:slide,inspect:false,reviewed:true,
       layer:trace.lines,crop:{x:0,y:0,width:1,height:1},size:trace.size}
   })
+  // A re-scan can have a different hash, crop and provider. Never merge
+  // pictures on the basis of climb membership or similar names alone.
+  const replaced=new Set<Slide>()
+  for(const trace of item.details.ownerTraces??[]){
+    if(trace.contract!=='rockexplorer.trace.v2'||!trace.equivalents?.length)continue
+    const chosen=resolved.find(m=>m.id===trace.origin&&m.sha256===trace.original&&m.layer===trace.lines&&
+      m.background?.sha256===trace.clean&&m.revisionId===trace.version)
+    for(const same of trace.equivalents){
+      if('origin' in same){
+        const copy=resolved.find(m=>m.id===same.origin&&m.sha256===same.photo&&
+          (printedPhoto(m)||printedPhoto(m.originalPhoto)))
+        if(chosen&&copy&&copy!==chosen&&!replaced.has(chosen)){
+          // When both reviewed copies are available, keep the first one
+          // in the existing gallery order. Never remove the last usable view.
+          replaced.add(copy.layer&&resolved.indexOf(copy)<resolved.indexOf(chosen)?chosen:copy)
+        }
+        continue
+      }
+      const previous=resolved.find(m=>{
+        const p=m.publication
+        return p&&m.sha256===same.render&&m.revisionId===same.revision&&p.revisionId===same.revision&&
+          p.imageSha256===same.render&&p.originalSha256===same.photo&&p.photoSha256===same.background&&
+          (!m.layer||m.originalPhoto?.sha256===same.photo)&&p.routes.length===trace.lines.length&&trace.lines.every(l=>p.routes.some(r=>r.climbId===l.climbId))
+      })
+      const raw=resolved.find(m=>m.kind==='PHOTO'&&m.provider==='CATALOG'&&!m.documentaryPhoto&&
+        m.sha256===same.photo&&m.id===same.asset&&m.imageView?.role==='ORIGINAL')
+      if(chosen){
+        if(previous)replaced.add(previous)
+        if(raw&&failed.has(same.render)&&!item.media.some(m=>m.sha256===same.render&&
+            m.publication?.routes.some(r=>!trace.lines.some(l=>l.climbId===r.climbId))))replaced.add(raw)
+      }else if(previous&&failed.has(trace.clean)&&previous.originalPhoto?.sha256===same.photo){
+        const printed=resolved.find(m=>printedPhoto(m)&&m.id===trace.origin&&m.sha256===trace.original)
+        if(printed)replaced.add(printed)
+      }
+    }
+  }
+  return distinctPanels(resolved.filter(m=>!replaced.has(m)))
 }
 
 // Scanned photo tables have broad, light gutters and repeated textured cells.
@@ -544,7 +582,23 @@ export function sameNumbering(a: Slide, b: Slide) {
   return a.publication?.routes.length===b.publication?.routes.length && coversNumbering(a,b)
 }
 
+// A sector can supply a pre-cut panel, or the gallery can measure a
+// sheet after loading it. Check again once the actual routes are known.
+function distinctPanels(slides:Slide[]){
+  const reviewed=slides.filter(m=>m.compared?.length&&m.layer?.length&&m.background)
+  if(!reviewed.length)return slides
+  return slides.filter(m=>{
+    const p=m.publication
+    if(!p||m.originalPhoto&&m.originalPhoto.sha256!==p.originalSha256)return true
+    return !reviewed.some(view=>view.layer!.length===p.routes.length&&
+      view.layer!.every(l=>p.routes.some(r=>r.climbId===l.climbId))&&
+      view.compared!.some(pair=>'render' in pair&&pair.render===(m.sourceRender??m.sha256)&&
+        pair.revision===p.revisionId&&pair.photo===p.originalSha256&&pair.background===p.photoSha256))
+  })
+}
+
 export function preferPanels(slides: Slide[]) {
+  slides=distinctPanels(slides)
   const panels = slides.filter(m=>m.cleaned && m.crop && m.publication)
   const local = slides.filter(m=>!m.cleaned && m.publication)
   const preferred = new Set(panels.filter(panel=>!local.some(m=>sameClimbs(m,panel) && !sameNumbering(m,panel))))
@@ -691,7 +745,7 @@ function guideViews(item:Item,slides:Slide[],failed:Set<string>) {
   // The reader can also hold a marked guide crop for the exact panel.
   // Keep independent angles and ambiguous sets of printed views.
   for(const guide of views.filter(printedPhoto)){
-    if(guide.id==='guide-plate:'+guide.sha256)continue
+    if(guide.id==='guide-plate:'+guide.sha256||item.details.ownerTraces?.some(t=>t.original===guide.sha256))continue
     const ids=printedMembers(item,guide)
     if(!ids.length)continue
     const matches=views.filter(v=>v.layer&&v.originalPhoto&&v.layer.length===ids.length&&v.layer.every(l=>ids.includes(l.climbId)))

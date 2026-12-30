@@ -37,7 +37,8 @@ async function inventory(){
        WHERE m->>'id' IN ('guide-photo:'||(m->>'sha256'),'guide-plate:'||(m->>'sha256')))`,cursor==null?[]:[ids])).rows
   return {through,ids,rows:rows.flatMap(({r})=>r.media.filter(original).filter(m=>!published(r,m.sha256)).map(m=>({
     id:r.id,parent:r.parentId,kind:r.kind,revision:r.revision,name:r.name,label:r.printedLabel,
-    sha:m.sha256,origin:m.id,asset:m.assetId,members:m.problemIds})))}
+    sha:m.sha256,origin:m.id,asset:m.assetId,members:m.problemIds,
+    compare:r.media.some(v=>v.status==='READY'&&v.provider==='CATALOG'&&v.preparation&&!v.documentaryPhoto)})))}
 }
 
 async function run(){
@@ -63,12 +64,41 @@ async function run(){
     if(!m||hash(m.problemIds)!==hash(claim.members??ids))throw Error('stale photograph binding')
     if(state.createdByHuman||state.suppressedMediaIds?.includes(origin))throw Error('protected source')
   }
-  if(action==='current')return {current:true}
+  // Shared climb IDs only nominate comparisons. A second photograph can
+  // show the exact same climbs. Only a visual decision can consolidate it.
+  const media=[...states.values()].flatMap(s=>s.record.media).filter(m=>m.status==='READY'&&
+    (!m.visibility||m.visibility==='PUBLIC')&&!m.documentaryPhoto)
+  const photos=media.filter(m=>m.kind==='PHOTO'&&m.provider==='CATALOG')
+  const candidates=new Map()
+  // Older full-page publications live on the sector, while their
+  // marked originals and verified preparations live on member climbs.
+  const sectors=[...new Set(parents.map(k=>states.get(k).record.parentId).filter(Boolean))]
+  const inherited=(await snapshot(sectors)).flatMap(({state})=>publicRecord(state)?state.record.media:[])
+  for(const m of [...media,...inherited]){
+    if(m.status!=='READY'||m.visibility&&m.visibility!=='PUBLIC')continue
+    const p=m.publication
+    if(!p||m.kind!=='TOPO'||p.imageSha256!==m.sha256||p.revisionId!==m.versionId||
+      !ids.every(id=>p.routes.some(line=>line.climbId===id)))continue
+    for(const base of photos){
+      if(base.sha256!==p.photoSha256||!base.preparation)continue
+      const prior=photos.find(v=>v.sha256===base.preparation.originalSha256&&v.imageView?.role==='ORIGINAL')
+      if(prior&&prior.sha256!==photo)candidates.set(p.imageSha256,{photo:prior.sha256,asset:prior.assetId,
+        background:p.photoSha256,render:p.imageSha256,revision:p.revisionId})
+    }
+  }
+  for(const m of photos){
+    if(m.sha256!==photo&&original(m)&&climbs.every(c=>states.get(c.id).record.media.some(v=>
+      original(v)&&v.assetId===m.assetId&&v.sha256===m.sha256&&v.problemIds.length===ids.length&&
+      ids.every(id=>v.problemIds.includes(id)))))candidates.set(m.sha256,{photo:m.sha256,asset:m.assetId,origin:m.id})
+  }
+  if(action==='current')return {current:true,comparisons:[...candidates.values()]}
   const {receipt,trace,inspection}=edition
   const {receiptSha256,...fields}=receipt
   assert.equal(receiptSha256,hash(fields))
   assert.equal(receipt.contract,'rocksuite.photo-asset.receipt.v1')
   assert.equal(receipt.mimeType,'image/jpeg')
+  assert.deepEqual(trace.equivalents??[],inspection.equivalents??[])
+  for(const pair of trace.equivalents??[])assert.deepEqual(candidates.get(pair.render??pair.photo),pair)
   assert.equal(trace.parent,parent)
   assert.equal(trace.original,photo)
   assert.equal(trace.origin,origin)
@@ -111,7 +141,13 @@ async function run(){
     }
     const patch={media:previous?rock.media.map(m=>m===previous?media:m):[...rock.media,media]}
     const next=editRecord(holder,{expectedRevision:rock.revision,mutationId:mutation,patch,reset:[]},[media])
-    assert.deepEqual(next.record,{...rock,...patch,revision:rock.revision+1})
+    // The owner groups contributed media before managed provider media.
+    // Prove the existing order and every unrelated field are unchanged.
+    const withoutFrame=r=>({...r,media:r.media.filter(m=>m.id!==id),revision:rock.revision,
+      ...(r.presentation?{presentation:{...r.presentation,mediaOrder:r.presentation.mediaOrder.filter(k=>k!==id)}}:{})})
+    assert.equal(next.record.revision,rock.revision+1)
+    assert.deepEqual(next.record.media.filter(m=>m.id===id),[media])
+    assert.deepEqual(withoutFrame(next.record),withoutFrame(rock))
     assert.deepEqual(next.contributions,holder.contributions)
     assert.deepEqual(next.confirmations,holder.confirmations)
     changed.set(parent,next)
