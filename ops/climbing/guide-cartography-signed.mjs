@@ -7,7 +7,7 @@ import {writeFileSync} from 'node:fs'
 import {execFile,execFileSync} from 'node:child_process'
 import {promisify} from 'node:util'
 import {canonicalValue} from '../../dist/climbing/record-state.js'
-import {gradeDeliverySQL,mapDocumentSQL,mapRepairSQL,spatialSQL,treeSQL,treePhotoSQL} from './guide-revision.mjs'
+import {gradeDeliverySQL,mapDocumentSQL,mapRepairSQL,inspectSpatialSQL,spatialSQL,treeSQL,treePhotoSQL} from './guide-revision.mjs'
 
 const digest=x=>createHash('sha256').update(canonicalValue(x)).digest('hex')
 export async function signedCartography(db,store,url,packets){
@@ -206,6 +206,20 @@ export async function signedCartography(db,store,url,packets){
         console.log('PASS signed climb placement, original retained, public and offline readback')
         continue
       }
+      const origin=(await db.query(inspectSpatialSQL,[[id]])).rows[0].result
+      assert.equal(origin.head,stored.record.revision)
+      assert.equal(origin.residentMarker,true)
+      assert.equal(origin.events.at(-1).origin,'SIGNED_RESIDENT')
+      assert.equal(origin.historyCheck,'MACHINE_CHAIN')
+      const replica=await store.replica('rockdev-cache','0',250)
+      assert.deepEqual(replica.entries.find(x=>x.id===id).record.spatial,stored.record.spatial)
+      const editor=await store.explorer(['PUBLIC'],'live')
+      for(const view of [editor.item(id),index.exportPage({within:id}).items.find(x=>x.id===id)]){
+        assert.deepEqual(view.geometry,point)
+        assert.deepEqual(view.extent,footprint)
+        assert.deepEqual(view.view.record.spatial,stored.record.spatial)
+      }
+      console.log('PASS signed geometry origin, public and developer detail, saved guide and developer replica')
       assert.deepEqual(item.extent,footprint)
       assert.deepEqual(item.geometry,point)
       assert.equal(item.details.horizontalUncertaintyMetres,horizontalUncertaintyMetres)

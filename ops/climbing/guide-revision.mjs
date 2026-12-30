@@ -1788,8 +1788,124 @@ const spatialSubject=s=>s==='cartography'||s==='walkingNetwork'
 // Some retained machine-generated shapes entered as corrections at backfill,
 // sometimes starting after revision one. Require a contiguous history, the
 // sealed backfill or a recognised owner mutation, and the actual field delta.
-export const spatialSQL=fieldHistorySQL(['spatial','line','pathSections','traceComparisons','segmentIds',
-  'parkingId','rockIds','name','description','approachTerminal'],['spatial'])
+// A snapshot attests the migration, not who selected a border. Inspect
+// immutable originals by primary key, never by geometry similarity or name.
+// Share both templates with the read-only projector and the locked owner.
+export const spatialGateSQL=`WITH history AS (__HISTORY__), seeds AS (
+ SELECT r.id,c.revision,c.state,c.mutation_id,c.decision_id,c.state#>'{record,spatial}' s,
+        c.actor='migration:climbing-core' AND c.operation='CREATE' migrated
+ FROM climbing.records r CROSS JOIN LATERAL (
+   SELECT revision,state,mutation_id,decision_id,actor,operation FROM climbing.changes
+   WHERE record_id=r.id ORDER BY revision LIMIT 1
+ ) c WHERE r.id=ANY($1::text[]) AND r.state#>>'{record,kind}' IN ('REGION','AREA','SECTOR')
+), originals AS (
+ SELECT t.*,b.snapshot_id IS NOT NULL sealed,
+   dev.payload->'data' native,dev.legacy_id IS NOT NULL has_native,
+   provider.members,provider.same,provider.same_point,provider.same_shape,
+   EXISTS(SELECT FROM jsonb_array_elements(t.state->'contributions') claim
+     WHERE claim->>'withdrawn'='false' AND
+     claim#>'{fields,spatial,point}'=s->'point' AND claim#>'{fields,spatial,footprint}'=s->'footprint') same_claim
+ FROM seeds t
+ LEFT JOIN climbing.backfills b ON b.snapshot_id=t.mutation_id AND b.snapshot_sha256=t.decision_id
+ LEFT JOIN climbing.imported_records dev ON dev.origin='rockdev' AND dev.legacy_id='containers:'||t.id
+ LEFT JOIN LATERAL (
+   SELECT bool_or(point_match) same_point,bool_or(shape_match) same_shape,
+     bool_or(point_match AND shape_match) same,
+     max(n) FILTER (WHERE point_match AND shape_match) members
+   FROM (
+     SELECT d->'position'=s->'point' point_match,d->'footprint'=s->'footprint' shape_match,
+       CASE WHEN d->>'boulder_count' ~ '^[0-9]{1,8}$' THEN (d->>'boulder_count')::int END n
+     FROM (SELECT item->>'key' ref FROM jsonb_array_elements(t.state->'contributions') item
+           WHERE left(item->>'key',16)='climbing_ingest:' LIMIT 128) claims
+     CROSS JOIN (VALUES ('MEMBERS'),('PUBLIC')) audiences(audience)
+     JOIN climbing.imported_records i ON i.origin='rockdb'
+       AND i.legacy_id='places:'||audience||':'||substr(ref,17)
+       AND i.snapshot_id=b.snapshot_id AND i.record_id=t.id AND i.payload->>'type'='places'
+     CROSS JOIN LATERAL (SELECT i.payload->'data' d) place
+   ) tests
+ ) provider ON true
+ WHERE t.migrated
+), evidence AS (
+ SELECT o.*,
+   coalesce(sealed AND state->>'createdByHuman'='false' AND s=state#>'{corrections,spatial}'
+    AND NOT (s ? 'measurement') AND (same OR same_claim)
+    AND (NOT has_native OR (
+      native->>'id'=id AND native->>'source_kind'='CATALOG' AND native->>'footprint_mode'='AUTOMATIC'
+      AND native->>'last_human_editor_id' IS NULL AND native->>'created_by' IS NULL
+      AND native->>'projection_actor_user_id' IS NULL AND native->>'created_by_service' IS NOT NULL
+      AND (native->>'last_human_edit_at' IS NULL OR native->>'last_human_edit_at'=native->>'created_at')
+      AND EXISTS(SELECT FROM climbing.imported_records i WHERE i.origin='rockdev' AND
+         i.legacy_id='containers:'||o.id AND i.snapshot_id=o.mutation_id AND i.record_id=o.id
+         AND i.payload->>'type'='containers')
+    )),false) proven
+ FROM originals o
+)
+SELECT h.record_id,h.head,h.revision,h.field,h.machine AND coalesce(e.proven,true) machine,
+ CASE WHEN e.id IS NOT NULL THEN jsonb_build_object(
+   'sealed',e.sealed,'providerPointMatch',coalesce(e.same_point,false),'providerOutlineMatch',coalesce(e.same_shape,false),
+   'sameProviderRow',coalesce(e.same,false),'sameContributionGeometry',e.same_claim,
+   'memberDerived',coalesce(e.members>0,false),'catalogAutomatic',coalesce(e.native->>'source_kind'='CATALOG'
+     AND e.native->>'footprint_mode'='AUTOMATIC',false),
+   'curated',coalesce(e.native->>'footprint_mode'='CURATED',false),
+   'nativeEditor',e.native->>'last_human_editor_id' IS NOT NULL OR e.native->>'created_by' IS NOT NULL
+     OR e.native->>'projection_actor_user_id' IS NOT NULL,
+   'verifiedProviderCopy',e.proven) END migration
+FROM history h LEFT JOIN evidence e ON h.record_id=e.id AND h.revision=e.revision AND h.field='spatial'`
+
+export const spatialInspectionSQL=`WITH audit AS (__GATED__), target AS (
+ SELECT id,revision,state,state#>'{record,spatial}' s FROM climbing.records
+ WHERE id=ANY($1::text[]) AND state#>>'{record,visibility}'='PUBLIC'
+ AND state#>>'{record,stage}'<>'ARCHIVED' AND state#>>'{record,kind}' IN ('REGION','AREA','SECTOR','CLIFF','BOULDER')
+), events AS (
+ SELECT r.id,c.*,lag(c.state) OVER w previous,lag(c.revision) OVER w prior
+ FROM target r CROSS JOIN LATERAL (
+  SELECT revision,state,actor,operation,mutation_id,decision_id FROM climbing.changes
+  WHERE record_id=r.id AND revision<=r.revision ORDER BY revision DESC LIMIT 512
+ ) c WINDOW w AS (PARTITION BY r.id ORDER BY c.revision)
+), transitions AS (
+ SELECT e.id,e.revision,e.operation,a.machine,a.migration,
+   e.state#>'{corrections,spatial}' IS DISTINCT FROM previous#>'{corrections,spatial}' correction_changed,
+   e.state#>'{record,spatial}' IS DISTINCT FROM previous#>'{record,spatial}' geometry_changed,
+   -- A legacy import may have preceded public visibility. Reveal only
+   -- classifications about geometry still identical on the public head.
+   CASE WHEN a.migration IS NOT NULL AND e.state#>'{record,spatial}'=r.s
+     AND e.state#>'{corrections,spatial}'=r.s THEN 'MIGRATION'
+    WHEN e.state#>>'{record,visibility}' IS DISTINCT FROM 'PUBLIC' THEN 'RESTRICTED'
+    WHEN e.prior IS NOT NULL AND e.prior<>e.revision-1 THEN 'GAP'
+    WHEN a.migration IS NOT NULL THEN 'MIGRATION'
+    WHEN e.prior IS NULL AND e.revision<>1 THEN 'UNRESOLVED_START'
+    WHEN e.state#>>'{record,spatial,measurement,method}'='MANUAL' THEN 'MANUAL'
+    WHEN e.actor='service:rockingest' AND a.machine AND e.state#>'{record,spatial,evidenceIds}' ? 'rockingest:cartography:v1' THEN 'SIGNED_RESIDENT'
+    WHEN e.actor='service:rockexplorer:guide-photos' AND a.machine THEN 'PROVIDER_MEDIA'
+    WHEN e.actor='service:rockexplorer:retire-legacy-inputs' AND a.machine THEN 'PROVIDER_RETIREMENT'
+    WHEN e.actor ~ '^(user:)?[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' THEN 'USER'
+    WHEN e.state#>'{derivations,spatial}'=e.state#>'{record,spatial}' THEN 'DERIVATION'
+    WHEN e.actor LIKE 'service:%' THEN 'SERVICE'
+    ELSE 'UNKNOWN' END origin
+ FROM events e JOIN target r ON r.id=e.id LEFT JOIN audit a ON a.record_id=e.id AND a.revision=e.revision AND a.field='spatial'
+), changes AS (
+ SELECT * FROM transitions WHERE correction_changed OR geometry_changed
+)
+SELECT jsonb_build_object('head',r.revision,'firstObserved',min(e.revision),'continuous',count(*)=r.revision-min(e.revision)+1,
+ 'correctionMatchesStored',r.s=r.state#>'{corrections,spatial}',
+ 'measured',r.s ? 'measurement','manual',coalesce(r.s#>>'{measurement,method}'='MANUAL',false),
+ 'residentMarker',r.s->'evidenceIds' ? 'rockingest:cartography:v1',
+ 'spatialConfirmation',EXISTS(SELECT FROM jsonb_array_elements(r.state->'confirmations') x WHERE x->>'field'='spatial'),
+ 'historyCheck',CASE WHEN NOT (r.state->'corrections' ? 'spatial') THEN 'NO_CORRECTION'
+    WHEN (SELECT bool_and(machine) FROM audit WHERE record_id=r.id AND field='spatial') THEN 'MACHINE_CHAIN'
+    ELSE 'PROTECTED_OR_UNRESOLVED' END,
+ 'migration',(SELECT migration FROM changes WHERE id=r.id AND origin='MIGRATION'),
+ 'changeCount',(SELECT count(*) FROM changes WHERE id=r.id),
+ 'events',(SELECT jsonb_agg(CASE WHEN origin='RESTRICTED' THEN jsonb_build_object('origin',origin)
+   ELSE jsonb_build_object('revision',revision,'origin',origin,'correctionChanged',correction_changed,
+    'storedChanged',geometry_changed,'verifiedTransition',machine) END ORDER BY revision)
+   FROM (SELECT * FROM changes WHERE id=r.id ORDER BY revision DESC LIMIT 16) recent)
+) result FROM target r JOIN events e ON e.id=r.id
+GROUP BY r.id,r.revision,r.state,r.s HAVING bool_or(e.revision=r.revision AND e.state=r.state)`
+
+export const spatialSQL=spatialGateSQL.replace('__HISTORY__',()=>fieldHistorySQL(['spatial','line','pathSections','traceComparisons','segmentIds',
+  'parkingId','rockIds','name','description','approachTerminal'],['spatial']))
+export const inspectSpatialSQL=spatialInspectionSQL.replace('__GATED__',()=>spatialSQL)
 function fieldHistorySQL(fields,migration){
   const quote=k=>"'"+k+"'"
   return `WITH wanted AS (

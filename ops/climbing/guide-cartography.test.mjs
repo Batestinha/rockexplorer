@@ -5,7 +5,7 @@ import {test} from 'node:test'
 import * as core from '../../dist/climbing/record-state.js'
 import {assertClimbingGraph} from '../../dist/climbing/model.js'
 import {assertImportedBoundaries} from '../../dist/climbing/imported-boundaries.js'
-import {mapDocument,packet,revise,checkTrace,spatialSQL} from './guide-revision.mjs'
+import {mapDocument,packet,revise,checkTrace,inspectSpatialSQL,spatialSQL} from './guide-revision.mjs'
 import {sectorOutlines} from '../../services/climbing-api/dist/sector-outlines.js'
 import {planApproachTerminals} from '../../services/climbing-api/dist/approach-terminals.js'
 import {planApproachDerivations} from '../../services/climbing-api/dist/approach-derivations.js'
@@ -552,6 +552,7 @@ test('the owner persists, reconciles and reads back the precise decision and wal
         await db.query(read(new URL(file,dir),'utf8'))
       await db.query('UPDATE climbing.contract_activation SET active=true WHERE version=2')
       const migrated=migratedSector(other),snapshot=uid(),seal=digest(migrated)
+      migrated.contributions[0].key='climbing_ingest:'+sourceId+':'+other
       for(const [id,s] of new Map(graph).set(other,migrated))
         await db.query('INSERT INTO climbing.records(id,revision,state) VALUES($1,$2,$3)',[id,s.record.revision,s])
       await db.query(`INSERT INTO climbing.changes(record_id,revision,state,operation,actor,mutation_id,decision_id)
@@ -568,6 +569,36 @@ test('the owner persists, reconciles and reads back the precise decision and wal
         const missing=await audit()
         assert.throws(()=>revise(before,correction,core,missing),/unresolved spatial correction/)
         await client.query("INSERT INTO climbing.backfills(snapshot_id,snapshot_sha256,receipt) VALUES($1,$2,'{}')",[snapshot,seal])
+        const origin=async()=> (await client.query(inspectSpatialSQL,[[other]])).rows[0].result
+        const original=async(origin,key,type,data)=>{
+          const payload={type,data}
+          await client.query('INSERT INTO climbing.imported_records(record_id,origin,legacy_id,legacy_revision,payload_sha256,payload,snapshot_id) VALUES($1,$2,$3,1,$4,$5,$6)',
+            [other,origin,key,digest(payload),payload,snapshot])
+        }
+        const blocked=async()=>{
+          assert.equal((await origin()).historyCheck,'PROTECTED_OR_UNRESOLVED')
+          const rows=await audit()
+          assert.throws(()=>revise(before,correction,core,rows),/unresolved spatial correction/)
+        }
+        await blocked()
+        const native={id:other,source_kind:'CATALOG',footprint_mode:'AUTOMATIC',created_by_service:'fixture'}
+        const spatial=migrated.record.spatial
+        const key='places:MEMBERS:'+sourceId+':'+other
+        await original('rockdb',key,'places',{position:spatial.point,footprint:spatial.footprint,boulder_count:3})
+        for(const flags of [{footprint_mode:'CURATED'},{last_human_editor_id:uid()},{created_by:uid()},
+          {projection_actor_user_id:uid()},{last_human_edit_at:'later'}]){
+          await client.query('SAVEPOINT protected')
+          await original('rockdev','containers:'+other,'containers',{...native,...flags})
+          await blocked()
+          await client.query('ROLLBACK TO protected')
+        }
+        await original('rockdev','containers:'+other,'containers',native)
+        const history=await origin()
+        assert.equal(history.firstObserved,9)
+        assert.equal(history.migration.verifiedProviderCopy,true)
+        assert.equal(history.migration.memberDerived,true)
+        assert.equal(history.events[0].origin,'MIGRATION')
+        console.log('PASS provider geometry origin, unverified migration and legacy human guards')
         const changes=revise(before,correction,core,await audit())
         await store.persistGraph(client,{id:'service:rockingest',decisionId:uid()},correction.request,before,changes,new Map(),'EDIT',correction.request,true)
         assert.deepEqual([...changes.keys()],[other])
