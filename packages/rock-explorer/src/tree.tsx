@@ -14,7 +14,7 @@ import type {LeadSummary} from './exploration'
 import {leadTitle} from './leads'
 import {GeographicMetrics,geographicSummary} from '@topomare/rockexplorer/GeographicSymbol'
 import type {useGeographicIndex} from './geographic-index'
-import { countryFlag, type GeoTarget, type AreaBranch } from './geography'
+import { branchTarget, countryFlag, type GeoTarget, type AreaBranch } from './geography'
 import { browsePath } from './visibility'
 
 export type Branches = { scope: string; openCountries:boolean; geography: Map<string,boolean>; expanded: Map<string,boolean>; automatic: boolean }
@@ -131,6 +131,7 @@ export function GeographicTree({index,nav,...props}:Props & {index:ReturnType<ty
       const flag = subdivision ? null : countryFlag(key)
       const Icon = !group.name ? MapPinOff : subdivision ? MapIcon : Globe2
       const area=group.area
+      const targetArea=area&&branchTarget(group)
       return <li key={key}>
         <div className="rx-geo-row">
         <button type="button" ref={target?.area.id===key?focused:undefined} className="rx-row rx-geography" data-geo-id={key} data-level={subdivision?'subdivision':'country'}
@@ -146,8 +147,8 @@ export function GeographicTree({index,nav,...props}:Props & {index:ReturnType<ty
             </span>}
           </span>
         </button>
-        {area&&<Button flat icon={<MapPinned/>} aria-label={t('Show on map','Mostrar no mapa')+' · '+name}
-          onClick={()=>nav.locateArea({area,country:group.country})}/>}
+        {targetArea&&!targetArea.listOnly&&<Button flat icon={<MapPinned/>} aria-label={t('Show on map','Mostrar no mapa')+' · '+name}
+          onClick={()=>nav.locateArea(targetArea)}/>}
         </div>
         {expanded && (group.children.length ? level(group.children,true) : records(group))}
       </li>

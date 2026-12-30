@@ -1,7 +1,7 @@
 import { browseFrame } from './cartography'
 import {LocationScope} from './LocationScope'
 import {levels,selectedLocations} from './location-filter'
-import {LAST_COUNTRY_OPEN_ZOOM,SUBDIVISION_OPEN_ZOOM,type GeoTarget} from './geography'
+import {landingBounds,LAST_COUNTRY_OPEN_ZOOM,SUBDIVISION_OPEN_ZOOM,type GeoTarget} from './geography'
 import type { Visibility } from './geographic-index'
 import { closed } from './tree'
 import { extent } from './cartography'
@@ -136,9 +136,11 @@ export default function Explorer({ tool, visible=true, ...ctx }: Context & { vis
     if(!map||!frameArea||list)return
     const handle=requestAnimationFrame(()=>{
       map.resize()
-      const {level,openBounds,label}=frameArea.area
-      const fit=map.cameraForBounds(openBounds,{padding:24})
-      const zoom=level===1?Math.max(fit?.zoom??0,SUBDIVISION_OPEN_ZOOM):Math.min(fit?.zoom??LAST_COUNTRY_OPEN_ZOOM,LAST_COUNTRY_OPEN_ZOOM)
+      const {level,label}=frameArea.area
+      const openBounds=landingBounds(frameArea,box=>
+        (map.cameraForBounds(box,{padding:24})?.zoom??0)>=SUBDIVISION_OPEN_ZOOM)
+      const fit=map.cameraForBounds(openBounds,{padding:24,maxZoom:frameArea.frames?SUBDIVISION_OPEN_ZOOM:map.getMaxZoom()})
+      const zoom=frameArea.frames?SUBDIVISION_OPEN_ZOOM:level===1?Math.max(fit?.zoom??0,SUBDIVISION_OPEN_ZOOM):Math.min(fit?.zoom??LAST_COUNTRY_OPEN_ZOOM,LAST_COUNTRY_OPEN_ZOOM)
       map.easeTo({center:fit?.center??label,zoom,bearing:0,duration:350})
       setFrameArea(undefined)
     })

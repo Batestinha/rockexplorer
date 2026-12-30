@@ -274,3 +274,31 @@ test('review supersedes unlocated fallback and coordinates, with mixed branches 
   assert(matchLocation(row,new Set(['country:FR']),locations))
   assert(!matchLocation({...unknown,path:[row]},new Set(['country:ES']),locations))
 })
+
+import {branchTarget,landingBounds} from '../src/geography.ts'
+const frameGroup=items=>({area:{id:'subdivision',level:1,openBounds:[-8,20,8,50]},country:'country',
+  items,children:[],areas:[],leads:0,searches:0,total:items.length})
+const framed=(id,bounds)=>({...place(id,1),geometry:null,details:{openingBounds:bounds}})
+test('an unlocated root frames the visible descendants without acquiring a position',()=>{
+  const root=framed('root',[[5,24],[6,25]])
+  const target=branchTarget(frameGroup([root,place('empty',1)]))
+  assert.deepEqual(landingBounds(target,()=>true),[5,24,6,25])
+  assert.equal(root.geometry,null)
+  assert.equal(branchTarget(frameGroup([place('empty',1)])).listOnly,true)
+})
+test('preserves country drill-down and avoids the gap between distant clusters',()=>{
+  const group=frameGroup([framed('south',[[2,23],[3,24]]),framed('north',[[5,46],[6,47]])])
+  const target=branchTarget(group)
+  assert.deepEqual(landingBounds(target,()=>true),[2,23,6,47])
+  assert.deepEqual(landingBounds(target,box=>box[3]-box[1]<2),[2,23,3,24])
+  const country=branchTarget({...frameGroup([]),children:[group]})
+  assert.deepEqual(landingBounds(country,()=>false),country.area.openBounds)
+})
+test('does not send a mixed branch to a different subdivision or use hidden records',()=>{
+  const remote=framed('shared',[[30,28],[31,29]])
+  remote.details.administrative={status:'MIXED'}
+  const hidden={...framed('closed',[[4,24],[5,26]]),lifecycle:'ARCHIVED'}
+  assert.equal(branchTarget(frameGroup([remote,hidden])).listOnly,true)
+  const gym={...place('gym',0),geometry:{type:'Point',coordinates:[4,23]}}
+  assert.deepEqual(landingBounds(branchTarget(frameGroup([remote,hidden,gym])),()=>true),[4,23,4,23])
+})

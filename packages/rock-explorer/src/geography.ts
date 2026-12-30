@@ -1,3 +1,4 @@
+import {extent} from './cartography.ts'
 import {memberKeys} from './guide-regions.ts'
 import type { DisciplineMix, Discipline } from '@topomare/rockexplorer/map/discipline-mix'
 import type { SearchArea } from './exploration'
@@ -29,7 +30,8 @@ export interface LeadGroup {
   kind:'terrain'|'boulder'|'cliff'
   count:number
 }
-export type GeoTarget={country:string;area:AdministrativeAreaRef;listOnly?:boolean}
+type Frame=AdministrativeAreaRef['openBounds']
+export type GeoTarget={country:string;area:AdministrativeAreaRef;listOnly?:boolean;frames?:Frame[]}
 export interface AreaBranch {
   area:AdministrativeAreaRef|null
   country:string
@@ -45,6 +47,46 @@ export interface AreaBranch {
   matches:number
   items:Item[]
   children:AreaBranch[]
+}
+
+// Entering an administrative group is a camera operation. Use only visible
+// branch records. The owner can supply descendant bounds without a parent pin.
+export function branchTarget(branch:AreaBranch):GeoTarget{
+  const area=branch.area!
+  const target={area,country:branch.country}
+  if(branch.children.some(child=>child.area))return target
+  const frames:Frame[]=[]
+  for(const group of [branch,...branch.children]){
+    for(const item of group.items){
+      if(item.lifecycle==='ARCHIVED'||item.lifecycle==='BUSTED')continue
+      const box=extent([item])
+      if(box&&box.every(Number.isFinite)){
+        const [w,s,e,n]=area.openBounds
+        // A shared record may span several administrative groups.
+        if(item.details.administrative?.status==='MIXED'&&
+           (box[0]>e||box[2]<w||box[3]<s||box[1]>n))continue
+        frames.push(box)
+      }
+    }
+    for(const search of group.areas)if(search.location){
+      const [x,y]=search.location.coordinates
+      frames.push([x,y,x,y])
+    }
+  }
+  if(!frames.length)return {...target,listOnly:branch.total>0&&!branch.leads&&!branch.searches}
+  return {...target,frames}
+}
+
+// When the detail threshold cannot fit distant clusters, land on a real
+// member instead of the empty space between them. Keep catalogue ordering.
+export function landingBounds(target:GeoTarget,fits:(box:Frame)=>boolean):Frame{
+  const {frames,area}=target
+  if(!frames?.length)return area.openBounds
+  const union=frames.reduce<Frame>(([w,s,e,n],box)=>[
+    Math.min(w,box[0]),Math.min(s,box[1]),Math.max(e,box[2]),Math.max(n,box[3])
+  ],frames[0])
+  if(frames.length===1||fits(union))return union
+  return frames.find(fits)??frames[0]
 }
 
 // Countries open by fit, with at least one full zoom level for subdivisions.

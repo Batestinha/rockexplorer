@@ -6,7 +6,7 @@ import type {Context} from '@rock/contract'
 import {GeographicSymbol,geographicSummary} from '@topomare/rockexplorer/GeographicSymbol'
 import {containerBoundsCenter,containerZoomSteps} from '@topomare/rockexplorer/map/container-zoom'
 import {mapContainerScreen} from '@topomare/rockexplorer/map/selection-camera'
-import {countryFlag,geographicPins,readRoots,SUBDIVISION_OPEN_ZOOM,type GeographicPin,type GeoTarget} from './geography'
+import {branchTarget,landingBounds,countryFlag,geographicPins,readRoots,SUBDIVISION_OPEN_ZOOM,type GeographicPin,type GeoTarget} from './geography'
 import {useGeographicIndex,type useSearchAreas,type Visibility} from './geographic-index'
 import {browsePath} from './visibility'
 import {useBrowsePage} from './LocationScope'
@@ -120,16 +120,16 @@ export function GeographicPins({map,pins,ctx,filtered,browse,location}:{
     {ordered.map(({branch,zoom})=>{
       const area=branch.area!,summary=geographicSummary(branch,filtered,ctx.lang)
       const title=area.name+' · '+summary.text
-      const [w,s,e,n]=area.openBounds
-      const listOnly=!branch.children.some(child=>child.area)&&branch.total>0&&
-        !branch.leads&&!branch.searches&&[...branch.items,...branch.children.flatMap(child=>child.items)]
-          .every(item=>item.details.administrative&&!item.geometry&&!item.extent&&!item.details.openingBounds)
+      const target=branchTarget(branch)
+      const listOnly=target.listOnly
       const identity={level:area.level,name:area.name,flag:countryFlag(area.id)}
       return <div key={area.id} className="rx-geo-pin" data-geo-id={area.id} data-count={branch.total}>
         <i aria-hidden/>
         <button type="button" aria-label={(listOnly?ctx.t('Show in list','Mostrar na lista'):ctx.t('Zoom in','Aproximar'))+' · '+title} title={title} onClick={()=>{
-          browse({country:branch.country,area,listOnly})
+          browse(target)
           if(listOnly)return
+          const [w,s,e,n]=landingBounds(target,box=>
+            (map.cameraForBounds(box,{padding:24,bearing:map.getBearing()})?.zoom??0)>=zoom)
           map.easeTo({center:containerBoundsCenter([[w,s],[e,n]]),zoom,duration:350})
         }}>
           <GeographicSymbol {...identity} summary={summary}/>
