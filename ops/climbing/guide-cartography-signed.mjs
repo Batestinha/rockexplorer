@@ -7,7 +7,7 @@ import {writeFileSync} from 'node:fs'
 import {execFile,execFileSync} from 'node:child_process'
 import {promisify} from 'node:util'
 import {canonicalValue} from '../../dist/climbing/record-state.js'
-import {spatialSQL} from './guide-revision.mjs'
+import {mapDocumentSQL,spatialSQL} from './guide-revision.mjs'
 
 const digest=x=>createHash('sha256').update(canonicalValue(x)).digest('hex')
 export async function signedCartography(db,store,url,packets){
@@ -34,9 +34,11 @@ export async function signedCartography(db,store,url,packets){
       const {scope,request,operation,importer,original,plan}=p
       const {recordId:id,revision}=plan.actions[0]
       const before=await snapshot(),history=(await db.query(spatialSQL,[[id]])).rows
+      const proof=plan.subject==='sourceMapSpread'
+        ? {[p.sourceId]:(await db.query(mapDocumentSQL,[p.sourceId])).rows} : {[id]:history}
       const named=!!p.edits[0].value.destinations,env=named?testGate:{}
       const project=env=>JSON.parse(execFileSync(process.execPath,['/proof/project.mjs'],{env,
-        input:canonicalValue([[p],before,false,[],{[id]:history}])}))
+        input:canonicalValue([[p],before,false,[],proof])}))
       if(named)assert.throws(()=>project({}),/Formation destination reader gate is off/)
       const projection=project(env)
       const [row]=projection.rows
@@ -61,6 +63,15 @@ export async function signedCartography(db,store,url,packets){
       assert.deepEqual(rest(after),rest(before))
       const stored=after.find(s=>s.record.id===id)
       assert.equal(digest(stored),row.after)
+      if(plan.subject==='sourceMapSpread'){
+        const views=p.edits[0].value.views
+        assert.deepEqual(row.mapViews,views.map(({assetId,hash,source})=>({assetId,hash,source})))
+        const item=(await store.explorer(['PUBLIC'])).item(id)
+        assert.deepEqual(item.media.map(m=>m.source),views.map(m=>m.source))
+        assert.deepEqual(stored.record.spatial,before.find(s=>s.record.id===id).record.spatial)
+        console.log('PASS signed first map, failed seal, commit, receipt, public page and figure readback')
+        continue
+      }
       assert.deepEqual(stored.record.spatial,row.geography.spatial)
       if(plan.subject==='walkingNetwork'){
         const index=await store.explorer(['PUBLIC']),item=index.item(id)

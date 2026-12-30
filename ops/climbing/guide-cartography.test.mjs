@@ -5,7 +5,7 @@ import {test} from 'node:test'
 import * as core from '../../dist/climbing/record-state.js'
 import {assertClimbingGraph} from '../../dist/climbing/model.js'
 import {assertImportedBoundaries} from '../../dist/climbing/imported-boundaries.js'
-import {packet,revise,checkTrace,spatialSQL} from './guide-revision.mjs'
+import {mapDocument,packet,revise,checkTrace,spatialSQL} from './guide-revision.mjs'
 import {sectorOutlines} from '../../services/climbing-api/dist/sector-outlines.js'
 import {planApproachTerminals} from '../../services/climbing-api/dist/approach-terminals.js'
 import {planApproachDerivations} from '../../services/climbing-api/dist/approach-derivations.js'
@@ -426,6 +426,7 @@ test('the owner persists, reconciles and reads back the precise decision and wal
         const plain=uid(),child=uid()
         for(const [key,s] of [state(isolated,'AREA',region,'Island'),state(plain,'AREA',region,'Plateau'),
             state(child,'SECTOR',plain,'Headland')]){
+          if(key===plain)citeMap(s)
           await db.query('INSERT INTO climbing.records(id,revision,state) VALUES($1,1,$2)',[key,s])
           await db.query("INSERT INTO climbing.changes(record_id,revision,state,operation,actor,mutation_id,decision_id) VALUES($1,1,$2,'CREATE','service:rockingest',$3,$4)",[key,s,uid(),uid()])
         }
@@ -439,6 +440,7 @@ test('the owner persists, reconciles and reads back the precise decision and wal
         packets.push(make('walkingNetwork',[[uid(),{...fragment,sectorRevision:(await visible(sectorId)).revision,
           parking:null,segments:[{id:edge,revision:(await visible(edge)).revision}],
           journey:{...journey,start:'GAP',end:'DESTINATION'},destinations:[{id:rock,revision:(await visible(rock)).revision}]},0]]))
+        packets.push(make('sourceMapSpread',[[plain,firstMap(plain,2,2),2]],child))
         await signedCartography(db,store,url,packets)
         assert.equal((await reconcileOutlines(db)).bumped,0)
         assert.equal((await visible(isolated)).spatial.point,null)
@@ -449,6 +451,63 @@ test('the owner persists, reconciles and reads back the precise decision and wal
       await admin.end()
     }
   })
+
+function citeMap(state){
+  const [claim]=state.contributions
+  claim.key='guide_index:'+state.record.id
+  claim.claimIds=[sha('earlier evidence')]
+  claim.fields.sources=[{sourceId,subjectId:uid(),guide:'Example',kind:'file'}]
+  state.record={...core.resolveRecordState(state),revision:state.record.revision}
+  return state
+}
+function firstMap(areaId,areaRevision,sectorRevision){
+  const mapId=uid()
+  const original=sha('guide'),h=sha('rockingest:pdf:'+original)
+  const sourceDocumentId=[h.slice(0,8),h.slice(8,12),'8'+h.slice(13,16),'a'+h.slice(17,20),h.slice(20,32)].join('-')
+  const view=(role,crop)=>({hash:sha(uid()),receipt:sha(uid()),assetId:uid(),byteSize:90,crop:sha(uid()),
+    source:{sourceId,sourceDocumentId,mapId,order:1,role,page:4,printedPage:83,crop}})
+  return {areaId,areaRevision,sectorRevision,mapId,views:[view('PAGE',null),view('FIGURE',[0.1,0.2,0.7,0.4])]}
+}
+test('first map binds an authorized index document, keeps corrections and rejects stale or unsupported identity',()=>{
+  for(const id of [region,area,sectorId]){
+    const g=structuredClone(graph),state=citeMap(g.get(id))
+    const value=firstMap(area,1,1)
+    const apply=()=>revise(g,make('sourceMapSpread',[[id,value]]),core,new Map([[sourceId,[]]])).get(id)
+    const result=apply()
+    assert.equal(result.record.revision,2)
+    assert.deepEqual(result.record.media.map(m=>m.source),value.views.map(v=>v.source))
+    assert.deepEqual(result.contributions,state.contributions)
+    assert.deepEqual(state.record.media,[])
+    value.areaRevision++
+    assert.throws(apply,/Changed map ancestry/)
+    value.areaRevision--
+    const old=value.views[0].source.sourceDocumentId
+    value.views[0].source.sourceDocumentId=uid()
+    assert.throws(apply,/Inspect the current map document/)
+    value.views[0].source.sourceDocumentId=old
+    state.contributions[0].withdrawn=true
+    assert.throws(apply)
+    state.contributions[0].withdrawn=false
+    g.get(sectorId).pendingCorrections={}
+    assert.throws(apply)
+  }
+})
+test('map witness rejects wrong editions, conflicting document IDs, withdrawn heads and uncited sources',()=>{
+  const s=citeMap(structuredClone(graph.get(area)))
+  const original=sha('guide'),doc={document:uid(),digest:original,active:true}
+  const inspect=documents=>mapDocument(s,1,sourceId,'Example',original,documents)
+  assert.deepEqual(inspect([doc]),{sourceDocumentId:doc.document,basis:'DELIVERY'})
+  assert.equal(inspect([]).basis,'INDEX_PDF')
+  for(const rows of [undefined,[{...doc,active:false}],[{...doc,digest:sha('other')}],
+    [doc,{...doc,digest:sha('other')}],[doc,{...doc,document:uid()}]])assert.throws(()=>inspect(rows))
+  s.contributions[0].claimIds.push(sha('other'))
+  assert.throws(()=>inspect([]))
+  assert.throws(()=>mapDocument(s,2,sourceId,'Example',original,[doc]))
+  assert.throws(()=>mapDocument(s,1,uid(),'Example',original,[doc]))
+  assert.throws(()=>mapDocument(s,1,sourceId,'Different',original,[doc]))
+  s.reviewHold={}
+  assert.throws(()=>inspect([doc]))
+})
 
 function spread(id){
   const before=migratedSector(id),source=before.record.media[0].source

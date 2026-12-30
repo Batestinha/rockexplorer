@@ -2503,7 +2503,42 @@ function galleryMedia(graph,p,holder,value,origins){
 
 // Assemble a reviewed map on the granted sector or its current ancestors.
 // Preserve original page assets, including those already carried by a provider.
-function originalMaps(graph,p,core){
+// The same source can have more than one edition. A title, a sibling
+// picture or an arbitrary UUID cannot select one. Use the complete history
+// for conflicts but require a live delivery for a delivered document.
+export const mapDocumentSQL=`SELECT d.payload->>'sourceDocumentId' document,
+ d.payload->>'sourceSha256' digest,bool_or(h.operation='UPSERT' AND h.revision_id=d.revision_id) AS active
+ FROM climbing.climb_deliveries d LEFT JOIN climbing.climb_heads h
+ ON (h.source_id,h.climb_id)=(d.source_id,d.climb_id)
+ WHERE d.source_id=$1 GROUP BY 1,2 LIMIT 257`
+
+export function mapDocument(state,revision,sourceId,guide,original,documents){
+  const r=available(state)
+  assert(['SECTOR','AREA','REGION'].includes(r.kind)&&r.revision===revision,'Stale map witness')
+  assert(uuid(sourceId)&&hex(original)&&typeof guide==='string'&&guide.trim(),'Invalid map source')
+  const cited=s=>s.sourceId===sourceId&&s.guide===guide&&s.kind==='file'&&!s.url
+  const refs=r.sources.filter(cited)
+  assert(refs.length===1,'Expected one current PDF citation')
+  const claims=state.contributions.filter(c=>!c.withdrawn&&c.fields.sources?.some(s=>
+    cited(s)&&s.subjectId===refs[0].subjectId))
+  assert(claims.length===1&&!claims[0].markedReview&&!claims[0].unverified,'Missing active map source claim')
+  assert(Array.isArray(documents)&&documents.length<=256,'Missing or excessive document history')
+  if(documents.length){
+    const hits=documents.filter(d=>d.digest===original)
+    assert(hits.length===1&&hits[0].active&&uuid(hits[0].document)&&
+      documents.filter(d=>d.document===hits[0].document).length===1,'Missing, retired or conflicting document witness')
+    return {sourceDocumentId:hits[0].document,basis:'DELIVERY'}
+  }
+  // Old guide_index imports did not allocate a document UUID. The signer
+  // verifies the one permitted PDF against the registered edition first.
+  const [claim]=claims
+  assert(claim.key==='guide_index:'+r.id&&claim.claimIds.every(hex)&&
+    (claim.claimIds.length===1||claim.claimIds.length===2&&claim.claimIds[1]===original),
+    'No exact index document witness')
+  return {sourceDocumentId:documentKey(original),basis:'INDEX_PDF'}
+}
+
+function originalMaps(graph,p,core,documents){
   assert(p.operation==='AMEND'&&p.edits.length===1)
   const [a]=p.plan.actions,[item]=p.edits
   assert(item.field==='sourceMapSpread'&&hex(item.assessment)&&a.finding===item.finding&&
@@ -2520,6 +2555,12 @@ function originalMaps(graph,p,core){
   const prior=group(mapId),base=prior[0]?.source??views[0].source
   assert(base.sourceId===p.sourceId&&uuid(base.sourceDocumentId)&&
     (prior.length||[sector,area,r].some(t=>t.sources.some(s=>s.guide===p.guide&&s.sourceId===p.sourceId))),'Uncited map')
+  if(!prior.length){
+    const witness=[r,area,sector].find(t=>t.sources.some(s=>s.guide===p.guide&&s.sourceId===p.sourceId))
+    const binding=mapDocument(graph.get(witness.id),witness.revision,p.sourceId,p.guide,p.original,documents)
+    assert.equal(base.sourceDocumentId,binding.sourceDocumentId,'Inspect the current map document before attaching')
+    assert(state.corrections.container?.guideMaps?.status!=='ABSENT','Protected map absence')
+  }
   assert(new Set([mapId,...adjoin]).size===1+adjoin.length)
   const moved=new Map()
   for(const id of adjoin){
@@ -2677,7 +2718,8 @@ function documentary(graph,p,core,history){
 
 export function revise(graph,p,core,histories=new Map()){
   if(p.plan.subject==='documentaryPhoto')return documentary(graph,p,core,histories)
-  if(p.plan.subject==='sourceMapSpread')return originalMaps(graph,p,core)
+  if(p.plan.subject==='sourceMapSpread')return originalMaps(graph,p,core,histories.get(p.sourceId))
+  assert(!p.edits.some(e=>e.field==='sourceMapSpread'),'Use the dedicated sourceMapSpread subject')
   if(spatialSubject(p.plan.subject))return geographyAmendment(graph,p,core,histories)
   if(p.plan.subject==='webGallery')return webGallery(graph,p,core,histories)
   if(p.plan.subject==='routeHistory')return historicalRoutes(graph,p,core,histories)
@@ -3026,6 +3068,8 @@ async function run(){
       assert.equal(rows.length,1,'Missing unique signed photo history')
       histories.set(ids[0],rows[0])
     }
+    if(p.plan.subject==='sourceMapSpread')
+      histories.set(p.sourceId,(await query(mapDocumentSQL,[p.sourceId])).rows)
     const reviewing=p.plan.subject==='editorialReview'
     if(p.plan.subject==='topoRevision'||(p.edits[0].field==='guideGallery'&&p.edits[0].value.direct)){
       const owner=graph.get(p.plan.actions[0].recordId)?.record

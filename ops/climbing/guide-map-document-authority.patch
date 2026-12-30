@@ -1,0 +1,111 @@
+--- a/authorize.py
++++ b/authorize.py
+@@ -236,4 +236,23 @@
++def map_edition(original,guide):
++    policy=read(root/'library.json')
++    # The resident has hashed the actual bytes and sealed this request's
++    # authorized list. Some older catalogues lack a display authorization flag.
++    check((root/'authorized').read_text().splitlines()==[original] and original not in policy['web']
++          and original not in policy.get('held',[]),'Use one authorized PDF')
++    docs=policy['documents']
++    matches=[d for d in docs if guide in ((d.get('edition') or {}).get('file'),(d.get('edition') or {}).get('title'))]
++    check(len(matches)==1 and matches[0]['id']==original and matches[0].get('authorized',True) is True
++          and sum(d['id']==original for d in docs)==1,'Missing or ambiguous registered map edition')
++
++
+ def preflight(packet,chart):
+     chapter=packet['original']
++    if any(e.get('field')=='sourceMapSpread' for e in packet['edits']):
++        check(packet['plan']['subject']=='sourceMapSpread','Use the dedicated sourceMapSpread subject')
++    if packet['plan']['subject']=='sourceMapSpread':
++        owner=chart[packet['plan']['actions'][0]['recordId']]['state']['record']
++        group=packet['edits'][0]['value']['mapId']
++        if not any(m['kind']=='SOURCE_MAP' and m['source']['mapId']==group for m in owner['media']):
++            map_edition(chapter,packet['guide'])
+     physicalAccess=packet['plan']['subject']=='placeAccess' and any(
+         chart[a['recordId']]['state']['record']['kind'] in ('BOULDER','CLIFF') for a in packet['plan']['actions'])
+@@ -635,4 +635,9 @@
+         done.append(dict(id=rid,name=after[rid]['name'],photos=len(after[rid]['media']),
+                          revision=after[rid]['revision'],decision=a['decision']))
++        if packet['plan']['subject']=='sourceMapSpread':
++            views=[dict(assetId=m['assetId'],hash=m['sha256'],source=m['source']) for m in after[rid]['media']
++                   if m['kind']=='SOURCE_MAP' and m['source']['mapId']==e['value']['mapId']]
++            check(views==projected[rid]['mapViews'],'Source map views changed after publication')
++            done[-1]['mapViews']=views
+         if packet['plan']['subject']=='walkingNetwork':
+             geometry=projected[rid]['geography']
+--- a/project.py
++++ b/project.py
+@@ -41,3 +41,4 @@
+-if any('inspect' in p for p in packets) and not grade_inspect:
++map_inspect=any('mapSourceId' in v for p in packets for v in p.get('inspect',[]))
++if any('inspect' in p for p in packets) and not grade_inspect and not map_inspect:
+     check(len(packets)==1 and Path('operation').read_text()=='preview','Status is preview only')
+     p=packets[0]
+@@ -87,4 +87,21 @@
+ graph={}
+ history={}
++if map_inspect or any(p.get('plan',{}).get('subject')=='sourceMapSpread' for p in packets):
++    check(len(packets)==1,'Use one source map packet')
++    p=packets[0]
++    if map_inspect:
++        from authorize import public_graph, map_edition
++        check(set(p)=={'original','inspect'} and Path('operation').read_text()=='preview'
++              and len(p['inspect'])==1 and not read(Path('assets.json')),'One read-only map witness')
++        ref,=p['inspect']
++        check(set(ref)=={'id','revision','mapSourceId','guide','inspectionId'} and type(ref['revision']) is int
++              and all(literal(ref[k])=="'"+ref[k]+"'" for k in ('id','mapSourceId','inspectionId')),'Use exact map inspection fields')
++        map_edition(p['original'],ref['guide'])
++        graph={v['state']['record']['id']:v['state'] for v in public_graph({ref['id']})}
++        source=ref['mapSourceId']
++    else:
++        source=p['sourceId']
++    sql=Path('ops/guide-revision.mjs').read_text().split('export const mapDocumentSQL=`',1)[1].split('`',1)[0]
++    history[source]=query("SELECT coalesce(json_agg(g),'[]') FROM ("+sql.replace('$1',literal(source))+") g")
+ if grade_inspect or legacy_grades:
+     check(len(packets)==1,'Dedicated legacy grade packet required')
+@@ -212,5 +212,5 @@
+ from authorize import additions
+ planned=set()
+-for packet in ([] if inspect or topo or grade_inspect else packets):
++for packet in ([] if inspect or topo or grade_inspect or map_inspect else packets):
+     chart={v['state']['record']['id']:v for v in snapshot(packet,planned=planned)}
+     preflight(packet,chart)
+@@ -259,3 +259,3 @@
+     result['panel']=panel
+ with Path('projection.json').open('xb') as f:f.write(encode(result))
+-if not inspect and not topo and not grade_inspect:validate()
++if not inspect and not topo and not grade_inspect and not map_inspect:validate()
+--- a/ops/project.mjs
++++ b/ops/project.mjs
+@@ -1,5 +1,5 @@
+ // Run offline in the pinned climbing owner image. Never open a database.
+ import * as mediaCore from '/workspace/dist/climbing/published-media.js'
+-import {gradeBinding,diagnoseTopo,inspectTopo,packet,projectTree,revise,evidenceMap,inspectReview as inspectTarget} from '/proof/guide-revision.mjs'
++import {mapDocument,gradeBinding,diagnoseTopo,inspectTopo,packet,projectTree,revise,evidenceMap,inspectReview as inspectTarget} from '/proof/guide-revision.mjs'
+ import {readFileSync as read} from 'node:fs'
+ import {createHash} from 'node:crypto'
+@@ -13,4 +13,14 @@
+ const origins=delivery?evidenceMap(delivery):new Map(Object.entries(history))
+-if(documents[0].inspect){
++if(documents[0].inspect?.[0]?.mapSourceId){
++  const {inspect:[{id,revision,mapSourceId,guide,inspectionId}],original}=documents[0]
++  const ref={id,revision,mapSourceId,inspectionId,original}
++  let evidence
++  try{
++    evidence=mapDocument(graph.get(id),revision,mapSourceId,guide,original,origins.get(mapSourceId))
++  }catch(error){
++    evidence={reason:error.code==='ERR_ASSERTION'?error.message.split('\n')[0].slice(0,100):'Unresolved map evidence'}
++  }
++  console.log(JSON.stringify({readOnly:true,targets:[{...ref,...evidence}]}))
++}else if(documents[0].inspect){
+   const {inspect,original}=documents[0]
+   const targets=inspect.map(({id,revision,gradeSourceId,inspectionId})=>{
+@@ -52,4 +52,7 @@
+     const next=changes.get(a.recordId)
+     rows.push({id:a.recordId,manifest:createHash('sha256').update(bytes).digest('hex'),decision:a.decision,
++      ...(p.plan.subject==='sourceMapSpread'?{mapViews:next.record.media
++        .filter(m=>m.kind==='SOURCE_MAP'&&m.source.mapId===p.edits[i].value.mapId)
++        .map(m=>({assetId:m.assetId,hash:m.sha256,source:m.source}))}:{}),
+       ...(p.plan.subject==='editorialReview'?{acceptedRequest:p.edits[i].value.requestId,ancestry:p.edits[i].value.ancestry}:{}),
+       ...(p.plan.subject==='webGallery'?{webGallery:{asset:p.edits[0].value.asset,
