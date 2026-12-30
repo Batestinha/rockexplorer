@@ -10,6 +10,24 @@ import { shownPreferred } from '@topomare/rockexplorer/climbing/access-presentat
 import { accessSections, approachMode, type ApproachMode, credibleSeconds, orderWalks, readableLegs, shownMetres, type AccessRecord, type AccessSection, type Leg, type Place, type Walk } from './access'
 import { useRead, ancestors, label, marked, type Item, type Observation, type Translate } from './records'
 import { Mark, Name, Row } from './entries'
+import { fragment } from './access'
+
+function GapNotice({record,t}:{record:AccessRecord;t:Translate}){
+  const info=fragment(record)
+  if(!info)return null
+  const status=info.status==='WITHHELD'?t('Directions withheld','Indicações omitidas'):
+    info.status==='CLOSED'?t('Closed','Encerrado'):info.status==='UNKNOWN'?t('Access unknown','Acesso desconhecido'):null
+  return <small>{[info.gap?t('Gap before destination','Falta o troço final'):t('Incomplete coverage','Cobertura incompleta'),
+    status, info.uncertainty!=null && t('Position uncertainty','Incerteza da posição')+' ±'+info.uncertainty+' m'
+  ].filter(Boolean).join(' · ')}</small>
+}
+
+function IntendedRock({ctx,id,sector}:{ctx:Context;id:string;sector?:string|null}){
+  const {data}=useRead<Item>(ctx,/^[0-9a-f-]{36}$/.test(id)?'/v1/explorer/detail?'+new URLSearchParams({id}):null)
+  const rock=data&&data.id===id&&sector&&data.parentId===sector&&['BOULDER','CLIFF'].includes(data.kind)&&
+    data.lifecycle!=='ARCHIVED'&&data.view?.record?.visibility==='PUBLIC'?data:null
+  return <li>{ctx.t('Intended destination beyond gap','Destino previsto após a interrupção')} · {rock?.name||ctx.t('Unavailable','Indisponível')}</li>
+}
 
 type OwnerApproach = Parameters<typeof approachDerived>[0] & Parameters<typeof shownPreferred>[0]
 const derived = (record: AccessRecord) => approachDerived(record as unknown as OwnerApproach)
@@ -46,6 +64,7 @@ function WalkRow({ ctx, walk }: { ctx: Context; walk: Walk }) {
     <span className="rx-entry">
       <strong><Name entry={walk.record} t={t} />{walk.preferred && <Tag color="green">{t('Preferred','Preferida')}</Tag>}</strong>
       <small className="rx-access-mode">{modeLabel(t, walk.mode)}</small>
+      <GapNotice record={walk.record} t={t}/>
       {facts && <small>{walk.mode !== 'mapped' && t('Guide estimate · ','Estimativa do guia · ')}{facts}</small>}
       {text.notices.map((notice, i) => <small key={i}><strong>{t('Restrictions','Restrições')}</strong>{notice}</small>)}
       {summary && <small className="rx-clamp">{summary}</small>}
@@ -220,7 +239,12 @@ export function GettingThere({ ctx, item, scope }: Scoped) {
   const [limit, setLimit] = useState(6)
   if (!item.view || ['PARKING','APPROACH','CLIMBING_FACILITY','SEARCH_AREA'].includes(item.kind)) return null
   const places = placesOf(item), names = new Map(places.map(p => [p.id, p.name]))
-  const entries = (item.view.access as AccessRecord[]).map(e => {
+  const destination=['BOULDER','CLIFF'].includes(item.kind)?item.id:formationRef(item)?.id
+  const entries = (item.view.access as AccessRecord[]).filter(e=>{
+    const targets=fragment(e)?.targets
+    if(!targets?.length||['AREA','REGION','SECTOR'].includes(item.kind))return true
+    return !!destination&&targets.includes(destination)
+  }).map(e => {
     const sectorName = e.sectorId ? names.get(e.sectorId) : undefined
     return { ...e, ...(sectorName ? { sectorName } : {}) }
   })
@@ -305,14 +329,17 @@ export function ApproachFacts({ ctx, item }: { ctx: Context; item: Item }) {
     [mapped ? t('Walking time','Tempo a pé') : t('Guide time','Tempo no guia'), time ? minutes(t, time) : undefined],
     [mapped ? t('Distance','Distância') : t('Guide distance','Distância no guia'), metres ? distance(ctx, metres) : undefined],
     [t('Climb','Desnível'), climb || undefined],
-    [t('Steepest part','Parte mais inclinada'), rated('APPROACH_STEEPNESS')],
-    [t('Exposure beside the path','Exposição junto ao trilho'), rated('APPROACH_SAFETY')]
+    [t('Steepest part','Parte mais inclinada'), mapped ? rated('APPROACH_STEEPNESS') : undefined],
+    [t('Exposure beside the path','Exposição junto ao trilho'), mapped ? rated('APPROACH_SAFETY') : undefined]
   ].filter(([, value]) => value)
   const parking = item.view?.access.find(e => e.kind === 'PARKING')
   const sector = item.details.accessPlaces?.[0]
   return <>
     <section className="rx-there">
       <h3>{modeLabel(t, mode)}</h3>
+      {record && <GapNotice record={record} t={t}/>}
+      {record && !!fragment(record)?.targets.length && <ul>{fragment(record)!.targets.slice(0,32).map(id=>
+        <IntendedRock key={id} ctx={ctx} sector={record.sectorId} id={id}/>)}</ul>}
       {mode === 'partial' && route?.legs.some(l => l.instruction === 'UNVERIFIED') &&
         <small>{t('Part of this path could not be verified.','Não foi possível confirmar parte deste trilho.')}</small>}
       {mode === 'written' && <small>{t('No mapped path or turn-by-turn directions.','Sem trilho no mapa nem indicações passo a passo.')}</small>}

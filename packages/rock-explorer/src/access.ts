@@ -2,6 +2,7 @@ import type { Entry } from './records'
 
 /** A parking or approach as its owner sends it in a record's access list. */
 export interface AccessRecord extends Entry {
+  spatial?: { evidenceIds?: string[]; horizontalUncertaintyMetres?: number | null }
   parkingId?: string | null
   sectorId?: string | null
   sectorIds?: string[]
@@ -11,6 +12,16 @@ export interface AccessRecord extends Entry {
   segmentIds?: string[]
   approachTerminal?: { outcome: string } | null
   sourceAccess?: { minutes: number | null; metres: number | null }
+}
+// A target beyond a gap is never an arrival. Saved records carry the same
+// source evidence even when the owner cannot supply directions or a map.
+export function fragment(record: AccessRecord) {
+  const tags = record.spatial?.evidenceIds ?? []
+  if (!tags.includes('rockingest:walk:v1')) return
+  const targets = tags.filter(t => t.startsWith('toward:')).map(t => t.split(':')[1]!)
+  if (!targets.length && !tags.includes('scope:PARTIAL') && !tags.includes('scope:UNKNOWN')) return
+  const status = tags.find(t => t.startsWith('access:'))?.slice(7)
+  return { targets, status, gap: tags.includes('end:GAP'), uncertainty: record.spatial?.horizontalUncertaintyMetres }
 }
 export interface Place { id: string; kind: string; name: string }
 export interface Walk { record: AccessRecord; mode: ApproachMode; preferred: boolean; seconds: number | null; metres: number | null }
@@ -82,6 +93,7 @@ export function readableLegs(legs: Leg[], shortest = 25): Leg[] {
 export type ApproachMode = 'mapped' | 'partial' | 'written' | 'unmapped'
 /** Only the owner's assembled walk is navigable. A source line or a parking pin is insufficient. */
 export function approachMode(record: AccessRecord, walk?: { legs: Leg[] }): ApproachMode {
+  if (fragment(record)) return 'partial'
   if (!record.segmentIds?.length || !walk?.legs.length)
     return record.description?.trim() ? 'written' : 'unmapped'
   return record.approachTerminal?.outcome === 'UNREACHED' || record.approachTerminal?.outcome === 'STARTS_INSIDE' ||
