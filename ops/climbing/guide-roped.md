@@ -6,11 +6,41 @@ Use the current /library/guide-index.mjs and /library/guide-revision.mjs with th
 
 Keep the existing reviewed guide index v1 envelope and atlas-listings-v2 reader. The draft's recordsSha256 covers canonical records. For PROBLEM, ROUTE and PITCH listings, draft.climbs[i].grade may be null with matching contribution.fields.grade null. Otherwise the tuple [system,value] matches {system,value} exactly. Only the owner normalizes it. An unresolved conversion retains the source and has no canonical grade. For tentative, mixed, ambiguous or incomplete notation that must never be normalized, use null plus the exact reading below. Keep all existing source, evidence, placement, label and processing fields.
 
-For PROBLEM a null grade requires at least one source reading. The only new problem field is information with schemaVersion 1 and gradeReadings. Keep verbatim notation and any distinguishing start or attribution in each text. Give separate readings unique stable ids. Use kind TABLE, SCHEMATIC or PHOTO_CAPTION, the listing sourceId and evidenceIds equal to [listing evidence hash]. Optional sourceDate identifies the source date. The owner never normalizes these texts. Use a non-null grade tuple and matching fields.grade only when intending owner normalization, including for Roman numerals. Readings may accompany that grade.
+For PROBLEM a null grade requires at least one source reading. Use information with schemaVersion 1 and gradeReadings. Keep verbatim notation and any distinguishing start or attribution in each text. Give separate readings unique stable ids. Use kind TABLE, SCHEMATIC, HIGHLIGHT or PHOTO_CAPTION, the listing sourceId and evidenceIds equal to [listing evidence hash]. Optional sourceDate identifies the source date. The owner never normalizes these texts. Use a non-null grade tuple and matching fields.grade only when intending owner normalization, including for Roman numerals. Readings may accompany that grade.
 
-Optional ROUTE and PITCH additions to contribution.fields follow the native owner schemas.
+### Physical ownership and recorded ascents
 
-* information is {schemaVersion:1,gradeReadings?,classifications?}. Each entry has a stable id, kind, text, sourceId matching the guide source, evidenceIds containing exactly the listing evidence hash, and optional sourceDate. Use TABLE, SCHEMATIC or PHOTO_CAPTION for a verbatim grade reading, STYLE or TYPE for each distinct source classification. State alternatives separately. A classification does not set protection. TYPE Multipitch can convey a stated multipitch classification without a known count.
+For a reviewed mixed formation, use one CLIFF with ROUTE and PROBLEM children. A BOULDER owns problems only. Choose the actual discipline of each listing independently. An ascent account alone does not establish a discipline, an exclusive method, a first ascent, fixed gear or present conditions. Do not duplicate or retype an existing formation through CREATE.
+
+* Under an existing sector, include current REGION, AREA and SECTOR rows with id, kind, name, parent and rev in draft.places. For a new formation add a CLIFF row with id, name, parent set to the sector, book, sha256 of the authenticated original, and members containing the child evidence hashes in draft order. Its evidence is SHA256 of compact JSON of members. Put that digest alone in its contribution.claimIds. Include the formation and its new listings together in records. For new regional branches follow /library/guide-tree.md.
+* Use the same sourceId and book, each record's own UUID as sources[0].subjectId and a separate listing evidence digest per claim. On each child set draft rock, fields.parentId and fields.climb.rockId to the formation UUID, ownership to ROCK and keep the exact sector, area, region and printed label. A single ROUTE suffices. Omit climb.locationHint if unsupported. Keep all five processing elements PENDING, with empty drawings and omissions.
+* Put the sourced ascent account in fields.description. If the source explicitly states a type such as top rope only, add a TYPE row with the reviewed wording. Omit that row for a reported ascent alone. STYLE can record an explicit style. Keep each claim distinct from the present protection model. For example, the following ROUTE fields fragment uses placeholders for reviewer inputs. Remove classifications if no such claim is supported. Set draft grade null too.
+
+```json
+{
+  "description": "<reviewed account>",
+  "grade": null,
+  "information": {
+    "schemaVersion": 1,
+    "gradeReadings": [{"id":"table","kind":"TABLE","text":"<exact reading>","sourceId":"<source UUID>","evidenceIds":["<listing digest>"]}],
+    "classifications": [{"id":"type","kind":"TYPE","text":"<explicit type>","sourceId":"<source UUID>","evidenceIds":["<listing digest>"]}]
+  },
+  "roped": {
+    "schemaVersion":1,"protectionStyle":"UNKNOWN","lengthMetres":null,"boltCount":null,
+    "gearNotes":"","firstAscent":"","obligatoryGrade":null,"aidGrade":null,
+    "seriousness":null,"equipmentObservations":[]
+  }
+}
+```
+
+Submit the complete canonical packet with `rock create '{"draft":...,"records":[...]}'`. This is a publishing operation with a signed rehearsal. Track the exact ticket and receipt per /library/TOOLS.md. Reconcile any uncertain outcome before further action. Independently compare the owner records, public detail and exported items by UUID, parent, discipline, description, information, printed label, grade and protection. Check the original and evidence against the journal. UNKNOWN and a null count leave the existence and condition of protection unresolved.
+
+### Optional listing fields
+
+The information fields below apply to PROBLEM, ROUTE and PITCH. Only ROUTE and PITCH accept roped. Only ROUTE accepts route.
+
+* information is {schemaVersion:1,gradeReadings?,classifications?,history?,equipment?}. Each entry has a stable id, kind, text, sourceId matching the guide source, evidenceIds containing exactly the listing evidence hash, and optional sourceDate. Use TABLE, SCHEMATIC, HIGHLIGHT or PHOTO_CAPTION for a verbatim grade reading, STYLE or TYPE for each distinct source classification. State alternatives separately. A classification does not set protection. TYPE Multipitch can convey a stated multipitch classification without a known count.
+* Use history only for an identified event with kind FIRST_ASCENT, OPENED, EQUIPPED, FIRST_FREE_ASCENT, REBOLTED or DEVELOPMENT. Optional people and dateText retain attribution and date wording. Equipment observations use text without kind. On roped records only, add supported component (BOLTS, BELAY, ANCHOR or OTHER), condition (GOOD, WORN, CORRODED, MISSING, UNSAFE or UNKNOWN) or material when evidenced. Omit equipment for silence. Both arrays require the same id, text, sourceId and evidenceIds as above. Distinguish sourceDate from an actual observation timestamp observedAt.
 * roped is a full {schemaVersion:1,protectionStyle,lengthMetres,boltCount,gearNotes,firstAscent,obligatoryGrade,aidGrade,seriousness,equipmentObservations,quickdrawCount?,ropeLengthMetres?}. Styles are SPORT, TRAD, MIXED or UNKNOWN. Unknown measurements and counts are null. Zero bolts is a statement. Use strings for gearNotes and firstAscent, nullable strings for aidGrade and seriousness, {system,value} or null for obligatoryGrade, and an array of {observedAt,note} for equipmentObservations.
 * For a new ROUTE, optional route is {schemaVersion:1,pitchIds,pitchSequenceComplete,statedPitchCount,variantOfId:null,belays:[],startDirections:"",startSegmentIds:[],descents:[]}. Use an ordered, unique UUID list, boolean completeness and an integer count or null. Use false for an incomplete sequence. All listed pitches must be created in that same transaction.
 * Each PITCH has its own new identity, source key and listing, including routeId and routeRevision in the draft climb. Keep the route's physical parent, rock and sector ancestry. Set fields.climb.routeId to that route UUID. Use a distinct printed label per pitch on that route. For a route in this CREATE use routeRevision 0 and include every pitch in route.pitchIds. For an existing route, include it in places as {id,kind:"ROUTE",rev,parent,name}, use its current revision in routeRevision, and cite the same guide and sourceId. This only creates pitches. Confirm the receipt before separately amending the route sequence. Check existing labels and identities before creating anything. A pitch group must fit one projection of at most 4800 records.

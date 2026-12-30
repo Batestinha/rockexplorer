@@ -7,6 +7,7 @@ import {readFileSync as read,writeFileSync as write,readdirSync} from 'node:fs'
 import {execFile} from 'node:child_process'
 import {promisify} from 'node:util'
 import {canonicalValue as encode} from '../../dist/climbing/record-state.js'
+import {emptyRopedClimb} from '../../dist/climbing/roped-model.js'
 import {spatialSQL} from './guide-revision.mjs'
 import {ClimbingStore} from '../../services/climbing-api/dist/store.js'
 import pg from 'pg'
@@ -56,6 +57,66 @@ function branch(parents=[],rockKind='CLIFF'){
   }
   return {draft:{reader:'atlas-listings-v2',contract:'rocksuite.reviewed-guide-index.v1',idempotencyKey:uid(),
     inventory:1,held:0,branch:{guide:book,sourceId,original},places,climbs},records}
+}
+
+function mixedFormation(parents=[]){
+  const x=branch(parents)
+  const rock=x.draft.places.at(-1),formation=x.records.at(-2).contribution
+  if(parents.length===3){
+    delete x.draft.branch
+    delete formation.fields.grouping
+  }
+  const extra=branch(x.draft.places.slice(0,3),'BOULDER')
+  const problem=extra.draft.climbs[0],input=extra.records.at(-1)
+  Object.assign(problem,{rock:rock.id,label:'B'})
+  const p=input.contribution.fields
+  p.climb.rockId=p.parentId=rock.id
+  p.printedLabel=problem.label
+  rock.members.push(problem.evidence)
+  rock.evidence=digest(rock.members)
+  formation.claimIds=[rock.evidence]
+  x.draft.climbs.push(problem)
+  x.records.push(input)
+  x.draft.inventory++
+
+  const route=x.records.at(-2).contribution.fields
+  const observation=(leaf,id,text)=>({id,text,sourceId,evidenceIds:[leaf.evidence],sourceDate:'2003'})
+  const row=(id,text)=>observation(x.draft.climbs[0],id,text)
+  route.roped=emptyRopedClimb()
+  route.description='An ascent on top rope was reported.'
+  route.information={schemaVersion:1,
+    classifications:[{...row('type','Top rope only'),kind:'TYPE'}],
+    equipment:[{...row('anchor','Condition unspecified'),component:'ANCHOR',condition:'UNKNOWN'}],
+    gradeReadings:[{...row('grade','V?'),kind:'TABLE'}]}
+  p.description='An ascent on top rope was reported.'
+  p.information={schemaVersion:1,
+    history:[{...observation(problem,'event','Development account'),kind:'DEVELOPMENT'}],
+    classifications:[{...observation(problem,'style','Top-rope ascent'),kind:'STYLE'}],
+    gradeReadings:[{...observation(problem,'grade','IV / V'),kind:'PHOTO_CAPTION'}]}
+  return x
+}
+
+function checkMixed(index,x){
+  const within=x.draft.places.at(-1).id
+  const ids=query=>index.page({within,...query}).items.map(i=>i.id)
+  const [route,problem]=x.draft.climbs
+  assert.deepEqual(ids({discipline:'ROPED',protectionStyle:'UNKNOWN'}),[route.id])
+  assert.deepEqual(ids({discipline:'BOULDERING'}),[problem.id])
+  for(const protectionStyle of ['TRAD','MIXED','SPORT'])assert.deepEqual(ids({discipline:'ROPED',protectionStyle}),[])
+  const snapshot=index.snapshot({within}),page=index.exportPage({within})
+  for(const {id,contribution:{fields}} of x.records.slice(-2)){
+    const item=index.item(id)
+    assert.equal(item.parentId,within)
+    assert.equal(item.kind,fields.kind)
+    assert.equal(item.description,fields.description)
+    assert.deepEqual(item.details.information,fields.information)
+    assert.deepEqual(item.details.roped,fields.roped)
+    assert.equal(item.view.record.grade,null)
+    assert.equal(item.view.record.climb.rockId,within)
+    assert.equal(item.view.record.climb.locationHint,undefined)
+    assert(item.view.record.climb.processing.every(e=>e.status==='PENDING'))
+    for(const result of [snapshot,page])assert.deepEqual(result.items.find(i=>i.id===id),item)
+  }
 }
 
 // Independent spatial assessments, including a reviewed absence, in one
@@ -209,7 +270,41 @@ test('signed branch publication and separate first sector', {skip:!process.env.C
     await assert.rejects(run('publish-machine'),/Conflicting branch replay/)
     assert.deepEqual(await snapshot(),unchanged)
     console.log('PASS signed independent formation positions, unknown, readback and replay')
+    const mixed=mixedFormation()
+    for(const change of [
+      (x,r)=>r.sources[0].subjectId=uid(),
+      (x,r,p)=>r.information.equipment[0].sourceId=uid(),
+      (x,r,p)=>p.information.history[0].evidenceIds=r.information.gradeReadings[0].evidenceIds,
+      (x,r,p)=>p.information.classifications[0].evidenceIds=[original],
+      (x,r)=>r.information.accessRules=[],
+      (x,r)=>r.roped.protectionStyle='TOP_ROPE',
+      x=>x.draft.places[3].kind=x.records[3].contribution.fields.kind='BOULDER'
+    ]){
+      const x=structuredClone(mixed)
+      change(x,...x.records.slice(-2).map(i=>i.contribution.fields))
+      bind(x)
+      await assert.rejects(run('validate'))
+    }
+    bind(mixed)
+    const approved=grant
+    const altered=structuredClone(mixed)
+    altered.records.at(-2).contribution.fields.description='Changed after review'
+    bind(altered)
+    const alteredManifest=grant.manifest
+    grant=approved
+    await assert.rejects(run('rehearse-machine',{EXPECTED_MANIFEST:alteredManifest}),/AssertionError/)
+    await publish(mixed)
+    checkMixed(await store.explorer(['PUBLIC']),mixed)
     await publish(root)
+    const ordinary=mixedFormation(root.draft.places.slice(0,3).map(({id,kind,name,parent})=>({id,kind,name,parent,rev:1})))
+    delete ordinary.records.at(-2).contribution.fields.information.classifications
+    bind(ordinary)
+    const prior=await snapshot()
+    assert.equal((await run('rehearse-machine')).committed,false)
+    assert.deepEqual(await snapshot(),prior)
+    assert.equal((await run('publish-machine')).count,3)
+    checkMixed(await store.explorer(['PUBLIC']),ordinary)
+    console.log('PASS signed mixed formation, ascent alone, explicit type, unknown protection, public filters and offline export')
     const parents=root.draft.places.slice(0,2).map(({id,kind,name,parent})=>({id,kind,name,parent,rev:1}))
     await publish(branch(parents.slice(0,1),'BOULDER'))
     const next=branch(parents)

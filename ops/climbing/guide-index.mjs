@@ -62,6 +62,7 @@ if(branch){
 const pitchOwners=new Map()
 function checkProjection(record,fields){
   const projected=resolveClimbingGrade(fields)
+  assert.equal(record.description,fields.description,'Unexpected projection of listing description')
   for(const k of ['grade','gradeConversion','information','roped','route'])
     assert.deepEqual(record[k],projected[k],'Unexpected projection of '+k)
   assert.equal(record.climb.routeId,fields.climb.routeId)
@@ -111,13 +112,23 @@ for (const input of inputs){
   const problem=listings&&f.kind==='PROBLEM'
   const pitch=roped&&f.kind==='PITCH'
   if(roped||problem){
+    if(f.description||f.information?.history?.length||f.information?.equipment?.length||
+      problem&&f.information?.classifications?.length){
+      assert(f.sources[0]?.subjectId===id&&ref.evidence!==ref.sha256,
+        'Listing account requires the exact source subject and separate listing evidence')
+    }
     if(problem&&ref.grade===null&&!branch)assert(f.information?.gradeReadings?.length,'An unset problem grade requires source readings')
     if(ref.grade!==null)assert.deepEqual(z.tuple([z.string().trim().min(1),z.string().trim().min(1)]).parse(ref.grade),ref.grade)
     if(f.information){
-      assert(Object.keys(f.information).every(k=>['schemaVersion','gradeReadings'].includes(k)||roped&&k==='classifications'))
-      for(const row of [...f.information.gradeReadings??[],...f.information.classifications??[]]){
-        assert.equal(row.sourceId,f.sources[0].sourceId,'Wrong observation source')
-        assert.deepEqual(row.evidenceIds,[ref.evidence],'Unbound observation')
+      // Source observations do not determine the discipline or current protection.
+      for(const [key,rows] of Object.entries(f.information)){
+        if(key==='schemaVersion')continue
+        assert(['gradeReadings','classifications','history','equipment'].includes(key)&&Array.isArray(rows),
+          'Unsupported listing observations')
+        for(const row of rows){
+          assert.equal(row.sourceId,f.sources[0].sourceId,'Wrong '+key+' source')
+          assert.deepEqual(row.evidenceIds,[ref.evidence],'Unbound '+key+' observation')
+        }
       }
     }
     if(pitch){
@@ -217,7 +228,7 @@ for (const input of inputs){
     uuid.parse(s.sourceId)
     if(s.url)assert(/^https:\/\/(www\.)?cabodaroca\.pt\//.test(s.url))
   }
-  assert(!f.media.length&&!f.line&&!f.establishment.length&&(place||!f.description)&&!f.characteristics.length)
+  assert(!f.media.length&&!f.line&&!f.establishment.length&&(place||problem||roped||!f.description)&&!f.characteristics.length)
   assert(!f.spatial.measurement)
   if(!positions.has(id)){
     assert(!f.spatial.footprint)
@@ -237,7 +248,7 @@ for (const input of inputs){
     assert.equal(f.sources[0].url,ref.url)
     assert.equal(f.climb.sectorId,ref.sector)
     assert.equal(f.climb.rockId,ref.rock)
-    assert(!f.climb.omissions.length&&!f.climb.drawings.length&&(branch||f.climb.locationHint))
+    assert(!f.climb.omissions.length&&!f.climb.drawings.length&&(listings||f.climb.locationHint))
     assert.deepEqual(f.climb.processing.map(p=>[p.element,p.status]),
       ['location','photograph','line','access','container_maps'].map(e=>[e,'PENDING']))
     let parent=f.parentId

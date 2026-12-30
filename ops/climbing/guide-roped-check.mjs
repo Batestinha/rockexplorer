@@ -95,10 +95,17 @@ function amend(value,recordId=id,rev=1,field='ropedFacts'){
     data.climbs.push(entry)
   },pass)
   create(()=>{},true)
+  create(f=>{
+    delete f.climb.locationHint
+    f.description='The account describes a top-rope ascent.'
+    f.information.classifications=[{...raw,kind:'STYLE',id:'style',text:'Top-rope ascent'}]
+  },true)
   create((f,x)=>{x.grade=['Hueco','V3'];f.grade={system:'Hueco',value:'V3'};f.information.gradeReadings=variants},true)
   for(const bad of [f=>delete f.information,f=>f.information.gradeReadings=[],
     f=>f.information.gradeReadings[0].sourceId=id,f=>f.information.gradeReadings[0].evidenceIds=[original],
-    f=>f.roped=roped,f=>f.information.classifications=information.classifications,f=>f.grade={system:'Font',value:'4'}])
+    f=>f.roped=roped,f=>f.information.classifications=[{...information.classifications[0],sourceId:id}],
+    f=>f.information.equipment=[{...information.classifications[0],component:'BOLTS',kind:undefined}],
+    f=>f.grade={system:'Font',value:'4'}])
     create(bad,false)
   const base=core.newSourceRecord(problem,input.contribution)
   assert.equal(base.record.grade,null)
