@@ -230,7 +230,7 @@ function originalClimb(kind='PROBLEM'){
     contributions:[{key:'rocksuite:'+sourceId+':'+id,revision:1,fields,withdrawn:false,claimIds:entry.evidenceIds}]})
   s.record={...core.resolveRecordState(s),revision:1}
   const value={...unknown,kind,placement:'ROCK',rock:{id:rock,revision:1},subjectId,previous}
-  const proof={id,head:1,field:'placementSource',source:sourceId,delivery:sha('delivery'),document:uid(),digest:sha('guide'),entry}
+  const proof={id,head:1,field:'placementSource',source:sourceId,delivery:sha('delivery'),document:exampleDocument(),digest:sha('guide'),entry}
   return {id,s,value,proof}
 }
 for(const kind of ['PROBLEM','ROUTE'])test(kind+' placement needs an exact sealed decision and retains the original and host',()=>{
@@ -561,10 +561,12 @@ function citeMap(state){
   state.record={...core.resolveRecordState(state),revision:state.record.revision}
   return state
 }
-function firstMap(areaId,areaRevision,sectorRevision){
-  const mapId=uid()
+function exampleDocument(){
   const original=sha('guide'),h=sha('rockingest:pdf:'+original)
-  const sourceDocumentId=[h.slice(0,8),h.slice(8,12),'8'+h.slice(13,16),'a'+h.slice(17,20),h.slice(20,32)].join('-')
+  return [h.slice(0,8),h.slice(8,12),'8'+h.slice(13,16),'a'+h.slice(17,20),h.slice(20,32)].join('-')
+}
+function firstMap(areaId,areaRevision,sectorRevision){
+  const mapId=uid(),sourceDocumentId=exampleDocument()
   const view=(role,crop)=>({hash:sha(uid()),receipt:sha(uid()),assetId:uid(),byteSize:90,crop:sha(uid()),
     source:{sourceId,sourceDocumentId,mapId,order:1,role,page:4,printedPage:83,crop}})
   return {areaId,areaRevision,sectorRevision,mapId,views:[view('PAGE',null),view('FIGURE',[0.1,0.2,0.7,0.4])]}
