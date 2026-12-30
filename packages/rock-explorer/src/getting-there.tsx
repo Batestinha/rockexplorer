@@ -89,7 +89,7 @@ function Section({ ctx, section }: { ctx: Context; section: AccessSection }) {
       {!!walks.length && <Walks ctx={ctx} walks={walks} />}
     </div>)}
     {!!section.unknown.length && <div className="rx-group rx-parking">
-      <p className="rx-unknown">{t('Parking not known','Estacionamento desconhecido')}</p>
+      <p className="rx-unknown">{t('Approaches without a linked car park','Aproximações sem estacionamento associado')}</p>
       <Walks ctx={ctx} walks={section.unknown} />
     </div>}
   </div>
@@ -117,7 +117,8 @@ export function useAccessScope(ctx:Context,item:Item){
   if(area)places.push(area)
   const loading=rockRead.loading||sectorRead.loading||areaRead.loading
   const complete=!loading && (!ref||!!rock) && (!sid||!!sector) && (!aid||!!area)
-  return {places,loading,complete}
+  const failed=[rockRead,sectorRead,areaRead].filter(read=>read.failed)
+  return {places,loading,complete,retry:failed.length?()=>failed.forEach(read=>read.retry()):undefined}
 }
 
 type Scoped={ctx:Context;item:Item;scope:ReturnType<typeof useAccessScope>}
@@ -194,6 +195,11 @@ export function Restrictions({ ctx, item, scope }: Scoped) {
     {rule.text}{rule.reason && rule.reason!==rule.text && ' · '+rule.reason}
     {owners.length===1&&owners[0]?.guide&&<><br/><small>{owners[0].guide}</small></>}</p>
   return <>
+    {!scope.complete&&<div className="rx-scope-status" role="status">
+      {scope.loading?t('Checking access notices…','A verificar avisos de acesso…'):
+        t('Some access notices could not be checked.','Não foi possível verificar todos os avisos de acesso.')}
+      {!scope.loading&&scope.retry&&<Button onClick={scope.retry}>{t('Retry access check','Verificar acesso novamente')}</Button>}
+    </div>}
     {!!(general.length||other.length)&&<Alert tone="warning" title={t('Restrictions','Restrições')} detail={<>
       {general.map(render)}
       {other.map((notice, i) => <p key={i}>{notice.placeId !== item.id && <strong>{notice.placeName}: </strong>}{notice.text}{notice.unverified && <Mark t={t} />}</p>)}
@@ -352,7 +358,7 @@ export function ApproachFacts({ ctx, item }: { ctx: Context; item: Item }) {
       {notes.map((note, i) => <p key={i}>{note}{marked(item, 'description') && <Mark t={t} />}</p>)}
       {(parking || sector) && <ul className="rx-group">
         <li>{parking ? <End ctx={ctx} title={t('Parking','Estacionamento')} entry={parking} />
-          : <p className="rx-unknown">{t('Parking not known','Estacionamento desconhecido')}</p>}</li>
+          : <p className="rx-unknown">{t('Approaches without a linked car park','Aproximações sem estacionamento associado')}</p>}</li>
         {sector && <li><End ctx={ctx} title={t('Sector','Setor')} entry={sector} /></li>}
       </ul>}
     </section>
