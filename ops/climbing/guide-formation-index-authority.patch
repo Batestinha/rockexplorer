@@ -1,0 +1,34 @@
+--- a/authorize.py
++++ b/authorize.py
+@@ -193,2 +193,9 @@
+     enabled=[d['id'] for d in matches if d.get('authorized') is True]
++    if packet['plan']['subject']=='physicalParent' and len(matches)>1:
++        # A shared title cannot bind a chapter. Require positive authorization
++        # and a pinned original signed listing for every current witness.
++        check(doc.get('authorized') is True,'Unapproved formation file')
++        from ops.formation_index import verify
++        verify(packet,query,read(root/'formation-packets.json'))
++        return
+     if enabled==[chapter]:return
+--- a/project.py
++++ b/project.py
+@@ -85,2 +85,19 @@
+         target['protectionEvents'].append(event)
++    if any('formationSourceId' in v for v in p['inspect']):
++        from ops.formation_index import history as creation_history, resolve
++        from authorize import root
++        check(len(p['inspect'])==1 and not read(Path('assets.json')),'Inspect a single index witness')
++        v,=p['inspect']
++        check(set(v)=={'id','revision','formationSourceId','inspectionId'} and type(v['revision']) is int
++              and all(literal(v[k])=="'"+v[k]+"'" for k in ('id','formationSourceId','inspectionId')),
++              'Use an exact retained formation inspection')
++        policy=read(root/'library.json')
++        original=p['original']
++        docs=[d for d in policy['documents'] if d['id']==original]
++        check(len(docs)==1 and docs[0].get('authorized') is True and original not in policy['web']
++              and original not in policy.get('held',[]),'Expected one authorized index PDF')
++        evidence=resolve(creation_history(query,{v['id']:v['revision']}),read(root/'formation-packets.json'),
++                         original,v['formationSourceId'])
++        rows[0]['formationSource']=evidence[v['id']]
++        rows[0]['inspectionId']=v['inspectionId']
+     with Path('projection.json').open('xb') as f:f.write(encode(dict(status=rows,readOnly=True)))
