@@ -3271,7 +3271,8 @@
                     "enum": [
                       "TABLE",
                       "PHOTO_CAPTION",
-                      "SCHEMATIC"
+                      "SCHEMATIC",
+                      "HIGHLIGHT"
                     ]
                   }
                 },
@@ -15533,7 +15534,8 @@
                       "enum": [
                         "TABLE",
                         "PHOTO_CAPTION",
-                        "SCHEMATIC"
+                        "SCHEMATIC",
+                        "HIGHLIGHT"
                       ]
                     }
                   },

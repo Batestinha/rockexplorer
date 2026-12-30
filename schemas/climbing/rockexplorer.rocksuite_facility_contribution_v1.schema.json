@@ -3360,7 +3360,8 @@
                         "enum": [
                           "TABLE",
                           "PHOTO_CAPTION",
-                          "SCHEMATIC"
+                          "SCHEMATIC",
+                          "HIGHLIGHT"
                         ]
                       }
                     },
