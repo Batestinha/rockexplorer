@@ -350,20 +350,56 @@ test('changed endpoints, hidden shared dependants, human edits and stale referen
   assert.throws(()=>reviseWalk(),/Human or unresolved/)
 })
 
+// The signed test can commit. Give each run its own database and never
+// accept connection-string options that override the host or database.
+async function isolatedPublication(run,raw=process.env.CLIMBING_TEST_DATABASE_URL){
+  const url=new URL(raw)
+  assert(['postgres:','postgresql:'].includes(url.protocol)&&url.hostname==='127.0.0.1'&&
+    url.pathname==='/climbing_test'&&!url.search&&!url.hash,'Isolated publication database required')
+  const {default:pg}=await import('pg')
+  const admin=new pg.Pool({connectionString:url.href})
+  const name='cartography_'+uid().replaceAll('-','')
+  try{
+    await admin.query('CREATE DATABASE '+name)
+    try{
+      url.pathname='/'+name
+      const db=new pg.Pool({connectionString:url.href})
+      try{
+        assert.equal((await db.query('SELECT current_database() db')).rows[0].db,name)
+        await run(db,url)
+      }finally{await db.end()}
+    }finally{
+      await admin.query('DROP DATABASE '+name)
+      assert.equal((await admin.query('SELECT FROM pg_database WHERE datname=$1',[name])).rowCount,0)
+    }
+  }finally{await admin.end()}
+}
+
+test('fixture isolation rejects shared or redirected database targets before connecting',async()=>{
+  for(const raw of ['postgres://owner/climbing_test','postgres://127.0.0.1/live',
+    'postgres://127.0.0.1/climbing_test?host=owner','postgres://127.0.0.1/climbing_test?database=live'])
+    await assert.rejects(isolatedPublication(assert.fail,raw),/Isolated publication/)
+})
+
+test('a failed run after a committed public fixture removes its database',
+  {skip:!process.env.CLIMBING_TEST_DATABASE_URL},async()=>{
+    const failure=new Error('synthetic interruption after commit')
+    await assert.rejects(isolatedPublication(async db=>{
+      await db.query(read(new URL('../../db/climbing/001_core.sql',import.meta.url),'utf8'))
+      const [id,fixture]=state(uid(),'BOULDER',sectorId,'Isolated publication')
+      await db.query('INSERT INTO climbing.records(id,revision,state) VALUES($1,1,$2)',[id,fixture])
+      assert.equal((await db.query("SELECT state#>>'{record,visibility}' AS visibility FROM climbing.records WHERE id=$1",[id])).rows[0].visibility,'PUBLIC')
+      throw failure
+    }),error=>error===failure)
+  })
+
 test('the owner persists, reconciles and reads back the precise decision and walk without extra edits',
   {skip:!process.env.CLIMBING_TEST_DATABASE_URL},async()=>{
-    const url=new URL(process.env.CLIMBING_TEST_DATABASE_URL)
-    assert(url.hostname==='127.0.0.1'&&url.pathname==='/climbing_test')
-    const {default:pg}=await import('pg')
     const {ClimbingStore}=await import('../../services/climbing-api/dist/store.js')
     const {reconcileOutlines}=await import('../../services/climbing-api/dist/outline-reconciler.js')
     const {readdirSync}=await import('node:fs')
-    const admin=new pg.Pool({connectionString:url.href})
-    const name='cartography_'+uid().replaceAll('-','')
-    await admin.query('CREATE DATABASE '+name)
-    url.pathname='/'+name
-    const db=new pg.Pool({connectionString:url.href}),store=new ClimbingStore(db)
-    try{
+    await isolatedPublication(async(db,url)=>{
+      const store=new ClimbingStore(db)
       await db.query('CREATE EXTENSION postgis')
       const dir=new URL('../../db/climbing/',import.meta.url)
       for(const file of readdirSync(dir).filter(x=>/^\d+_.*\.sql$/.test(x)).sort())
@@ -447,11 +483,7 @@ test('the owner persists, reconciles and reads back the precise decision and wal
         assert.equal((await reconcileOutlines(db)).bumped,0)
         assert.equal((await visible(isolated)).spatial.point,null)
       }
-    }finally{
-      await db.end()
-      await admin.query('DROP DATABASE '+name)
-      await admin.end()
-    }
+    })
   })
 
 function citeMap(state){
