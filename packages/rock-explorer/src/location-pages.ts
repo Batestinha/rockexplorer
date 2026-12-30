@@ -7,7 +7,7 @@ import {levels,matchLocation,selectedLocations} from './location-filter'
 import type {Item,PageData} from './records'
 
 export async function locationsOf(rows:readonly Item[],lang?:string){
-  const points=new Map(rows.flatMap(row=>row.geometry?.type==='Point'?[[row.id,row.geometry.coordinates] as const]:[]))
+  const points=new Map(rows.flatMap(row=>!row.details?.administrative&&row.geometry?.type==='Point'?[[row.id,row.geometry.coordinates] as const]:[]))
   const assignments=await locateAdministrativeAreas(points,lang)
   const guides=guideRegions(rows)
   if(guides.size)for(const [id,area] of await resolveAdministrativeAreas(guides,lang))assignments.set(id,area)
@@ -58,7 +58,7 @@ export async function loadLocations(path:string,read:(url:string)=>Promise<PageD
     if(ancestors.revision!==page.revision)throw Error('Catalogue changed during location lookup')
     for(const row of ancestors.items)if(missing.has(row.id))known.set(row.id,row)
   }
-  const roots=Array.from(known.values()).filter(row=>!row.path?.length||row.path[0].id===row.id)
+  const roots=Array.from(known.values()).filter(row=>row.details?.administrative||!row.path?.length||row.path[0].id===row.id)
   const assignments=administrative?await locationsOf(roots):new Map()
   const items=page.items.filter(row=>matchLocation(row,ids,assignments))
   // Keep only matches and their paths in memory while navigating the list.

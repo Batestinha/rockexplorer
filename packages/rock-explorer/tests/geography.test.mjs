@@ -258,3 +258,19 @@ test('Lisbon and Setúbal keep full labels on opposite sides across the four Fir
     }
   }
 })
+
+test('review supersedes unlocated fallback and coordinates, with mixed branches counted once per country',async()=>{
+  const {matchLocation,locationOptions}=await import('../src/location-filter.ts')
+  const members=[{country:'country:ES',region:'region:nuts:ES24'},{country:'country:ES',region:'region:nuts:ES23'},
+    {country:'country:FR',region:null}]
+  const row={...place('ridge',4),geometry:{type:'Point',coordinates:[-9,38]},details:{matches:4,administrative:{status:'MIXED',members}}}
+  const unknown={...place('32916c30-6f8d-57f5-be92-28aed476c16c',1),details:{administrative:{status:'UNKNOWN',members:[]}}}
+  const ids=guideRegions([row,unknown])
+  assert.deepEqual([...ids.values()],members)
+  const locations=new Map([...ids].map(([key,v])=>[key,{country:{id:v.country,name:v.country},region:v.region?{id:v.region,name:v.region}:null}]))
+  const groups=groupPlaces([row,row,unknown],locations,'en')
+  assert.deepEqual(groups.map(g=>[g.name,g.total,g.children.length]),[['country:ES',1,2],['country:FR',1,1],[null,1,0]])
+  assert.equal(locationOptions([row],locations,'en','countries').length,2)
+  assert(matchLocation(row,new Set(['country:FR']),locations))
+  assert(!matchLocation({...unknown,path:[row]},new Set(['country:ES']),locations))
+})

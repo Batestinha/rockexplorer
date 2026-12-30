@@ -716,6 +716,8 @@ test('the owner persists, reconciles and reads back the precise decision and wal
         packets.push(repair.packet())
         const {fixtureTest}=await import('./guide-fixture-test.mjs')
         packets.push(await fixtureTest(db,store,url,region,area))
+        packets.push(make('administrative',[[isolated,{kind:'AREA',previous:null,status:'ASSIGNED',
+          members:[{country:'country:FR',region:null}],citation:'Test edition, p. 5'},4]],isolated))
         await signedCartography(db,store,url,packets)
         const history=await inspect()
         assert.equal(history.head,3)
@@ -897,4 +899,28 @@ for(const managed of [false,true])test('join separate cards preserving both asse
   assert(next.record.media.some(m=>m.sha256===page.hash&&m.assetId===page.assetId))
   assert.deepEqual(next.providerMedia,before.providerMedia)
   assert(next.record.media.every(m=>m.source.mapId===value.mapId))
+})
+
+test('administrative decisions have independent grant, status, catalogue membership and revision guards',async()=>{
+  const {checkAdministrative}=await import('./guide-revision.mjs')
+  const one={country:'country:ES',region:'region:nuts:ES24'},two={country:'country:FR',region:null}
+  const choice={kind:'REGION',status:'MIXED',members:[one,two],citation:'Synthetic register, sheet 1',previous:null}
+  const amend=(value,revision=1,anchor=region)=>make('administrative',[[region,value,revision]],anchor)
+  const p=amend(choice)
+  await checkAdministrative(p,core)
+  const next=revise(graph,p,core).get(region)
+  assert.deepEqual(next.record,{...graph.get(region).record,revision:2})
+  assert.deepEqual(next.administrative.members,[one,two])
+  const live=new Map(graph).set(region,next)
+  assert.throws(()=>revise(live,p,core),/Stale/)
+  assert.throws(()=>revise(live,amend(choice,2),core),/superseded/)
+  assert.throws(()=>revise(graph,amend(choice,1,area),core),/grant/)
+  assert.throws(()=>revise(graph,amend({...choice,members:[one,one]}),core),/distinct administrative/)
+  assert.throws(()=>revise(graph,amend({...choice,status:'UNKNOWN'}),core))
+  assert.throws(()=>revise(new Map(graph).set(region,{...graph.get(region),createdByHuman:true}),p,core))
+  assert.throws(()=>revise(new Map(graph).set(region,{...graph.get(region),reviewHold:{requestId:uid()}}),p,core))
+  await assert.rejects(checkAdministrative(amend({...choice,members:[{...one,country:two.country}]}),core),/mismatched/)
+  const reset=revise(live,amend({...choice,previous:p.request,status:'UNKNOWN',members:[]},2),core).get(region)
+  assert.equal(reset.administrative.status,'UNKNOWN')
+  assert.deepEqual(reset.record.spatial,graph.get(region).record.spatial)
 })

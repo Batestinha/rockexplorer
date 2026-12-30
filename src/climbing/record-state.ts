@@ -73,7 +73,24 @@ export const RouteHistorySchema=z.object({
 }).strict();
 // Private owner decisions are independent of producer contributions. A V2
 // replica retains the original photo identity even on older strict readers.
-export type RecordState={documentaryPhotos?:ClimbingRecord['media']|undefined;routeHistory?:z.infer<typeof RouteHistorySchema>|undefined;record:ClimbingRecord;createdByHuman:boolean;generatedByOwner?:boolean|undefined;derivedAccessId?:string|undefined;
+// A signed administrative finding is independent of every spatial field.
+// Missing means unreviewed. UNKNOWN suppresses inherited and geometric guesses.
+const digest=z.string().regex(/^[a-f0-9]{64}$/u);
+export const AdministrativeDecisionSchema=z.object({
+  version:z.literal(1),recordId:RecordIdSchema,revision:RevisionSchema,
+  status:z.enum(['ASSIGNED','MIXED','UNKNOWN']),
+  members:z.array(z.object({country:z.string().regex(/^country:[A-Z]{2}$/u),
+    region:z.string().regex(/^region:[a-zA-Z0-9:_.-]{1,120}$/u).nullable()}).strict()).max(32),
+  original:digest,assessment:digest,sourceId:z.string().uuid(),request:z.string().uuid(),
+  citation:z.string().trim().min(1).max(500),
+}).strict().superRefine(({status,members},ctx)=>{
+  const count=members.length;
+  if((status==='UNKNOWN'?count!==0:status==='ASSIGNED'?count!==1:count<2)||
+    new Set(members.map(m=>m.region??m.country)).size!==count||
+    members.some(m=>!m.region&&members.some(n=>m!==n&&n.country===m.country)))
+    ctx.addIssue({code:'custom',message:'Expected distinct administrative branches consistent with status'});
+});
+export type RecordState={administrative?:z.infer<typeof AdministrativeDecisionSchema>|undefined;documentaryPhotos?:ClimbingRecord['media']|undefined;routeHistory?:z.infer<typeof RouteHistorySchema>|undefined;record:ClimbingRecord;createdByHuman:boolean;generatedByOwner?:boolean|undefined;derivedAccessId?:string|undefined;
  hierarchyBasis?:string|undefined;
  ratingAuthority?:RatingAuthority|undefined;startingGrade?:StatedGrade|null|undefined;
  contributions:Contribution[];priorEditions?:Contribution[]|undefined;derivations?:OptionalRecordFields|undefined;corrections:OptionalRecordFields;
@@ -95,6 +112,7 @@ export type RecordState={documentaryPhotos?:ClimbingRecord['media']|undefined;ro
  /** People's confirmations of unverified shown values (Rockdev CONFIRM), each bound to the value it confirmed. */
  confirmations?:Confirmation[]|undefined};
 export const RecordStateSchema:z.ZodType<RecordState,z.ZodTypeDef,unknown>=z.preprocess(publicRecordState,z.object({
+  administrative:AdministrativeDecisionSchema.optional(),
   documentaryPhotos:z.array(MediaReferenceSchema).min(1).max(4096).optional(),
   routeHistory:RouteHistorySchema.optional(),
   record:ClimbingRecordSchema,createdByHuman:z.boolean(),
@@ -119,6 +137,9 @@ export const RecordStateSchema:z.ZodType<RecordState,z.ZodTypeDef,unknown>=z.pre
   producerMarks:z.array(ProducerMarkSchema).max(4096).optional(),
   confirmations:z.array(ConfirmationSchema).max(100).optional(),
 }).strict().superRefine((state,ctx)=>{
+  if(state.administrative&&(!['REGION','AREA','SECTOR'].includes(state.record.kind)||
+    state.record.id!==state.administrative.recordId||state.administrative.revision>state.record.revision))
+    ctx.addIssue({code:'custom',message:'Wrong administrative subject or revision'});
   const role=(m:ClimbingRecord['media'][number])=>m.documentaryPhoto&&m.id!==m.assetId;
   if(state.record.media.some(role)||state.corrections.media?.some(role))ctx.addIssue({code:'custom',message:'Guide roles require separate owner evidence'});
   if(!state.documentaryPhotos)return;
@@ -905,4 +926,15 @@ export function replaceRecordReferences(state:RecordState,sourceId:string,target
     ...(state.providerMedia?{providerMedia:state.providerMedia.map(snapshot=>({...snapshot,media:fields({media:snapshot.media}).media!}))}:{}),
     corrections:fields(state.corrections),contributions:state.contributions.map(c=>({...c,fields:RecordFieldsSchema.parse(fields(c.fields))})),
     ...(state.priorEditions?{priorEditions:state.priorEditions.map(c=>({...c,fields:RecordFieldsSchema.parse(fields(c.fields))}))}:{})};
+}
+
+// Validate identifiers only. No spatial inference or preferred territory.
+export async function administrativeMember(country:string,region:string|null):Promise<boolean>{
+  if(typeof country!=='string'||!/^country:[A-Z]{2}$/u.test(country))return false;
+  const {COUNTRIES,REGION_LOADERS}=await import('@topomare/administrative-areas');
+  const code=country.slice(8);
+  if(!COUNTRIES.some(c=>c.id===code))return false;
+  if(region===null)return true;
+  const load=REGION_LOADERS[code];
+  return !!load&&(await load()).some(r=>r.country===code&&'region:'+r.id===region);
 }

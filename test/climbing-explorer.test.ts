@@ -152,3 +152,18 @@ it('retains the historical route by ID, alias and saved guide while counting onl
   expect(index.page({kind:'ROUTE',mode:'FLAT',sort:'QUALITY'}).items.map(x=>x.id)).toEqual(['other-route']);
   expect(index.snapshot({within:'sector'}).items.some(x=>x.id==='old')).toBe(true);
 });
+
+it('projects the nearest administrative decision to search and saved rows without relocating a child',()=>{
+  const {records,aliases}=fixture();
+  const decision={version:1 as const,revision:1,recordId:'region',status:'ASSIGNED' as const,
+    members:[{country:'country:FR',region:null}],original:'1'.repeat(64),assessment:'2'.repeat(64),
+    sourceId:'11111111-1111-4111-8111-111111111111',request:'22222222-2222-4222-8222-222222222222',citation:'Test'};
+  const child={...decision,recordId:'other',status:'UNKNOWN' as const,members:[]};
+  const index=new ClimbingExplorerIndex(records.map(record=>({record,updatedAt:'2026-11-05T00:00:00.000Z',
+    administrative:record.id==='region'?decision:record.id==='other'?child:undefined})),aliases,'10');
+  expect(index.item('region')!.geometry).toBeNull();
+  expect(index.item('other')!.details.administrative).toEqual(child);
+  expect(index.item('problem')!.details.administrative).toEqual(decision);
+  expect(index.page({kind:'SECTOR'}).items.find(row=>row.id==='sector')!.details.administrative).toEqual(decision);
+  expect(index.snapshot({kind:'SECTOR'}).items.find(row=>row.id==='sector')!.details.administrative).toEqual(decision);
+});

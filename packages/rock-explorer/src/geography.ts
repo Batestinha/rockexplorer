@@ -1,3 +1,4 @@
+import {memberKeys} from './guide-regions.ts'
 import type { DisciplineMix, Discipline } from '@topomare/rockexplorer/map/discipline-mix'
 import type { SearchArea } from './exploration'
 import type { AdministrativeAreaRef, AdministrativeAssignment } from '@topomare/rockexplorer/map/administrative-areas'
@@ -28,7 +29,7 @@ export interface LeadGroup {
   kind:'terrain'|'boulder'|'cliff'
   count:number
 }
-export type GeoTarget={country:string;area:AdministrativeAreaRef}
+export type GeoTarget={country:string;area:AdministrativeAreaRef;listOnly?:boolean}
 export interface AreaBranch {
   area:AdministrativeAreaRef|null
   country:string
@@ -83,12 +84,14 @@ export function groupPlaces(items:Item[], locations:ReadonlyMap<string,Administr
     }
     return entry
   }
-  function include(key:string,kind:'places'|'gyms'|'searches'|'leads',count=1,matches=0) {
+  function include(key:string,kind:'places'|'gyms'|'searches'|'leads',count=1,matches=0,source=key,visited=new Set<string>()) {
     const at = locations.get(key)
     const country = branch(countries,at?.country??null)
     const leaf = at ? branch(country.children,at.region,country) : country
-    const mix=kind==='places'?mixes.get(key):undefined
+    const mix=kind==='places'?mixes.get(source):undefined
     for (const row of leaf===country?[country]:[country,leaf]) {
+      if(visited.has(row.id))continue
+      visited.add(row.id)
       if(mix)for(const d of Object.keys(row.outdoor) as Discipline[])row.outdoor[d]+=mix[d]
       row.matches+=matches
       row.total+=count
@@ -101,7 +104,11 @@ export function groupPlaces(items:Item[], locations:ReadonlyMap<string,Administr
     if(seen.has(row.id))continue
     seen.add(row.id)
     const category=row.kind==='CLIMBING_FACILITY'?'gyms':row.kind==='SEARCH_AREA'?'searches':'places'
-    include(row.id,category,1,row.details.matches??0).items.push(row)
+    const keys=memberKeys(row),visited=new Set<string>()
+    for(const key of keys.length?keys:[row.id]){
+      const leaf=include(key,category,1,row.details.matches??0,row.id,visited)
+      if(leaf.items.at(-1)!==row)leaf.items.push(row)
+    }
   }
   for (const area of areas) if (!seen.has(area.id)) {
     seen.add(area.id)

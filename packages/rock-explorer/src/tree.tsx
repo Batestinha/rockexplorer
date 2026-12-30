@@ -74,6 +74,7 @@ export function GeographicTree({index,nav,...props}:Props & {index:ReturnType<ty
         return
       }
       geography.set(target.country,true).set(target.area.id,true)
+      if(target.listOnly)for(const child of country.children)if(!child.area)geography.set(child.id,true)
       requestAnimationFrame(()=>{
         focused.current?.scrollIntoView({block:'nearest'})
         nav.clearReveal()

@@ -1,5 +1,5 @@
 import {useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react'
-import {placeLabel,type Box,type LabelPlacement} from './geographic-layout'
+import {layoutLabels,type Box,type LabelPlacement} from './geographic-layout'
 import type {Map as LibreMap} from 'maplibre-gl'
 import type {MapLocationSource} from '@topomare/rockexplorer/map/map-location-service'
 import type {Context} from '@rock/contract'
@@ -79,10 +79,11 @@ export function GeographicPins({map,pins,ctx,filtered,browse,location}:{
       // Neighbours just outside the viewport still determine the preferred side.
       const anchors=entries.map(({anchor})=>map.project(anchor))
       const position=fix?map.project(fix.coordinate):undefined
-      for(const [i,{id,element,sizes,line}] of entries.entries()){
+      const slots=layoutLabels(anchors,frame,entries.map(e=>e.sizes),used,position,entries.map(e=>placements.get(e.id)))
+      for(const [i,{id,element,line}] of entries.entries()){
         const point=anchors[i]!
         const previous=placements.get(id)
-        const slot=placeLabel(point,frame,sizes,used,anchors,position,previous)
+        const slot=slots[i]
         element.style.visibility=slot?'visible':'hidden'
         if(!slot)continue
         const {box,index,ax,ay,preference}=slot
@@ -92,7 +93,6 @@ export function GeographicPins({map,pins,ctx,filtered,browse,location}:{
         if(previous&&previous.direction!==preference.direction&&!reducedMotion.matches){
           element.animate([{opacity:0},{opacity:1}],{duration:140,easing:'ease-out'})
         }
-        used.push(box,slot.line,slot.dot)
         element.dataset.compact=String(index===1)
         element.style.transform='translate('+box.x+'px,'+box.y+'px)'
         line.hidden=!slot.showLine
@@ -121,15 +121,19 @@ export function GeographicPins({map,pins,ctx,filtered,browse,location}:{
       const area=branch.area!,summary=geographicSummary(branch,filtered,ctx.lang)
       const title=area.name+' · '+summary.text
       const [w,s,e,n]=area.openBounds
+      const listOnly=!branch.children.some(child=>child.area)&&branch.total>0&&
+        !branch.leads&&!branch.searches&&[...branch.items,...branch.children.flatMap(child=>child.items)]
+          .every(item=>item.details.administrative&&!item.geometry&&!item.extent&&!item.details.openingBounds)
       const identity={level:area.level,name:area.name,flag:countryFlag(area.id)}
       return <div key={area.id} className="rx-geo-pin" data-geo-id={area.id} data-count={branch.total}>
         <i aria-hidden/>
-        <button type="button" aria-label={ctx.t('Zoom in','Aproximar')+' · '+title} title={title} onClick={()=>{
-          browse({country:branch.country,area})
+        <button type="button" aria-label={(listOnly?ctx.t('Show in list','Mostrar na lista'):ctx.t('Zoom in','Aproximar'))+' · '+title} title={title} onClick={()=>{
+          browse({country:branch.country,area,listOnly})
+          if(listOnly)return
           map.easeTo({center:containerBoundsCenter([[w,s],[e,n]]),zoom,duration:350})
         }}>
           <GeographicSymbol {...identity} summary={summary}/>
-          {area.name.length>10&&<GeographicSymbol {...identity} summary={summary} compact/>}
+          <GeographicSymbol {...identity} summary={summary} compact/>
         </button>
       </div>
     })}

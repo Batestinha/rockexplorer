@@ -218,7 +218,12 @@ export default function Explorer({ tool, visible=true, ...ctx }: Context & { vis
       {(mounted || !list) && <div className="rx-map-wrap" hidden={list}>
         <Suspense fallback={loading}><ExplorerMap ctx={ctx} query={query.toString()} selected={camera} active={active && !list}
           choose={pickMarker} highlight={highlight} locateRevision={locateRevision} focus={focus} onMap={setMap} pointConsumer={drawing.consume}
-          onVisibility={setVisibility} browseArea={target=>{pendingBranch.current=target}} exploring={exploring} /></Suspense>
+          onVisibility={setVisibility} browseArea={target=>{
+            if(!target.listOnly){pendingBranch.current=target;return}
+            setFull(false)
+            setReveal(target)
+            navigate('explore',{view:'list',show:'tree',list:null,selected:null,offset:null,search:null},true)
+          }} exploring={exploring} /></Suspense>
         {drawing.overlay}
       </div>}
       {leadList ? <LeadResults ctx={ctx} /> : browse && <Results ctx={ctx} query={query} choose={choose} reset={reset} branches={branches} setBranches={setBranches}

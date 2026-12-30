@@ -449,6 +449,7 @@
 .rx-geo-pin > i { position:absolute; top:-1px; left:0; height:2px; background:#344751; transform-origin:0 50%; box-shadow:0 0 0 1px #fff9 }
 .rx-geo-pin > i::after { content:''; position:absolute; box-sizing:border-box; right:-4px; top:-3px; width:8px; height:8px; border-radius:50%; background:#294652; border:1.5px solid white }
 .rx-geo-pin button { display:flex; align-items:center; min-height:44px; width:max-content; position:relative; border:none; padding:0; background:none; cursor:pointer; pointer-events:auto; border-radius:11px; text-align:left }
+.rx-geo-pin .geo-symbol[data-compact=true] { flex-direction:column; gap:0; padding:1px 5px; border-radius:11px }
 .rx-geo-pin[data-compact=true] .geo-symbol[data-compact=false],
 .rx-geo-pin:not([data-compact=true]) .geo-symbol[data-compact=true] { position:absolute; top:0; left:0; visibility:hidden; pointer-events:none }
 .rx-geo-pin button:is(:hover,:focus-visible) .geo-symbol { border-color:var(--ui-accent-ink); box-shadow:0 0 0 2px var(--ui-focus),0 3px 8px #0003 }

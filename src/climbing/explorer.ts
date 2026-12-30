@@ -100,7 +100,7 @@ export const ClimbingExplorerExportPageSchema=z.object({schemaVersion:z.literal(
 export const ClimbingExplorerResolutionSchema=z.object({revision:z.string(),items:z.array(z.object({
   id:RecordIdSchema,record:ClimbingExplorerItemSchema.nullable()}).strict()).max(40)}).strict();
 import type {RecordState} from './record-state.js';
-export type ClimbingExplorerEntry={documentaryPhotos?:ClimbingRecord['media']|undefined;routeHistory?:RecordState['routeHistory'];topoPanels?:unknown[];ownerTraces?:unknown[];record:ClimbingRecord;updatedAt:string;createdByHuman?:boolean;humanEdited?:boolean;sourceReferences?:ClimbingRecord['sources']};
+export type ClimbingExplorerEntry={administrative?:RecordState['administrative'];documentaryPhotos?:ClimbingRecord['media']|undefined;routeHistory?:RecordState['routeHistory'];topoPanels?:unknown[];ownerTraces?:unknown[];record:ClimbingRecord;updatedAt:string;createdByHuman?:boolean;humanEdited?:boolean;sourceReferences?:ClimbingRecord['sources']};
 export class ClimbingExplorerBoundError extends Error{}
 
 /** Saved application projections carried producer-local references. New owner
@@ -399,6 +399,9 @@ export class ClimbingExplorerIndex{
     let ancestor:ClimbingRecord|undefined=r;
     while(ancestor){if(seen.has(ancestor.id)||path.length>=35)throw Error('Invalid explorer hierarchy');
       seen.add(ancestor.id);path.unshift({id:ancestor.id,kind:ancestor.kind,...pathLabel(ancestor),...(ancestor.kind==='SECTOR'&&ancestor.container?.guideMaps.status==='PENDING'?{guideMaps:ancestor.container.guideMaps}:{})});ancestor=ancestor.parentId?this.records.get(ancestor.parentId):undefined;}
+    // Keep lineage intact. A child can narrow or explicitly decline the
+    // parent's assignment, including in an exported subtree without the root.
+    const administrative=path.slice().reverse().map(node=>this.entries.get(node.id)?.administrative).find(Boolean);
     const native=this.aliasesFor(id).map(alias=>/^rockdev:([^:]+):(.+)$/u.exec(alias)).find(Boolean),sourceRef=r.sources[0];
     const source=native||createdByHuman?'ROCKDEV':sourceRef?'CLIMBING_INGEST':'ROCKEXPLORER';
     const presented=r.kind==='APPROACH'?approachPresentation(r,this.records):null;
@@ -505,6 +508,7 @@ export class ClimbingExplorerIndex{
       ...(r.ratings?{ratings:r.ratings,gradeSource:r.ratings.grade.status,communityVotes:r.ratings.grade.voters,
         officialGradeValue:r.ratings.grade.baseline?.value??null}:{}),
       ...(r.facility?{facility:r.facility}:{}),
+      ...(administrative?{administrative}:{}),
       ...(r.information?{information:r.information}:{}),
       ...(r.climb?{climb:{...r.climb,processing:remainingClimbProcessing(r,resolvedMedia,traces.length>0)},nameKnown:Boolean(r.name)}:{}),
       ...(layers.length?{guideLayers:layers}:{}),...(traces.length?{ownerTraces:traces}:{}),

@@ -3238,7 +3238,44 @@ function preservePanelGrouping(state,next,core,patch){
   next.record={...next.record,grouping}
 }
 
+// Confirm catalogue membership in the same pinned owner as the locked edit.
+// use module paths relative to core, since this importer also runs from /proof
+export async function checkAdministrative(p,core){
+  if(p.plan.subject!=='administrative')return
+  assert(p.operation==='AMEND'&&p.edits.length===1&&p.plan.actions.length===1,'One administrative subject per request')
+  const {members}=p.edits[0].value
+  assert(Array.isArray(members)&&members.length<=32)
+  for(const {country,region} of members)
+    assert(await core.administrativeMember(country,region),'Unknown country or mismatched subdivision')
+}
+
+function administrative(graph,p,core){
+  const {sectorId,actions}=p.plan,a=actions[0],{assessment,value}=p.edits[0]
+  assert(p.operation==='AMEND'&&actions.length===1&&p.edits.length===1&&a.recordId===sectorId&&a.decision==='correct',
+    'Bind the administrative grant to the container itself')
+  const s=graph.get(sectorId),r=available(s)
+  assert(!s.createdByHuman&&['REGION','AREA','SECTOR'].includes(r.kind)&&r.id===sectorId&&r.revision===a.revision,
+    'Stale or protected administrative target')
+  const {kind,previous,status,members,citation}=value
+  assert.deepEqual(p.edits[0],{field:'administrative',finding:a.finding,assessment,
+    value:{kind:r.kind,previous:s.administrative?.request??null,status,members,citation}},'Wrong subject or superseded administrative evidence')
+  assert(hex(assessment)&&a.finding===digestValue([assessment,value]),'Changed administrative finding')
+  assert(typeof citation==='string'&&citation===citation.trim()&&!/[\x00-\x1f\x7f]/u.test(citation))
+  const decision=core.AdministrativeDecisionSchema.parse({version:1,recordId:r.id,revision:r.revision+1,
+    original:p.original,request:p.request,sourceId:p.sourceId,assessment,status,members,citation})
+  if(s.administrative){
+    const old=s.administrative
+    assert(old.sourceId===p.sourceId||old.assessment!==assessment,'Reassess competing evidence')
+    assert(!isDeepStrictEqual({...old,request:decision.request,revision:decision.revision},decision),'No administrative change')
+  }
+  const next={...s,administrative:decision,record:{...r,revision:r.revision+1}}
+  assert.deepEqual(core.RecordStateSchema.parse(next),next)
+  return new Map([[r.id,next]])
+}
+
 export function revise(graph,p,core,histories=new Map()){
+  if(p.plan.subject==='administrative')return administrative(graph,p,core)
+  assert(!p.edits.some(e=>e.field==='administrative'),'Use the administrative subject')
   if(p.plan.subject==='fixtureRetirement')return retireFixtures(graph,p,core,histories)
   assert(!p.edits.some(e=>e.field==='archiveFixture'),'Use a dedicated fixture packet')
   if(p.plan.subject==='documentaryPhoto')return documentary(graph,p,core,histories)
@@ -3673,6 +3710,7 @@ async function run(){
     }
     const evidence=reviewing?evidenceMap((await query(reviewSQL,[ids])).rows):histories
     const model=p.plan.subject==='topoRevision'?await import('../dist/climbing/published-media.js'):core
+    await checkAdministrative(p,core)
     const changes=revise(graph,p,model,evidence)
     const accepted=[]
     const protectedIds=new Set()
@@ -3709,7 +3747,7 @@ async function run(){
     // additional grouping, adoption or dependent write in the same transaction.
     const aliasOnly=adopted.size===1
     await store.persistGraph(client,{id:actor,decisionId:grant.id},p.request,graph,changes,adopted,reviewing?'ACCEPT_REVIEW':'EDIT',p.request,
-      spatial||(tree&&!aliasOnly)||formation||fixture)
+      spatial||p.plan.subject==='administrative'||(tree&&!aliasOnly)||formation||fixture)
     if(proofs.length){
       const {ApproachEvidenceLedger}=await import('../services/climbing-api/dist/approach-ledger.js')
       await ApproachEvidenceLedger.markReferenced(client,proofs,p.request)

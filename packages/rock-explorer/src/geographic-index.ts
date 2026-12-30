@@ -48,7 +48,7 @@ export function useGeographicIndex(ctx:Context,page:PageData|undefined,query:str
       const mix=DisciplineMixSchema.safeParse(row.details.disciplineMix).data
       if(mix)mixes.set(row.id,mix)
     }
-    const points=new Map(items.flatMap(row=>row.geometry?.type==='Point'?[[row.id,row.geometry.coordinates] as const]:[]))
+    const points=new Map(items.flatMap(row=>!row.details?.administrative&&row.geometry?.type==='Point'?[[row.id,row.geometry.coordinates] as const]:[]))
     const areas=discovery?search.areas.filter(area=>{
       const at=anchor(area)
       if (bounds) {

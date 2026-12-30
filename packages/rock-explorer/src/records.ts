@@ -64,6 +64,8 @@ export type GuidePlacement=PointOnPhoto & {point?:number;via?:PointOnPhoto[]}
 export type GuideLine={climbId:string; label:string; originalSha256?:string; points:PointOnPhoto[];members?:string[];gaps?:number[];placement?:GuidePlacement}
 type PointOnPhoto={x:number;y:number}
 type Facts = {
+  administrative?: { version:1; status:'ASSIGNED'|'MIXED'|'UNKNOWN'; recordId:string; revision:number;
+    members:Array<{country:string;region:string|null}>; citation:string; sourceId:string; original:string; request:string; assessment:string }
   openingBounds?: [Point, Point]
   uploadedPhotos?: Array<{id:string;sha256:string}>
   originalPhotoTopos?: Array<{documentId:string;photoId:string;revisionId:string;photoSha256:string;imageSha256:string}>

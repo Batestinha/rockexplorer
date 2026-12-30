@@ -104,6 +104,19 @@ export async function signedCartography(db,store,url,packets){
       assert.deepEqual(rest(after),rest(before))
       const stored=after.find(s=>s.record.id===id)
       assert.equal(digest(stored),row.after)
+      if(plan.subject==='administrative'){
+        assert.deepEqual(stored.administrative,row.administrative)
+        assert.deepEqual(stored.record,{...before.find(s=>s.record.id===id).record,revision:revision+1})
+        const index=await store.explorer(['PUBLIC'],'live')
+        for(const view of [index.item(id),index.page({kind:v.kind}).items.find(s=>s.id===id),
+          index.snapshot({within:id}).items.find(s=>s.id===id),index.exportPage({within:id}).items.find(s=>s.id===id)]){
+          assert.deepEqual(view.details.administrative,row.administrative)
+          assert.equal(view.geometry,null)
+          assert.equal(view.extent,null)
+        }
+        console.log('PASS signed administrative assignment, unchanged geometry, receipt and saved projection')
+        continue
+      }
       if(plan.subject==='sourceMapSpread'){
         const views=p.edits[0].value.views
         if(v.replacePage){

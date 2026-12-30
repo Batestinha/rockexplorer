@@ -1,6 +1,8 @@
 import type {Item,Translate} from './records'
 import type {AdministrativeAssignment} from '@topomare/rockexplorer/map/administrative-areas'
 
+import {memberKeys} from './guide-regions.ts'
+
 export const levels=['countries','subdivisions','regions','areas','sectors'] as const
 export type Level=typeof levels[number]
 export const titles=(t:Translate)=>({
@@ -20,13 +22,13 @@ export function locationOptions(items:readonly Item[],assignments:ReadonlyMap<st
   const options=new Map<string,LocationOption>()
   for(const row of items){
     const path=(row.path??[]).filter(n=>n.id!==row.id)
-    const at=assignments.get(path[0]?.id??row.id)
+    const parents=memberKeys(row,path[0]?.id??row.id).flatMap(key=>assignments.get(key)??[])
     if(level==='countries'){
-      if(at)options.set(at.country.id,{id:at.country.id,name:at.country.name,context:''})
+      for(const at of parents)options.set(at.country.id,{id:at.country.id,name:at.country.name,context:''})
     }else if(level==='subdivisions'){
-      if(at?.region)options.set(at.region.id,{id:at.region.id,name:at.region.name,context:at.country.name})
+      for(const at of parents)if(at.region)options.set(at.region.id,{id:at.region.id,name:at.region.name,context:at.country.name})
     }else{
-      const context=[at?.country.name,at?.region?.name,...path.map(n=>n.name)].filter(Boolean).join(' › ')
+      const context=[parents.map(at=>[at.country.name,at.region?.name].filter(Boolean).join(' › ')).join(' / '),...path.map(n=>n.name)].filter(Boolean).join(' › ')
       options.set(row.id,{id:row.id,name:row.name,context})
     }
   }
@@ -55,6 +57,8 @@ export function selectedLocations(params:URLSearchParams){
 export function matchLocation(row:Item,ids:ReadonlySet<string>,areas:ReadonlyMap<string,AdministrativeAssignment>){
   if(ids.has(row.id)||row.path?.some(n=>ids.has(n.id))||row.parentId&&ids.has(row.parentId))return true
   const root=row.path?.[0]?.id??row.parentId??row.id
-  const area=areas.get(root)??areas.get(row.id)
-  return !!area&&(ids.has(area.country.id)||!!area.region&&ids.has(area.region.id))
+  return memberKeys(row,root).some(key=>{
+    const area=areas.get(key)??areas.get(row.id)
+    return !!area&&(ids.has(area.country.id)||!!area.region&&ids.has(area.region.id))
+  })
 }

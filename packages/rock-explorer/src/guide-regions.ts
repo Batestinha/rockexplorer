@@ -24,12 +24,24 @@ const coverage = new Map([
   ['4eeb0c64-0a2d-5dce-a66a-e6deb0dbdd27','PT1D'], // Serra de Montejunto · Cadaval and Alenquer
 ])
 
-export function guideRegions(items:readonly Pick<Item,'id'|'kind'|'geometry'>[]) {
-  const identities = new Map<string,{country:string;region:string}>()
+export function guideRegions(items:readonly Pick<Item,'id'|'kind'|'geometry'|'details'>[]) {
+  const identities = new Map<string,{country:string;region:string|null}>()
   for (const row of items) {
+    const decision=row.details?.administrative
+    if(decision){
+      decision.members.forEach((value,i)=>identities.set(memberKey(row.id,i),value))
+      continue
+    }
     if (row.kind !== 'REGION' || row.geometry?.type === 'Point') continue
     const code = coverage.get(row.id)
     if (code) identities.set(row.id,{country:'country:'+code.slice(0,2),region:'region:nuts:'+code})
   }
   return identities
+}
+
+// Rows can occur in several navigation branches. Never clone the underlying
+// climbing record, allocate a cross-border branch by centroid, or add map points.
+export function memberKey(id:string,index:number){return index===0?id:'administrative/'+index+'/'+id}
+export function memberKeys(row:Pick<Item,'id'|'details'>,fallback=row.id){
+  return row.details?.administrative?.members.map((_,i)=>memberKey(row.id,i))??[fallback]
 }

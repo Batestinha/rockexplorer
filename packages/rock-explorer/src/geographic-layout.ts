@@ -73,3 +73,38 @@ export function placeLabel(point:Point,screen:Size,sizes:Size[],used:Box[],ancho
     return {box,index,ax,ay,line,dot,showLine,preference}
   }
 }
+
+// A wide label may fit in an early slot that leaves a neighbour no legal
+// connector. Try the occluded label first and keep only a strict improvement.
+// Never move a coincident lower-priority dot ahead on a tie.
+export function layoutLabels(anchors:Point[],screen:Size,sizes:Size[][],controls:Box[],location?:Point,previous?:Array<LabelPlacement|undefined>){
+  const indices=anchors.map((_,i)=>i)
+  const fit=(order:number[],memory?:Array<LabelPlacement|undefined>)=>{
+    const used=controls.slice(),slots:Array<ReturnType<typeof placeLabel>>=Array(indices.length).fill(undefined)
+    let count=0
+    for(const i of order){
+      const slot=placeLabel(anchors[i]!,screen,sizes[i]!,used,anchors,location,memory?.[i])
+      if(slot){
+        used.push(slot.box,slot.line,slot.dot)
+        count++
+        slots[i]=slot
+      }
+    }
+    return {count,slots}
+  }
+  let best=fit(indices,previous)
+  const visible=indices.filter(i=>{
+    const p=anchors[i]!
+    return p.x>=0&&p.x<=screen.width&&p.y>=0&&p.y<=screen.height
+  })
+  if(visible.length<=32){
+    let attempts=0
+    for(const i of visible){
+      if(best.slots[i])continue
+      if(++attempts>8)break
+      const candidate=fit([i,...visible.filter(k=>k!==i)])
+      if(candidate.count>best.count)best=candidate
+    }
+  }
+  return best.slots
+}
