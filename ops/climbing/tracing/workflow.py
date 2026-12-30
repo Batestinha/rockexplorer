@@ -6,6 +6,7 @@ import fcntl
 import contextlib
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import signal
@@ -129,6 +130,7 @@ def connect(file):
     db.executescript("""
       CREATE TABLE IF NOT EXISTS cursor(seq integer);
       CREATE TABLE IF NOT EXISTS comparison_queue(sha text primary key);
+      CREATE TABLE IF NOT EXISTS priority(key text primary key,requested integer);
       CREATE TABLE IF NOT EXISTS bindings(id text,sha text,row text,primary key(id,sha));
       CREATE INDEX IF NOT EXISTS by_photo ON bindings(sha);
       CREATE TABLE IF NOT EXISTS job(key text primary key,photo text,source text,stage text,
@@ -178,6 +180,7 @@ def sync(db,page,refresh=()):
             stage='pending' if source else 'binding-review'
             db.execute("""insert into job(key,photo,source,stage,updated) values(?,?,?,?,unixepoch())
                  on conflict(key) do update set live=1 where live=0""",(key,photo,encode(source or rows),stage))
+        db.execute('delete from priority where key not in (select key from job where live=1)')
         db.execute('delete from cursor')
         db.execute('insert into cursor values(?)',(page['through'],))
 
@@ -187,6 +190,8 @@ def advance(db,key,stage,reason='',delay=0):
         db.execute('update job set stage=?,reason=?,updated=unixepoch(),due=unixepoch()+? where key=?',
                    (stage,reason,delay,key))
         db.execute('insert into event values(?,?,?,unixepoch())',(key,stage,reason))
+        if stage=='verified':
+            db.execute('delete from priority where key=?',(key,))
 
 
 def scan(db):
@@ -219,6 +224,45 @@ def summary(db):
     cursor=db.execute('select seq from cursor').fetchone()
     return dict(through=cursor[0] if cursor else None,counts=dict(db.execute(
         'select stage,count(*) from job where live=1 group by stage')))
+
+
+def paths(plan,size):
+    """Sample only model-specified cubics for the existing point-based viewers."""
+    def sample(line):
+        if not line.get('curves'):
+            return line
+        vertices=line['points']
+        gaps=set(line.get('gaps',[]))
+        curves={}
+        for segment in line['curves']:
+            i=segment['segment']
+            if type(i) is not int or i in curves or i in gaps or not 0<=i<len(vertices)-1:
+                raise ValueError('choose one curve per visible segment')
+            curves[i]=segment['controls']
+        result=[vertices[0]]
+        at=[0]
+        for i,(a,d) in enumerate(zip(vertices,vertices[1:])):
+            if i in curves:
+                b,c=curves[i]
+                if any(len(p)!=2 or not all(0<=v<=limit for v,limit in zip(p,size)) for p in (a,b,c,d)):
+                    raise ValueError('curve outside photograph')
+                # Linear interpolation error is bounded by max |B″| / (8 n²).
+                # Limit it to 0.2 source pixels without moving any knot.
+                bend=max(math.dist([x+z for x,z in zip(p,r)],[2*y for y in q])
+                         for p,q,r in ((a,b,c),(b,c,d)))
+                n=max(1,math.ceil(math.sqrt(6*bend/1.6)))
+                for j in range(1,n):
+                    t=j/n
+                    u=1-t
+                    result.append([u**3*x+3*u*u*t*y+3*u*t*t*z+t**3*w for x,y,z,w in zip(a,b,c,d)])
+            result.append(d)
+            if len(result)>4096:
+                raise ValueError('use fewer curve segments to fit 4096 display points')
+            at.append(len(result)-1)
+        if not 0<=line['anchor']<len(at):
+            raise ValueError('invalid badge anchor')
+        return dict(line,points=result,anchor=at[line['anchor']],gaps=[at[i] for i in sorted(gaps)])
+    return dict(plan,lines=[sample(line) for line in plan['lines']])
 
 
 def validate(plan,source):
@@ -291,13 +335,15 @@ def review(db,job,source,root):
     if plan:
         try:
             validate(plan,source)
-            art=invoke('artwork',plan=plan,**source_args)
+            display=paths(plan,size)
+            art=invoke('artwork',plan=display,**source_args)
             write(root/'clean.jpg',base64.b64decode(art['clean']))
             write(root/'overlay.jpg',base64.b64decode(art['overlay']))
-        except (ValueError,TypeError,KeyError,RuntimeError) as err:
+            write(root/'solid.jpg',base64.b64decode(art['solid']))
+        except (ValueError,TypeError,KeyError,RuntimeError,IndexError,OverflowError) as err:
             issue=dict(rejected=plan,error=str(err)[-320:])
-            plan=None
-    images=[image,art['clean'],art['overlay']] if art else [image]
+            plan=art=None
+    images=[image,art['clean'],art['overlay'],art['solid']] if art else [image]
     seeds=info['seeds'] if not plan and len(encode(info['seeds']))<16000 else []
     content=prompt(source,size,seeds,plan,issue)
     if job['attempts'] and job['reason'] and job['reason'].startswith('expected '):
@@ -310,7 +356,7 @@ def review(db,job,source,root):
         raise ValueError('missing review evidence')
     decision=answer['decision']
     if decision=='approve' and art:
-        ticket=edition(source,plan,art,answer)
+        ticket=edition(source,display,art,answer)
         write(root/'approved.json',ticket)
         advance(db,key,'approved',reason)
     elif decision=='draw':
@@ -450,7 +496,8 @@ def select_job(db,stages,excluded=(),photo=None,early=False):
         query+=' and photo not in ('+','.join('?' for _ in excluded)+')'
         params.extend(excluded)
     return db.execute(query+"""
-        order by case stage when 'committed' then 0 when 'ready' then 1 when 'approved' then 2
+        order by stage='committed' desc, key in (select key from priority) desc,
+          case stage when 'ready' then 1 when 'approved' then 2
           when 'review' then 3 else 4 end,
           attempts, photo in (select sha from comparison_queue) desc, updated, key limit 1""",params).fetchone()
 
@@ -555,14 +602,29 @@ def drain(db,stop):
                     print('retry',job['key'],str(error)[:160],flush=True)
 
 
+def prioritize(db,photo):
+    # Queue order only. A request never overrides a hold, retry or review.
+    with db:
+        cursor=db.execute('''insert or ignore into priority select key,unixepoch() from job
+            where live=1 and photo=? and stage!='verified' ''',(photo,))
+    return cursor.rowcount
+
+
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument('--drain',action='store_true')
+    parser.add_argument('--prioritize',metavar='PHOTO_SHA256')
     parser.add_argument('--photo')
     parser.add_argument('--review-only',action='store_true')
     parser.add_argument('--scan',action='store_true')
     parser.add_argument('--status',action='store_true')
     args=parser.parse_args()
+    if args.prioritize is not None:
+        if args.drain or args.photo or args.scan or args.status or args.review_only:
+            parser.error('--prioritize takes only an existing photo hash')
+        with contextlib.closing(sqlite3.connect(f'file:{STATE}/queue.sqlite?mode=rw',uri=True)) as db:
+            print('queued',prioritize(db,args.prioritize))
+        return
     if args.drain and (args.photo or args.scan or args.status or args.review_only):
         parser.error('--drain runs the automatic queue only')
     os.umask(0o077)

@@ -74,17 +74,18 @@ def prepare(image, plan):
     return jpeg(base),hashlib.sha256(stencil.tobytes()).hexdigest()
 
 
-def preview(base, lines):
+def preview(base, lines,solid=False):
     # Same fractions of the shorter side and dash pattern as GuideOverlay.tsx.
     h,w = base.shape[:2]
     k = min(3,max(1,round(960/max(w,h))))
     out = cv.resize(base,(w*k,h*k))
     u = min(w,h)*k/100
     def mark(a,b,color,size):
-        cv.line(out,tuple(np.rint(a).astype(int)),tuple(np.rint(b).astype(int)),color,max(1,round(size*u)),cv.LINE_AA)
+        cv.line(out,tuple(np.rint(np.asarray(a)*16).astype(int)),tuple(np.rint(np.asarray(b)*16).astype(int)),color,max(1,round(size*u)),cv.LINE_AA,shift=4)
     anchors = []
     for line in lines:
-        pts = pixels(line['points'],w,h)*k
+        pixels(line['points'],w,h)
+        pts = np.asarray(line['points'],dtype=float)*k
         x,y = pixels([line['badge']],w,h)[0]*k
         if not 0<=line['anchor']<len(pts) or len(pts)<2 or np.all(pts==pts[0]):
             raise ValueError('invalid leader index or line')
@@ -94,6 +95,10 @@ def preview(base, lines):
         for index,(a,b) in enumerate(zip(pts,pts[1:])):
             if index in gaps:
                 phase=0.
+                continue
+            if solid:
+                mark(a,b,(14,18,24),2)
+                mark(a,b,(107,244,255),1.25)
                 continue
             length = math.dist(a,b)
             s = 0.
@@ -135,7 +140,8 @@ def artwork(data):
     if 'plan' in data:
         plan=data['plan']
         clean,mask=prepare(image,plan)
-        result.update(clean=clean,mask=mask,overlay=preview(decode(base64.b64decode(clean)),plan['lines']))
+        base=decode(base64.b64decode(clean))
+        result.update(clean=clean,mask=mask,overlay=preview(base,plan['lines']),solid=preview(base,plan['lines'],True))
     else:
         # Optional seeds only. Failure cannot veto model tracing.
         try:

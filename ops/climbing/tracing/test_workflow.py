@@ -36,7 +36,7 @@ class Workflow(unittest.TestCase):
         if action=='read':return dict(image=base64.b64encode(b'marked').decode())
         if role=='vision':return self.answer
         if role=='artwork':
-            return dict(width=16,height=10,seeds=[],clean='YQ==',overlay='Yg==',mask='mask')
+            return dict(width=16,height=10,seeds=[],clean='YQ==',overlay='Yg==',solid='Yw==',mask='mask')
         if action in ('preview','rehearse'):return dict(seal='same')
         if action=='apply':
             self.committed=True
@@ -221,3 +221,39 @@ class Workflow(unittest.TestCase):
         with self.assertRaises(ValueError):w.tick(self.db)
         self.assertFalse(list(self.state.glob('*/approved.json')))
         self.assertNotIn('apply',self.actions)
+
+    def test_user_priority_does_not_change_decisions_or_bypass_delays(self):
+        a,b=self.enqueue(2)
+        self.assertEqual(w.prioritize(self.db,b['photo']),1)
+        self.assertEqual(w.select_job(self.db,w.VISUAL)['key'],b['key'])
+        w.advance(self.db,b['key'],'review','repair',60)
+        self.assertEqual(w.select_job(self.db,w.VISUAL)['key'],a['key'])
+        self.assertEqual(w.prioritize(self.db,'unknown'),0)
+        self.assertIsNone(w.select_job(self.db,w.PUBLICATION))
+        w.advance(self.db,b['key'],'verified')
+        self.assertEqual(self.db.execute('select count(*) from priority').fetchone()[0],0)
+
+    def test_curve_follows_requested_knots_and_preserves_gap_and_leader(self):
+        line=dict(label='8b',points=[[0,0],[12,0],[14,2],[15,9]],gaps=[1],badge=[8,8],anchor=2,
+                  curves=[dict(segment=0,controls=[[0,8],[12,8]])])
+        plan=dict(lines=[line],erase=[])
+        display=w.paths(plan,[16,10])['lines'][0]
+        self.assertEqual(line['points'],[[0,0],[12,0],[14,2],[15,9]])
+        self.assertGreater(len(display['points']),4)
+        self.assertAlmostEqual(max(pt[1] for pt in display['points'][:-2]),6,delta=.2)
+        self.assertEqual(display['points'][-3:],line['points'][1:])
+        self.assertEqual(display['gaps'],[len(display['points'])-3])
+        self.assertEqual(display['points'][display['anchor']],[14,2])
+        self.assertEqual(w.paths(self.answer,[16,10]),self.answer)
+        line['curves'][0]['segment']=1
+        with self.assertRaises(ValueError):w.paths(plan,[16,10])
+
+    def test_published_path_is_the_reviewed_curve(self):
+        self.answer['lines'][0]['curves']=[dict(segment=2,controls=[[8,4],[8,5]])]
+        w.tick(self.db)
+        display=w.paths(self.answer,[16,10])['lines'][0]
+        self.answer=dict(decision='approve',reason='solid review')
+        w.tick(self.db)
+        ticket=json.loads(next(self.state.glob('*/approved.json')).read_bytes())
+        self.assertEqual(ticket['trace']['lines'][0]['points'],[dict(x=x/16,y=y/10) for x,y in display['points']])
+        self.assertTrue(list(self.state.glob('*/solid.jpg')))

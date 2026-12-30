@@ -27,3 +27,9 @@ class Artwork(unittest.TestCase):
         out=decoded(preview(np.zeros((100,100,3),np.uint8),[line]))
         self.assertGreater(out[220:270,150,2].max(),140)
         self.assertLess(out[140:160,150,2].max(),10)
+
+    def test_solid_review_shows_continuous_path_and_respects_label_gap(self):
+        line=dict(label='2',points=[[50,90],[50.35,65],[50,35],[50,10]],anchor=0,badge=[65,90],gaps=[1])
+        out=decoded(preview(np.zeros((100,100,3),np.uint8),[line],solid=True))
+        self.assertGreater(out[206:265,150,2].min(),140)
+        self.assertLess(out[128:172,150,2].max(),10)
