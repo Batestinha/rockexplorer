@@ -92,7 +92,11 @@ export default function Explorer({ tool, visible=true, ...ctx }: Context & { vis
   const location = useMemo<ReturnType<typeof placement>>(() => item ? placement(item) : {}, [item])
   const hostId = location.hostId
   const host = useRead<Item>(ctx, hostId ? '/v1/explorer/detail?' + new URLSearchParams({ id: hostId }) : null, { acrossRefresh: true })
-  const pin = location.pin ?? (hostId && host.data?.view?.located !== false ? host.data : undefined)
+  // The host is a separate browse target. Never copy its position to a climb.
+  const rock = host.data
+  const pin = location.pin ?? (rock && rock.id === hostId && ['BOULDER','CLIFF'].includes(rock.kind) &&
+    rock.lifecycle !== 'ARCHIVED' && rock.lifecycle !== 'BUSTED' && rock.view?.located !== false &&
+    (ctx.access.development || matchesProblemFilter(rock)) && (rock.geometry || rock.extent) ? rock : undefined)
   const camera = pin ?? (item && browseFrame(item) ? item : undefined)
   const active = visible && page === 'explore'
   const exploringArea = tool?.page === 'area' ? params.get('selected') : null, exploringLead = tool?.page === 'lead' ? params.get('lead') : null

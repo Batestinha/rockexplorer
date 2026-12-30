@@ -113,7 +113,14 @@ export default function ExplorerMap({ ctx, browseArea, onVisibility, query, sele
   const items = places.data?.items ?? empty
   // A filtered climb may have no point of its own. Include only its ancestors
   // from the unfiltered catalog, so the original rock and sector stay visible.
-  const matches = items as ExplorerItemV1[]
+  // A geometry-only search can omit the entire match. Keep the authorized
+  // physical host of the selected climb in the map layer even in that case.
+  const selectedId=ctx.params.get('selected')
+  const matches = useMemo(() => {
+    if (!global || !selectedId || !selected || selected.id===selectedId ||
+        !['BOULDER','CLIFF'].includes(selected.kind)) return items as ExplorerItemV1[]
+    return [...items.filter(row=>row.id!==selected.id),selected] as ExplorerItemV1[]
+  }, [items,global,selectedId,selected])
   const boundedContext=global||Boolean(manifest.data?.offlinePack)
   const needsContext = useMemo(() => boundedContext && missingAncestorIds(matches).size > 0, [boundedContext, matches])
   const context = useRead<PageData>(ctx, active && !locationRows && needsContext
@@ -125,7 +132,6 @@ export default function ExplorerMap({ ctx, browseArea, onVisibility, query, sele
   const areaRead=useSearchAreas(ctx,active&&(!locations&&settings.focus!=='explore'||exploring?.kind==='area'))
   const {overview,pins,unavailable,filtered}=useGeographicMap(ctx,map,active,query,appearance,areaRead)
   // The discovery layer owns the details and tap action for shared search areas.
-  const selectedId=ctx.params.get('selected')
   const visibleMarkers=useMemo(()=>{
     // Selection may highlight one located record. The rest of the map still follows the camera.
     if(overview)return selected && selected.id===selectedId && !exploring && (selected.geometry||selected.extent)
@@ -142,8 +148,8 @@ export default function ExplorerMap({ ctx, browseArea, onVisibility, query, sele
     active:Boolean(active && catalog && !overview && !discoveryOnly && !global && !manifest.data?.offlinePack),
     hiddenKinds:appearance.hiddenKinds,hiddenStages:appearance.hiddenStages
   })
-  // A matched climb may only be locatable through its rock or region.
-  const frameItems=useMemo(()=>locationRows&&!extent(items)?[...locationRows.values()]:items,[locationRows,items])
+  // Fit only the matches or their matched context, never the whole catalogue.
+  const frameItems=useMemo(()=>extent(matches as Item[])?matches as Item[]:markers as Item[],[matches,markers])
   const fitted = useRef('')
   useEffect(() => {
     if (!active || !map) return

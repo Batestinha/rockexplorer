@@ -255,18 +255,22 @@ export function GettingThere({ ctx, item, scope }: Scoped) {
   </section>
 }
 
-/** A parking's own page: the sectors it serves, each with the walks that start here. */
+/** Geographic associations do not establish a walk or permission to access a sector. */
 export function FromParking({ ctx, item }: { ctx: Context; item: Item }) {
   const { t } = ctx
-  const walks = ((item.view?.access ?? []) as AccessRecord[]).filter(e => e.kind === 'APPROACH')
+  const walks = ((item.view?.access ?? []) as AccessRecord[]).filter(e =>
+    e.kind === 'APPROACH' && e.parkingId === item.id && e.lifecycle !== 'ARCHIVED')
+  const withheld = rules(item).some(rule=>rule.kind==='CLOSURE'||rule.id==='rockingest:withheld') ||
+    item.details.accessNotices?.some(n=>n.rule?.kind==='CLOSURE'||n.rule?.id==='rockingest:withheld')
   const places = item.details.accessPlaces ?? []
-  if (!walks.length && !places.length) return null
-  return <section className="rx-there"><h3>{t('Where you can go from here','Onde pode ir a partir daqui')}</h3>
+  if (!places.length) return null
+  return <section className="rx-there"><h3>{t('Related climbing','Locais de escalada relacionados')}</h3>
     {places.map(place => {
       const own = orderWalks(walks.filter(w => w.sectorId === place.id).map(w => ({ record: { ...w, sectorName: place.name }, ...measure(w, item) })))
       return <div key={place.id} className="rx-group rx-parking">
         <Row entry={place} ctx={ctx} onChoose={() => ctx.navigate('explore', { selected: place.id })} />
-        {own.length ? <Walks ctx={ctx} walks={own} />
+        {withheld && own.length ? <p className="rx-unknown">{t('Directions withheld','Indicações omitidas')}</p>
+          : own.length ? <Walks ctx={ctx} walks={own} />
           : <p className="rx-unknown">{t('No approach recorded from here','Sem aproximação registada a partir daqui')}</p>}
       </div>
     })}

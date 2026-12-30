@@ -230,8 +230,14 @@ export function placement(item: Item): { hostId?: string; pin?: Item } {
   if (item.view?.located === false) return {}
   if (geometry || extent) return { pin: { ...item, geometry, extent } }
   if (isClimb(item.kind) && !marked(item,'climb','rockId')) {
-    for (const part of ancestors(item).reverse()) {
-      if (['CLIFF','BOULDER'].includes(part.kind)) return { hostId: part.id }
+    const chain = ancestors(item).reverse()
+    if (chain[0]?.id !== item.parentId) return {}
+    for (const part of chain) {
+      if (['CLIFF','BOULDER'].includes(part.kind)) {
+        const rockId = item.details.climb?.rockId
+        if (rockId && rockId !== part.id) return {}
+        return { hostId: part.id }
+      }
       if (!isClimb(part.kind)) break
     }
   }
