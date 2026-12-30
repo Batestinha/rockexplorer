@@ -917,17 +917,23 @@ export const reviewSQL=`WITH wanted AS (
 )
 SELECT w.id,c.revision::integer origin,c.mutation_id mutation,c.decision_id decision,
  d.source_id source,d.payload_sha256 digest,d.payload,d.proof,current_delivery.payload_sha256 head,
- (SELECT count(*)=w.revision-c.revision+1 AND bool_and(coalesce(
-   ((h.actor='service:rockingest' AND (h.revision=c.revision OR h.operation='EDIT'))
-    OR (h.actor='service:media:ROCKDEV' AND h.operation='MEDIA' AND h.decision_id ~ '^provider:[0-9a-f]{64}$'
-      AND (h.state-'providerMedia')#-'{record,revision}'=(c.state-'providerMedia')#-'{record,revision}'
-      AND EXISTS (SELECT 1 FROM climbing.mutations m WHERE m.actor=h.actor AND m.mutation_id=h.mutation_id
-        AND m.response->'record'=h.state->'record')))
-   AND h.state->'reviewHold' IS NOT DISTINCT FROM w.state->'reviewHold'
-   AND h.state->'pendingUpdate' IS NOT DISTINCT FROM w.state->'pendingUpdate'
-   AND NOT h.state ?| ARRAY['pendingCorrections','pendingCompletion','beforeArchiveStage','confirmations']
-   AND (h.revision<>w.revision OR h.state=w.state),false))
- FROM climbing.changes h WHERE h.record_id=c.record_id AND h.revision BETWEEN c.revision AND w.revision) intact,
+ audit.complete AND audit.blocked IS NULL intact,w.revision::integer inspected,
+ CASE WHEN NOT audit.complete THEN jsonb_build_object('status','INCOMPLETE')
+ WHEN audit.blocked IS NULL THEN jsonb_build_object('status','INTACT')
+ ELSE jsonb_build_object('status','INTERVENING','revision',event.revision,
+   'actor',CASE WHEN event.actor IN ('service:rockingest','service:media:ROCKDEV')
+     THEN event.actor ELSE 'OTHER_OR_UNKNOWN' END,
+   'delta',CASE WHEN prev_event.revision IS NOT NULL THEN jsonb_build_object(
+     'revisionOnly',event.state#-'{record,revision}'=prev_event.state#-'{record,revision}',
+     'providerRefreshOnly',event.state->'providerMedia' IS DISTINCT FROM prev_event.state->'providerMedia'
+       AND (event.state-'providerMedia')#-'{record,revision}'=(prev_event.state-'providerMedia')#-'{record,revision}',
+     'media',event.state#>'{record,media}' IS DISTINCT FROM prev_event.state#>'{record,media}',
+     'presentation',event.state#>'{record,presentation}' IS DISTINCT FROM prev_event.state#>'{record,presentation}',
+     'corrections',event.state->'corrections' IS DISTINCT FROM prev_event.state->'corrections',
+     'overlay',event.state->'pendingUpdate' IS DISTINCT FROM prev_event.state->'pendingUpdate',
+     'draft',event.state->'pendingCorrections' IS DISTINCT FROM prev_event.state->'pendingCorrections',
+     'hold',event.state->'reviewHold' IS DISTINCT FROM prev_event.state->'reviewHold'
+   ) END) END AS audit,
  renewal.evidence renewal,
  c.state#>>'{record,review}'='PENDING' held,
  coalesce(c.state#>'{pendingUpdate,contribution}',
@@ -937,6 +943,24 @@ SELECT w.id,c.revision::integer origin,c.mutation_id mutation,c.decision_id deci
  JOIN climbing.climb_deliveries d ON d.idempotency_key=c.mutation_id
  JOIN climbing.climb_heads head ON head.source_id=d.source_id AND head.climb_id=d.climb_id AND head.operation='UPSERT'
  JOIN climbing.climb_deliveries current_delivery ON current_delivery.revision_id=head.revision_id
+ -- Use one predicate for admission and the first failed event. A later
+ -- provider sync cannot erase an earlier interruption in the chain.
+ CROSS JOIN LATERAL (
+   SELECT count(*)=w.revision-c.revision+1 complete,
+     min(h.revision) FILTER (WHERE NOT coalesce(
+   ((h.actor='service:rockingest' AND (h.revision=c.revision OR h.operation='EDIT'))
+    OR (h.actor='service:media:ROCKDEV' AND h.operation='MEDIA' AND h.decision_id ~ '^provider:[0-9a-f]{64}$'
+      AND (h.state-'providerMedia')#-'{record,revision}'=(c.state-'providerMedia')#-'{record,revision}'
+      AND EXISTS (SELECT 1 FROM climbing.mutations m WHERE m.actor=h.actor AND m.mutation_id=h.mutation_id
+        AND m.response->'record'=h.state->'record')))
+   AND h.state->'reviewHold' IS NOT DISTINCT FROM w.state->'reviewHold'
+   AND h.state->'pendingUpdate' IS NOT DISTINCT FROM w.state->'pendingUpdate'
+   AND NOT h.state ?| ARRAY['pendingCorrections','pendingCompletion','beforeArchiveStage','confirmations']
+   AND (h.revision<>w.revision OR h.state=w.state),false)) blocked
+   FROM climbing.changes h WHERE h.record_id=c.record_id AND h.revision BETWEEN c.revision AND w.revision
+ ) audit
+ LEFT JOIN climbing.changes event ON event.record_id=w.id AND event.revision=audit.blocked
+ LEFT JOIN climbing.changes prev_event ON prev_event.record_id=w.id AND prev_event.revision=audit.blocked-1
  LEFT JOIN climbing.changes old ON old.record_id=c.record_id AND old.revision=c.revision-1
  -- One replacement of a machine overlay. Verify the preceding assembly back
  -- to a clean boundary and every intervening owner event, including media.
@@ -1033,12 +1057,40 @@ function verifiedClaim(id,original,row){
   return matches[0]
 }
 
+// Preview only. No draft values or acceptance binding on refusal. Source,
+// target, sector and graph head must match before disclosing the audit.
+export function inspectReview(graph,{id,revision},sector,original,row,core){
+  const state=graph.get(id)
+  const ref={id,revision}
+  if(state?.record.revision!==revision||row&&row.inspected!==revision)
+    return {...ref,eligible:false,reason:'Stale review revision'}
+  try{
+    const {next,receipt,...evidence}=reviewEvidence(graph,id,sector,original,row,core)
+    return {...ref,eligible:true,...evidence,audit:row.audit,corrected:Object.keys(state.corrections),
+      fields:receipt.fields.map(({field,delivered,accepted,changed})=>({field,delivered,accepted,changed,current:state.record[field]}))}
+  }catch(error){
+    const reason=['ERR_ASSERTION','REVIEW_HISTORY'].includes(error.code)?error.message.split('\n')[0].slice(0,128):'Unresolved review evidence'
+    const denied={...ref,eligible:false,reason}
+    if(!row||row.id!==id||row.intact||!row.audit||error.code!=='REVIEW_HISTORY')return denied
+    try{
+      verifiedClaim(id,original,row)
+      reviewPath(graph,state.record,sector)
+      const pending=state.reviewHold??state.pendingUpdate
+      if(pending.requestId!==row.decision||Boolean(state.reviewHold)!==Boolean(row.held))return denied
+    }catch{return denied}
+    const audit=row.audit
+    return {...denied,origin:row.origin,audit,reason:audit.status==='INTERVENING'?
+      'Review history blocked at revision '+audit.revision:'Incomplete review history'}
+  }
+}
+
 export function reviewEvidence(graph,id,sector,original,row,core){
   const state=graph.get(id),r=state.record
   assert(!state.pendingCorrections,'Protected human draft')
   assert(!state.pendingCompletion&&!state.beforeArchiveStage&&!state.confirmations&&!state.createdByHuman&&!state.routeHistory,'Protected record')
   assert(Boolean(state.reviewHold)!==Boolean(state.pendingUpdate)&&r.review!=='MARKED_PENDING','Not an ordinary pending delivery')
-  assert(row?.intact&&row.id===id&&Boolean(row.held)===Boolean(state.reviewHold),'Unresolved or intervening review history')
+  if(!row?.intact||row.id!==id||Boolean(row.held)!==Boolean(state.reviewHold))
+    throw Object.assign(new Error('Unresolved or intervening review history'),{code:'REVIEW_HISTORY'})
   const {payload:d,proof,claim,source,decision,mutation,digest,renewal}=row
   assert(hex(row.head)&&decision===(state.reviewHold??state.pendingUpdate).requestId)
   const matched=verifiedClaim(id,original,row)

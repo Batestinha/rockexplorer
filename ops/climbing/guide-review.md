@@ -31,3 +31,15 @@ Each eligible target lists `ancestors` with IDs, revisions and status, and `chan
 A boulder overlay may replace one earlier sealed machine submission with identical source fields and evidence. In this case `predecessor` identifies that delivery. The earlier overlay must have an unbroken machine audit to a clean boundary. A source-backed development stage can replace a computed fallback on an otherwise withdrawn boulder. Protected corrections, media, parent and visibility cannot change. Refresh the inspection whenever any target or ancestor revision changes. The ancestry digest is opaque and must be copied from this inspection.
 
 The owner checks the exact target set and compares every unselected ancestor's stored state before and after the write under the same lock. Unexpected changes roll back the transaction. Each committed review returns the accepted request identifier and before/after hashes for comparison with the inspected value. Re-read the records and verify the protected ancestor revision and draft status separately.
+
+## Independent readback after a child decision
+
+Read the selected record, parent and protected ancestors again with rock record. Use their current revisions in a new status preview. Put history at the top level, outside the packet.
+
+```json
+{"history":true,"packets":[{"original":"<original file SHA256>","inspect":[{"id":"<parent UUID>","revision":7}]}]}
+```
+
+DELIVERY_REVIEW means a delivery is pending. Only a fresh inspectReview checks whether it can be accepted. Use a new inspectionId UUID alongside inspectReview. Compare the signed receipt and recentEvents on the relevant heads. A later service edit or provider sync can advance a parent independently. The last 16 events show adjacent deltas. A null delta means the preceding revision was unavailable.
+
+When a matching delivery and ancestry can be verified, inspectReview now reports audit.status for the delivery history (up to 128 revisions). INTACT covers this check alone. INTERVENING gives the first blocking revision, a redacted actor category and delta flags against its immediate predecessor. A provider-only change can still fail if its receipt or state does not match. A later refresh cannot cancel an earlier failure. INCOMPLETE indicates missing history in the interval. An absent audit means no scoped diagnosis was established. Refusals give no approval value. Leave unresolved overlays and protected drafts pending.
