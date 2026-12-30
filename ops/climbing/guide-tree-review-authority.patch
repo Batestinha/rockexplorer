@@ -1,0 +1,33 @@
+--- a/project.py
++++ b/project.py
+@@ -255,3 +255,9 @@
+         for row in query("SELECT coalesce(json_agg(h),'[]') FROM ("+sql.replace('$1','ARRAY['+','.join(ids)+']')+") h"):
+             history.setdefault(row['record_id'],[]).append(row)
++        photos=["convert_from(decode('"+k.encode().hex()+"','hex'),'UTF8')" for k,events in history.items()
++                if any(e['field']=='climb' and not e['machine'] for e in events)]
++        if photos:
++            proof=Path('ops/guide-revision.mjs').read_text().split('export const treePhotoSQL=`',1)[1].split('`',1)[0]
++            for row in query("SELECT coalesce(json_agg(h),'[]') FROM ("+proof.replace('$1','ARRAY['+','.join(photos)+']')+") h"):
++                history[row['record_id']].append(row)
+ for p in packets:
+--- a/authorize.py
++++ b/authorize.py
+@@ -446,2 +446,7 @@
+         check(1<=len(p['edits'])<=128,'One bounded tree decision')
++        v=p['edits'][0]['value']
++        if not after and v.get('mode')=='alias':
++            alias=literal(v['alias'])
++            check(query("SELECT to_json(EXISTS(SELECT 1 FROM climbing.records WHERE id="+alias+" UNION ALL SELECT 1 FROM climbing.aliases WHERE alias="+alias+
++                        " OR record_id="+alias+"))") is False,'Place alias already in use')
+         if not after and additions(p):
+@@ -660,2 +665,5 @@
+             record=after[e['id']]
++            if 'alias' in e:
++                check(query("SELECT to_json(record_id) FROM climbing.aliases WHERE alias="+literal(e['alias']))==e['id'],
++                      'Place alias readback drift')
+             check(e['revision']==record['revision']==before.get(e['id'],{}).get('revision',0)+1 and
+@@ -671,2 +679,4 @@
+                          revision=after[rid]['revision'],decision=a['decision']))
++        if packet['plan']['subject']=='placeTree' and e['value']['mode']=='alias':
++            done[-1]['alias']=e['value']['alias']
+         if packet['plan']['subject']=='fixtureRetirement':

@@ -1843,6 +1843,65 @@ const placeKinds=['REGION','AREA','SECTOR']
 const treeFields=['parentId','climb','grouping','stage','name','sectorId','sectorIds','rockIds']
 export const treeSQL=fieldHistorySQL(treeFields,['parentId','climb','grouping','sectorId','sectorIds'])
 
+// Supplement only the unresolved climb transitions. Keep full snapshots in
+// the private projector. Never turn a MEDIA receipt into general edit rights.
+export const treePhotoSQL=`WITH events AS (
+ SELECT c.record_id,c.revision,c.mutation_id,c.actor,c.decision_id,c.operation,c.state,
+ lag(c.state) OVER w previous,r.revision head,count(*) OVER (PARTITION BY r.id) total
+ FROM climbing.records r JOIN climbing.changes c ON c.record_id=r.id
+ WHERE r.id=ANY($1::text[]) AND c.revision>r.revision-512
+ WINDOW w AS (PARTITION BY r.id ORDER BY c.revision)
+)
+SELECT e.record_id,e.revision,e.head::integer,'treePhoto' AS field,
+ m.request->'after'->>e.record_id AS digest,e.state AS snapshot,
+ ARRAY(SELECT key FROM jsonb_object_keys(e.state#>'{record,climb}') key
+       WHERE e.state#>'{record,climb}'->key IS DISTINCT FROM e.previous#>'{record,climb}'->key
+       ORDER BY key) AS changed
+FROM events e JOIN climbing.mutations m ON m.actor=e.actor AND m.mutation_id=e.mutation_id
+WHERE e.total=e.head AND e.revision>1 AND e.actor='service:rockexplorer:guide-photos'
+ AND e.operation='MEDIA' AND e.state->>'createdByHuman'='false'
+ AND e.state#>'{corrections,climb}'=e.state#>'{record,climb}'
+ AND (e.state#>'{record,climb}') - ARRAY['processing','rockId','ownership'] =
+     (e.previous#>'{record,climb}') - ARRAY['processing','rockId','ownership']
+ AND e.decision_id ~ '^guide-photos:[a-f0-9]{64}$' AND (
+  (m.request->>'operation'='PUBLISH_VERIFIED_GUIDE_PHOTOS'
+    AND e.decision_id='guide-photos:'||(m.request->>'planDigest')
+    AND m.request->'before' ? e.record_id)
+  OR (m.request->>'operation'='REVIEW_GUIDE_PLACEMENT_AND_MEDIA'
+    AND e.decision_id='guide-photos:'||m.request_sha256
+    AND m.request ?& ARRAY['changes','manifest','after']))`
+
+function treeProtection(state,fields,histories,graph,core){
+  const {record:r}=state,c=r.climb
+  const events=histories.get(r.id)??[]
+  const reason=msg=>'Tree '+r.kind+' '+r.id+' r'+r.revision+' climb. '+msg
+  if(fields.climb){
+    assert(!state.confirmations?.some(x=>x.field==='climb'),reason('Human confirmation'))
+    if(state.corrections.climb){
+      const history=events.filter(e=>e.field==='climb')
+      assert(history.length&&history.every(e=>e.head===r.revision),reason('Human or unresolved correction. Missing current history'))
+      const unresolved=history.filter(e=>e.machine!==true)
+      if(unresolved.length){
+        const same=(a,b)=>core.canonicalValue(a)===core.canonicalValue(b)
+        const witnesses=unresolved.map(e=>{
+          const proof=events.find(x=>x.field==='treePhoto'&&x.revision===e.revision&&x.head===r.revision)
+          assert(proof&&proof.snapshot.record.id===r.id&&proof.snapshot.record.revision===Number(e.revision)&&
+            hex(proof.digest)&&sha(core.canonicalValue(proof.snapshot))===proof.digest,
+            reason('Human or unresolved correction at r'+e.revision+'. No matching verified photo receipt'))
+          return {revision:Number(e.revision),fields:proof.changed}
+        }).sort((a,b)=>a.revision-b.revision)
+        const oldSector=graph.get(c.sectorId)?.record,oldArea=graph.get(c.areaId)?.record
+        assert(oldSector?.kind==='SECTOR'&&oldSector.parentId===c.areaId&&oldArea?.kind==='AREA'&&
+          oldArea.parentId===c.regionId&&same(c,state.corrections.climb)&&
+          Object.keys(fields).length===1&&same({...c,areaId:fields.climb.areaId,regionId:fields.climb.regionId},fields.climb),
+          reason('Photo correction protects physical ownership. Only copied areaId and regionId may follow a move'))
+        return witnesses
+      }
+    }
+  }
+  protect(state,Object.keys(fields),histories)
+}
+
 // Only consult correction history for the selected branches. Walking
 // references can cross the parent chain and are checked separately.
 function treeAuditIds(graph,p){
@@ -1854,6 +1913,12 @@ function treeAuditIds(graph,p){
     for(let node=r;node;node=graph.get(node.parentId)?.record)if(roots.has(node.id))return true
     return false
   }).map(s=>s.record.id)
+}
+
+// A new source reference cannot redirect a current or retired catalogue ID.
+export function treeAlias(sourceId,key){
+  const h=sha(JSON.stringify(['rockingest.place-alias.v1',sourceId,key]))
+  return [h.slice(0,8),h.slice(8,12),'8'+h.slice(13,16),'a'+h.slice(17,20),h.slice(20,32)].join('-')
 }
 
 export function projectTree(graph,p,core,histories=new Map()){
@@ -1899,7 +1964,7 @@ export function projectTree(graph,p,core,histories=new Map()){
   }
   const nameOK=n=>typeof n==='string'&&n.length>0&&n.trim()===n
   const grouping={membership:'EXPLICIT',nameComponents:[]}
-  const create=[],walks=[],located=new Set()
+  const create=[],walks=[],located=new Set(),retired=new Set()
   for(const [i,a] of actions.entries()){
     const id=a.recordId,e=p.edits[i],{value,assessment}=e
     assert.deepEqual(e,{field:'placeTree',assessment,value,finding:a.finding})
@@ -1959,13 +2024,26 @@ export function projectTree(graph,p,core,histories=new Map()){
     assert(branch.has(id)||((physical||direct)&&r.parentId===sectorId)||
       (access&&branch.has(r.parentId)),'Choose a sector within the source branch for '+id)
     if(spatial)patch(id,{spatial})
-    if(mode==='locate'){
+    if(mode==='alias'){
+      const {alias,key}=value
+      assert.deepEqual(value,{mode,kind,key,alias})
+      assert(actions.length===1&&placeKinds.includes(kind)&&branch.has(id)&&!graph.get(id).createdByHuman&&
+        hex(key)&&alias===treeAlias(p.sourceId,key)&&!graph.has(alias)&&
+        r.sources.some(s=>s.sourceId===p.sourceId),'Expected one unused source-bound place alias')
+      changes.set(id,{...graph.get(id),record:{...r,revision:r.revision+1}})
+    }else if(mode==='locate'){
       assert(spatial,'Specify a location or explicit absence')
       assert.deepEqual(value,{mode,kind,geometry})
     }else if(mode==='rename'){
       assert.deepEqual(value,{mode,kind,name,...position})
       assert(placeKinds.includes(kind)&&nameOK(name)&&r.name!==name)
       patch(id,{name,grouping})
+    }else if(mode==='archive'){
+      const {retirement}=value
+      assert.deepEqual(value,{mode,kind,retirement})
+      assert(placeKinds.includes(kind)&&hex(retirement),'Review the empty place and its content')
+      retired.add(id)
+      patch(id,{stage:'ARCHIVED'})
     }else if(mode==='merge'){
       const {retirement}=value
       assert.deepEqual(value,{mode,kind,to,retirement})
@@ -2023,6 +2101,10 @@ export function projectTree(graph,p,core,histories=new Map()){
     const aid=parent(sid),rid=parent(aid)
     assert(current(sid)?.kind==='SECTOR'&&current(aid)?.kind==='AREA'&&current(rid)?.kind==='REGION','Missing climb ancestry '+r.id)
     if(sid===c.sectorId&&aid===c.areaId&&rid===c.regionId)continue
+    if(sid===c.sectorId){
+      patch(r.id,{climb:{...c,areaId:aid,regionId:rid}})
+      continue
+    }
     const climb={...c,sectorId:sid,areaId:aid,regionId:rid,
       omissions:c.omissions.filter(x=>!['sector','area','region'].includes(x.element))}
     patch(r.id,{climb,parentId:c.ownership==='ROCK'?c.rockId:sid})
@@ -2066,10 +2148,12 @@ export function projectTree(graph,p,core,histories=new Map()){
     if(owners.size===1&&[...owners][0]&&!patches.get(id)?.parentId)
       patch(id,{parentId:[...owners][0]})
   }
+  const photoHistory=new Map()
   for(const [id,fields] of patches){
     const state=graph.get(id),r=available(state)
     assert(!state.createdByHuman,'Human-owned place or dependency '+id)
-    protect(state,Object.keys(fields),histories)
+    const receipts=treeProtection(state,fields,histories,graph,core)
+    if(receipts)photoHistory.set(id,receipts)
     const record={...r,...fields,revision:r.revision+1}
     const corrections={...state.corrections,...fields}
     if(fields.parentId){delete record.parentOmission;delete corrections.parentOmission}
@@ -2090,12 +2174,21 @@ export function projectTree(graph,p,core,histories=new Map()){
     for(const [id,next] of network){changes.set(id,next);located.add(id)}
   }
   for(const a of actions)assert(changes.has(a.recordId),'Empty tree decision')
+  // Archival without a successor never cascades. Check the resulting graph,
+  // including new containers, shared parking and a walk in this transaction.
+  if(retired.size)for(const {record:r} of new Map([...graph,...changes]).values()){
+    if(r.stage==='ARCHIVED')continue
+    assert(![r.parentId,r.sectorId,...r.sectorIds,r.climb?.sectorId,r.climb?.areaId,r.climb?.regionId]
+      .some(id=>retired.has(id)),'Active dependency on retiring place. Review membership and walking links')
+  }
   const digest=v=>sha(JSON.stringify(sorted(v)))
   const effects=[...changes.keys()].sort().map(id=>{
     const next=changes.get(id),r=next.record
     return {id,revision:r.revision,kind:r.kind,afterRecord:digest(r),
       ...(located.has(id)?{spatial:r.spatial,line:r.line,parkingId:r.parkingId,segmentIds:r.segmentIds}:{}),
       previousParentId:original(id)?.parentId??null,
+      ...(p.edits[0].value.mode==='alias'?{alias:p.edits[0].value.alias}:{}),
+      ...(photoHistory.has(id)?{preservedPhotoCorrections:photoHistory.get(id)}:{}),
       ...(placeKinds.includes(r.kind)?{name:r.name,stage:r.stage,media:r.media.length}:{}),
       fields:Object.keys(patches.get(id)??{}).sort(),parentId:r.parentId,
       ...(r.climb?{ancestry:[r.climb.sectorId,r.climb.areaId,r.climb.regionId]}:{})}
@@ -2104,7 +2197,7 @@ export function projectTree(graph,p,core,histories=new Map()){
   // fields stay the same. Bind their preimages without emitting no-op edits.
   const roots=new Set(actions.flatMap(({recordId},i)=>{
     const {mode,kind}=p.edits[i].value
-    return placeKinds.includes(kind)&&['move','merge','rename'].includes(mode)?[recordId]:[]
+    return placeKinds.includes(kind)&&['move','merge','rename','alias','archive'].includes(mode)?[recordId]:[]
   }))
   const {reads,accessScopes}=treeDependencies(roots,active,links,graph,changes,refs,sectorId,newSector,first)
   const dependencies=[...reads].sort().map(id=>[id,digest(graph.get(id))])
@@ -2149,7 +2242,9 @@ function treeDependencies(roots,active,links,graph,changes,refs,sectorId,newSect
       seen.add(id)
       const r=available(after&&changes.has(id)?changes.get(id):graph.get(id))
       watch(id)
-      path.push({id,kind:r.kind,revision:r.revision,accessRules:r.information?.accessRules??[]})
+      const maps=r.media.filter(m=>m.kind==='SOURCE_MAP'&&m.source).map(({assetId,sha256,source})=>
+        ({assetId,sha256,mapId:source.mapId,role:source.role,page:source.page,printedPage:source.printedPage??null}))
+      path.push({id,kind:r.kind,revision:r.revision,accessRules:r.information?.accessRules??[],maps})
       id=r.parentId
     }
     return path
@@ -2162,7 +2257,8 @@ function treeDependencies(roots,active,links,graph,changes,refs,sectorId,newSect
   for(const id of [sectorId,...roots])scope(id,false)
   for(const id of refs.keys())scope(id,true)
   for(const sid of [...sectors].sort()){
-    const before=scope(sid,false),after=scope(newSector(sid),true)
+    const target=newSector(sid)
+    const before=scope(sid,false),after=changes.get(target)?.record.stage==='ARCHIVED'?[]:scope(target,true)
     if(before.length!==after.length||before.some((r,i)=>r.id!==after[i].id))
       accessScopes.push({before,after})
   }
@@ -3128,6 +3224,8 @@ async function run(){
         if(!histories.has(row.record_id))histories.set(row.record_id,[])
         histories.get(row.record_id).push(row)
       }
+      const photos=audited.filter(id=>histories.get(id)?.some(e=>e.field==='climb'&&!e.machine))
+      if(photos.length)for(const row of (await query(treePhotoSQL,[photos])).rows)histories.get(row.record_id).push(row)
     }
     const beforeAliasesForFormation=formation?await aliases():[]
     assert(!beforeAliasesForFormation.length,'Formation identity already aliased')
@@ -3251,11 +3349,18 @@ async function run(){
       beforeAliases=await aliases()
       for(const next of changes.values())assert.deepEqual(await store.normalizeAliases(client,next),next,'Alias resolution changed')
     }
+    const adopted=new Map()
+    if(tree&&p.edits[0].value.mode==='alias'){
+      const {alias}=p.edits[0].value
+      assert.equal((await query('SELECT 1 FROM climbing.aliases WHERE alias=$1 OR record_id=$1',[alias])).rowCount,0,
+        'Place alias already in use')
+      adopted.set(alias,ids[0])
+    }
     const expected=ids.map(id=>JSON.parse(JSON.stringify(changes.get(id))))
     // Refresh actions describe the store's own dependency events. Never
     // manufacture one. The complete result must match the signed projection.
     if(repair)omitRefresh(changes,p)
-    await store.persistGraph(client,{id:actor,decisionId:grant.id},p.request,graph,changes,new Map(),reviewing?'ACCEPT_REVIEW':'EDIT',p.request,spatial||tree||formation||fixture)
+    await store.persistGraph(client,{id:actor,decisionId:grant.id},p.request,graph,changes,adopted,reviewing?'ACCEPT_REVIEW':'EDIT',p.request,spatial||tree||formation||fixture)
     if(proofs.length){
       const {ApproachEvidenceLedger}=await import('../services/climbing-api/dist/approach-ledger.js')
       await ApproachEvidenceLedger.markReferenced(client,proofs,p.request)
@@ -3270,7 +3375,12 @@ async function run(){
         VALUES($1,$2,$3,$4,$5,$6::jsonb)`,[id,revision,r.requestId,actor,r.contributionKey,JSON.stringify(r.fields)])
     }
     if(repair||tree||formation){
-      assert.deepEqual(await aliases(),beforeAliases,'Unexpected alias change')
+      const actualAliases=await aliases()
+      if(adopted.size){
+        const [alias]=adopted.keys()
+        assert.deepEqual(actualAliases.filter(a=>a.alias===alias),[{alias,record_id:ids[0]}])
+        assert.deepEqual(actualAliases.filter(a=>a.alias!==alias),beforeAliases,'Unexpected alias change')
+      }else assert.deepEqual(actualAliases,beforeAliases,'Unexpected alias change')
       assert.deepEqual([...changes.keys()].sort(),ids,'Unexpected dependent write, include the full closure')
     }
     if(fixture){

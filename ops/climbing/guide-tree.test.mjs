@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import {test} from 'node:test'
 import * as core from '../../dist/climbing/record-state.js'
 import {assertClimbingGraph} from '../../dist/climbing/model.js'
-import {packet,revise,projectTree,spatialSQL} from './guide-revision.mjs'
+import {packet,revise,projectTree,spatialSQL,treePhotoSQL,treeSQL,treeAlias} from './guide-revision.mjs'
 
 const sha=x=>createHash('sha256').update(x).digest('hex')
 const digest=x=>sha(core.canonicalValue(x))
@@ -142,6 +142,7 @@ test('the owner persists exactly the sealed tree and exposes the new public ance
         await db.query(read(new URL(file,dir),'utf8'))
       await db.query('UPDATE climbing.contract_activation SET active=true WHERE version=2')
       for(const [id,s] of graph)await db.query('INSERT INTO climbing.records(id,revision,state) VALUES($1,1,$2)',[id,s])
+      if(process.env.CHECK_SIGNED_TREE==='1'){await signedTree(db,store,url);return}
       const client=await db.connect()
       try{
         await client.query('BEGIN')
@@ -379,4 +380,96 @@ test('first sector seals only the new chain and its actual ancestry',()=>{
   for(const rows of [[chain[0]],[chain[1]],[...chain.slice(0,2),move(area,'AREA',ref(newRegion,0))],
     [create(newSector,'SECTOR',ref(area)),chain[1]]])
     assert.throws(()=>projectTree(graph,first(rows),core))
+})
+
+function photoCorrection(){
+  const g=structuredClone(graph),s=g.get(route)
+  s.record.revision=2
+  s.record.climb.processing=[]
+  s.corrections.climb=structuredClone(s.record.climb)
+  const events=[{head:2,revision:'2',field:'climb',machine:false},
+    {head:2,revision:'2',field:'treePhoto',snapshot:structuredClone(s),digest:digest(s),changed:['processing']}]
+  return {g,s,events,h:new Map([[route,events]])}
+}
+
+test('verified media corrections allow copied ancestry only and disclose just changed keys',()=>{
+  const {g,s,h}=photoCorrection()
+  const p=make(relocate),{changes,tree}=projectTree(g,p,core,h)
+  assert.deepEqual(tree.effects.find(x=>x.id===route).preservedPhotoCorrections,[{revision:2,fields:['processing']}])
+  assert(!JSON.stringify(tree).includes('snapshot'))
+  const next=structuredClone(s)
+  next.record.revision++
+  next.record.climb.regionId=next.corrections.climb.regionId=newRegion
+  assert.deepEqual(changes.get(route),next)
+  assert.throws(()=>projectTree(g,make([move(rock,'BOULDER',ref(other))],dest),core,h),/physical ownership/)
+  for(const damage of [
+    ({events})=>events.pop(),({events})=>events[1].snapshot.record.name='changed',
+    ({events})=>events[0].head++,({events})=>events.push({...events[0],revision:'1'}),
+    ({s})=>s.corrections.climb.rockId=other,({s})=>s.confirmations=[{field:'climb'}],
+    ({s})=>s.createdByHuman=true,({s})=>s.reviewHold={}
+  ]){
+    const fixture=photoCorrection()
+    damage(fixture)
+    assert.throws(()=>projectTree(fixture.g,p,core,fixture.h),/Human|hold|physical ownership/)
+  }
+})
+
+const reference=sha('independent source key'),alias=treeAlias(sourceId,reference)
+const aliasValue={mode:'alias',kind:'AREA',key:reference,alias}
+test('source references cannot claim occupied identities or branch into unrelated records',()=>{
+  const g=structuredClone(graph)
+  const decide=(v=aliasValue)=>make([[area,v]])
+  assert.throws(()=>apply(g,decide()),/source-bound/)
+  g.get(area).record.sources=[{sourceId,subjectId:area}]
+  assert.equal(apply(g,decide()).size,1)
+  assert.throws(()=>apply(g,decide({...aliasValue,alias:uid()})),/source-bound/)
+  g.set(...state(alias,'REGION',null,{stage:'ARCHIVED'}))
+  assert.throws(()=>apply(g,decide()),/source-bound/)
+})
+
+async function signedTree(db,store,url){
+  const {signedCartography}=await import('./guide-cartography-signed.mjs')
+  const {g,s}=photoCorrection()
+  const op='service:rockexplorer:guide-photos',mutation=uid()
+  const prior=graph.get(route)
+  const request={operation:'REVIEW_GUIDE_PLACEMENT_AND_MEDIA',changes:{},manifest:sha('fixture'),after:{[route]:digest(s)}}
+  await db.query('INSERT INTO climbing.mutations(actor,mutation_id,request_sha256,response,request) VALUES($1,$2,$3,$4,$5)',
+    [op,mutation,digest(request),{},request])
+  await db.query('UPDATE climbing.records SET revision=2,state=$2 WHERE id=$1',[route,s])
+  await db.query(`INSERT INTO climbing.changes(record_id,revision,operation,actor,decision_id,mutation_id,state)
+    VALUES($1,1,'CREATE','service:rockingest','fixture',$2,$3),($1,2,'MEDIA',$4,$5,$6,$7)`,
+    [route,uid(),prior,op,'guide-photos:'+digest(request),mutation,s])
+  const h=new Map([[route,(await Promise.all([treeSQL,treePhotoSQL].map(sql=>db.query(sql,[[route]])))).flatMap(r=>r.rows)]])
+  const p=make(split()),{tree,changes}=projectTree(g,p,core,h)
+  p.plan.context.seal=tree.seal
+  p.review=digest(p.plan)
+  const a=make([[newArea,aliasValue]])
+  a.plan.context.revision=2
+  sign(new Map([...g,...changes]),a)
+  await signedCartography(db,store,url,[p,a])
+  assert.deepEqual((await db.query('SELECT record_id FROM climbing.aliases WHERE alias=$1',[alias])).rows,[{record_id:newArea}])
+  const index=await store.explorer(['PUBLIC'])
+  assert.deepEqual(index.item(route).rootIds,[region,newArea,sectorId])
+  assert.equal(index.page({kind:'PROBLEM',within:area}).total,0)
+  assert.deepEqual(index.snapshot({kind:'PROBLEM'}).items.find(x=>x.id===route).rootIds,[region,newArea,sectorId])
+  assert.deepEqual((await store.record(route,['PUBLIC'])).climb,{...s.record.climb,areaId:newArea})
+  assert.deepEqual((await store.record(newArea,['PUBLIC'])).spatial.point,geometry.point)
+  console.log('PASS signed tree, protected media, alias, public and offline ancestry')
+}
+
+test('explicit retirement needs an empty final branch and never removes its records or links',()=>{
+  const retire=(id,kind)=>[id,{mode:'archive',kind,retirement:sha(id)}]
+  const p=make([retire(sectorId,'SECTOR')])
+  const g=structuredClone(graph)
+  assert.throws(()=>projectTree(g,p,core),/Active dependency/)
+  g.delete(rock);g.delete(route)
+  assert.throws(()=>projectTree(g,p,core),/Active dependency/)
+  g.delete(lot)
+  const {changes,tree}=projectTree(g,p,core)
+  assert.equal(changes.size,1)
+  assert.deepEqual(tree.accessScopes[0].after,[])
+  assert.equal(changes.get(sectorId).beforeArchiveStage,'SCOUTED')
+  assert.deepEqual(changes.get(sectorId).record,{...graph.get(sectorId).record,revision:2,stage:'ARCHIVED'})
+  g.get(sectorId).confirmations=[{field:'name'}]
+  assert.throws(()=>projectTree(g,p,core),/Confirmed/)
 })

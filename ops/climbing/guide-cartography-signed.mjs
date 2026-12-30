@@ -7,11 +7,11 @@ import {writeFileSync} from 'node:fs'
 import {execFile,execFileSync} from 'node:child_process'
 import {promisify} from 'node:util'
 import {canonicalValue} from '../../dist/climbing/record-state.js'
-import {gradeDeliverySQL,mapDocumentSQL,spatialSQL} from './guide-revision.mjs'
+import {gradeDeliverySQL,mapDocumentSQL,spatialSQL,treeSQL,treePhotoSQL} from './guide-revision.mjs'
 
 const digest=x=>createHash('sha256').update(canonicalValue(x)).digest('hex')
 export async function signedCartography(db,store,url,packets){
-  assert(url.hostname==='127.0.0.1'&&/^\/cartography_[a-f0-9]{32}$/.test(url.pathname))
+  assert(url.hostname==='127.0.0.1'&&/^\/(cartography|tree)_[a-f0-9]{32}$/.test(url.pathname))
   const {publicKey,privateKey}=generateKeyPairSync('ed25519')
   writeFileSync('/run/secrets/api-database-url',url.href,{flag:'wx'})
   writeFileSync('/run/secrets/guide-authority.pub',
@@ -38,6 +38,11 @@ export async function signedCartography(db,store,url,packets){
       const proof=fixture?Object.fromEntries(p.edits.map(e=>[e.value.id,e.value])):plan.subject==='sourceMapSpread'
         ? {[p.sourceId]:(await db.query(mapDocumentSQL,[p.sourceId])).rows} : {[id]:history}
       const v=p.edits[0].value
+      if(plan.subject==='placeTree'){
+        const ids=before.map(s=>s.record.id)
+        for(const sql of [treeSQL,treePhotoSQL])for(const event of (await db.query(sql,[ids])).rows)
+          (proof[event.record_id]??=[]).push(event)
+      }
       if(v.placement)for(const source of (await db.query(gradeDeliverySQL,[p.sourceId,[id]])).rows)
         history.push({...source,field:'placementSource'})
       if(v.proofSha256)proof[v.proofSha256]=(await db.query(
@@ -69,6 +74,16 @@ export async function signedCartography(db,store,url,packets){
       grant=undefined
       assert.deepEqual((await run('lookup')).actions,plan.actions)
       const after=await snapshot()
+      if(plan.subject==='placeTree'){
+        const effects=new Map(projection.tree.effects.map(e=>[e.id,e]))
+        for(const state of after){
+          const effect=effects.get(state.record.id)
+          if(effect)assert.equal(digest(state.record),effect.afterRecord)
+          else assert.deepEqual(state,before.find(s=>s.record.id===state.record.id))
+        }
+        assert.equal((await db.query('SELECT record_id FROM climbing.changes WHERE mutation_id=$1',[request])).rowCount,effects.size)
+        continue
+      }
       if(fixture){
         const ids=plan.actions.map(a=>a.recordId)
         const rest=states=>states.filter(s=>!ids.includes(s.record.id))
