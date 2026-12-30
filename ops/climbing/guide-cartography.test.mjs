@@ -115,6 +115,50 @@ function migratedSector(id){
   assert.deepEqual(before.record.media,[page])
   return before
 }
+test('one spatial packet preserves a legacy map and mixed membership across physical children',()=>{
+  const legacy={membership:'AUTOMATIC',nameComponents:[]}
+  const manual={membership:'EXPLICIT',nameComponents:[]}
+  const g=structuredClone(graph)
+  g.set(sectorId,migratedSector(sectorId))
+  const ids=[rock,uid(),uid(),uid()]
+  for(const [i,id] of ids.entries()){
+    const [,child]=state(id,i===2?'CLIFF':'BOULDER',sectorId,'Fixture')
+    if(i===1)child.corrections.grouping=manual
+    if(i!==2)child.derivations={grouping:legacy}
+    child.record={...core.resolveRecordState(child),revision:5+i}
+    if(i===3)delete child.record.grouping
+    g.set(id,child)
+  }
+  const audit=new Map([[sectorId,[{head:9,revision:3,field:'spatial',machine:true}]]])
+  const plan=amend([sectorId,...ids].map(id=>{
+    const {kind,revision}=g.get(id).record
+    return [id,{...pos,kind,sectorRevision:9},revision]
+  }))
+  const before=structuredClone(g)
+  const changes=revise(g,plan,core,audit)
+  assert.deepEqual([...changes.keys()],[sectorId,...ids])
+  for(const [id,next] of changes){
+    const old=g.get(id)
+    assert.deepEqual(next.record,{...old.record,
+      revision:old.record.revision+1,spatial:next.record.spatial})
+    assert.deepEqual(next.record.spatial.point,point)
+    assert.equal(next.record.spatial.footprint,null)
+    assert.deepEqual(next.contributions,old.contributions)
+    assert.deepEqual(next.corrections,{...old.corrections,spatial:next.record.spatial})
+  }
+  assert.deepEqual(g,before)
+  const id=ids[3]
+  for(const [field,change] of [['grouping',{derivations:{grouping:manual}}],
+    ['grouping',{corrections:{grouping:legacy}}],['description',{corrections:{description:'private fixture'}}]]){
+    const bad=new Map(g).set(id,{...g.get(id),...change})
+    assert.throws(()=>revise(bad,plan,core,audit),e=>e.message===
+      'Unexpected change outside spatial amendment for '+id+' r8: '+field)
+  }
+  const altered={...core,resolveRecordState:s=>({...core.resolveRecordState(s),
+    ...(s.record.id===id?{grouping:s.corrections.spatial?legacy:manual}:{})})}
+  assert.throws(()=>revise(g,plan,altered,audit),/r8: grouping/)
+  assert.throws(()=>revise(new Map(g).set(id,{...g.get(id),pendingUpdate:{}}),plan,core,audit),/hold/)
+})
 test('a verified migrated sector can lose or replace its old border without moving a walk or changing original maps',async()=>{
   const before=migratedSector(sectorId),legacy=before.record.spatial
   const g=new Map([...graph,...revise(graph,network(),core,histories),[sectorId,before]])

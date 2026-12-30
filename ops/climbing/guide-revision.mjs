@@ -1,5 +1,6 @@
 // Private owner operator, separate from the creation and trail importers.
 import assert from 'node:assert/strict'
+import {isDeepStrictEqual} from 'node:util'
 import {createHash,createPublicKey,randomBytes,verify} from 'node:crypto'
 import {readFileSync as read} from 'node:fs'
 import {get} from 'node:http'
@@ -2333,7 +2334,26 @@ function geographyAmendment(graph,p,core,histories){
         ...(kind==='APPROACH'?['approachTerminal','approachMetrics',...(r.approachPreference?.basis&&
           r.approachPreference.basis!=='SOURCE_STATED'&&!state.corrections.approachPreference?['approachPreference']:[])]:kind==='PARKING'?['parkingRoad','parkingEstimate']:[])])
       const rest=x=>Object.fromEntries(Object.entries(x).filter(([k])=>!ignored.has(k)))
-      assert.deepEqual(rest(next.record),rest(r),'Unexpected change outside spatial amendment')
+      // If every active source omits grouping, source resolution can mask
+      // an automatic derivation with undefined only when the old record had
+      // the key. Preserve its exact presence across repeated spatial edits.
+      const legacy={membership:'AUTOMATIC',nameComponents:[]}
+      const materialized=x=>isDeepStrictEqual(x.grouping,legacy)
+      if(!walk&&isDeepStrictEqual(state.derivations?.grouping,legacy)&&
+          !Object.hasOwn(state.corrections,'grouping')&&!state.confirmations?.some(c=>c.field==='grouping')&&
+          state.contributions.every(c=>c.withdrawn||!Object.hasOwn(c.fields,'grouping'))&&
+          ((!Object.hasOwn(r,'grouping')&&materialized(next.record))||
+           (materialized(r)&&next.record.grouping===undefined))&&
+          isDeepStrictEqual(core.resolveRecordState(state).grouping,next.record.grouping)){
+        if(materialized(r))next.record.grouping=r.grouping
+        else delete next.record.grouping
+      }
+      const expected=rest(r),actual=rest(next.record)
+      if(!isDeepStrictEqual(actual,expected)){
+        const fields=[...new Set([...Object.keys(expected),...Object.keys(actual)])].filter(k=>
+          Object.hasOwn(actual,k)!==Object.hasOwn(expected,k)||!isDeepStrictEqual(actual[k],expected[k]))
+        throw Error('Unexpected change outside spatial amendment for '+id+' r'+r.revision+': '+fields.sort().join(', '))
+      }
     }
     changes.set(id,core.RecordStateSchema.parse(next))
   }
