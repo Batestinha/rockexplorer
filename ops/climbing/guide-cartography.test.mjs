@@ -317,6 +317,63 @@ test('signed arrival scope survives independent rendering, closures and offline 
   assert.equal(old.approachMetrics.safetyStars,2)
   assert(!projected.details.characteristics.some(x=>x.key==='APPROACH_SAFETY'))
 })
+function enrichedWalk(state){
+  const approachMetrics={schemaVersion:1,distanceMetres:125,
+    elevation:{status:'PARTIAL',ascentMetres:5,descentMetres:0,sampledFraction:0.6},
+    steepnessStars:null,safetyStars:2,toblerSeconds:null,
+    exposure:{rating:'MODERATE',highMetres:0,moderateMetres:35,sampledFraction:0.6},
+    basis:{method:'APPROACH_DERIVATIONS_V1',demSourceId:null,demSha256:null,slopeMethod:null,walkSha256:sha('old')}}
+  const derivations={approachMetrics,approachPreference:{preferred:true,tier:null,basis:'SINGLE_CANDIDATE',revision:1}}
+  return core.RecordStateSchema.parse({...state,record:{...state.record,...derivations,revision:2},derivations})
+}
+test('a legacy recommendation cannot transfer to another candidate or make a gap navigable',async()=>{
+  const second=uid(),alt=uid(),proof=sha('next')
+  const coords=[[10,22],[10,23]]
+  const audit=new Map([...histories,[proof,{...row,proof_sha256:proof,request:{trace:coords}}]])
+  const legs=[edge,second].map(id=>({id,revision:0}))
+  const initial=make('walkingNetwork',[[edge,path,0],
+    [second,{...path,proofSha256:proof,line:{...line,coordinates:coords}},0],
+    [walk,{...route,parking:null,segments:legs},0]])
+  const g=new Map([...graph,...revise(graph,initial,core,audit)])
+  g.set(walk,enrichedWalk(g.get(walk)))
+  const before=structuredClone(g)
+  const value={...route,status:'UNKNOWN',parking:null,segments:legs.map(({id})=>({id,revision:1})),
+    journey:{...journey,start:'TRAILHEAD',to:coords[1]}}
+  const correct=v=>revise(g,make('walkingNetwork',[[walk,v,2]]),core,audit)
+  assert.throws(()=>correct({...value,journey:{...value.journey,to:coords[0]}}),/end/i)
+  assert.throws(()=>correct({...value,segments:legs}),/Stale/)
+  for(const scope of ['PARTIAL','UNKNOWN']){
+    const changed=correct({...value,journey:{...value.journey,scope}})
+    assert.deepEqual([...changed.keys()],[walk])
+    const next=changed.get(walk)
+    assert.deepEqual(next.contributions,g.get(walk).contributions)
+    assert.equal(next.record.revision,3)
+    for(const k of ['approachMetrics','approachPreference']){
+      assert.equal(next.record[k],undefined)
+      assert.equal(next.derivations[k],undefined)
+    }
+    const partial=new Map([...g,...changed])
+    const newCandidate=make('walkingNetwork',[[alt,{...value,segments:value.segments.slice(0,1),
+      journey:{...value.journey,scope:'COMPLETE',end:'DESTINATION',to:coords[0]}},0]])
+    const choices=new Map([...partial,...revise(partial,newCandidate,core,audit)])
+    for(const records of [g,choices]){
+      assert.equal((await planApproachDerivations(records,undefined)).changed.size,0)
+      const index=viewer(records),saved=index.snapshot({within:sectorId}).items
+      for(const id of records.has(alt)?[walk,alt]:[walk]){
+        for(const entry of [index.item(id),saved.find(s=>s.id===id)]){
+          assert.equal(entry.details.journey.scope,id===alt?'COMPLETE':records===g?'UNKNOWN':scope)
+          assert.equal(entry.details.journey.navigation,false)
+          assert.equal(entry.details.preferred,false)
+          assert.equal(entry.view.record.approachMetrics,undefined)
+          assert.equal(entry.view.record.approachPreference,undefined)
+          assert(entry.view.walks[id].legs.every(l=>l.instruction==='UNVERIFIED'))
+          assert.deepEqual(entry.geometry.coordinates,id===alt?line.coordinates:[...line.coordinates,coords[1]])
+        }
+      }
+    }
+  }
+  assert.deepEqual(g,before)
+})
 test('shared reverse traversal is explicit and never reverses the underlying source',()=>{
   const all=compared(),alt=uid()
   const back={...fragment,parking:null,segments:[{id:edge,revision:1,reverse:true,shared:true}],
@@ -557,6 +614,24 @@ test('the owner persists, reconciles and reads back the precise decision and wal
         }
         const parent={id:region,revision:(await visible(region)).revision}
         const packets=[pos,{...pos,point:null,footprint},unknown].map((v,i)=>self(v,i+1,isolated,parent))
+        // Recreate a pre-scope owner enrichment in the disposable database.
+        const old=(await db.query('SELECT state FROM climbing.records WHERE id=$1',[walk])).rows[0].state
+        const inherited=enrichedWalk(old)
+        await db.query('UPDATE climbing.records SET state=$2,revision=2 WHERE id=$1 AND revision=1',[walk,inherited])
+        await db.query(`INSERT INTO climbing.changes(record_id,revision,state,operation,actor,mutation_id,decision_id)
+          VALUES($1,2,$2,'EDIT','service:rockexplorer:approach-derivations',$3,'approach-derivations:v1')`,[walk,inherited,uid()])
+        const sql=read(new URL('./guide-walk-history-authority.patch',import.meta.url),'utf8')
+          .replace(/^\+/gm,'').split('walk_sql="""')[1].split('"""')[0]
+        const inspect=async(source=sourceId,original=network().original)=>
+          (await db.query(sql,[walk,source,original])).rows[0]?.audit
+        assert.equal(await inspect(uid()),undefined)
+        assert.equal(await inspect(sourceId,sha('wrong')),undefined)
+        const audit=await inspect()
+        assert.deepEqual(audit.legs,[{id:edge,revision:1}])
+        assert.equal(audit.events[1].derivedOnly,true)
+        assert.equal(audit.events[1].storedSafetyScore,true)
+        packets.push(make('walkingNetwork',[[walk,{...fragment,sectorRevision:(await visible(sectorId)).revision,
+          parking:{id:lot,revision:1},segments:[{id:edge,revision:1}]},2]]))
         packets.push(make('cartography',[[plain,{...pos,kind:'AREA'}]],child),
           make('cartography',[[child,{...pos,kind:'SECTOR',precision:'SKETCH'}]],child))
         const arrival=uid()
@@ -605,6 +680,15 @@ test('the owner persists, reconciles and reads back the precise decision and wal
         const {fixtureTest}=await import('./guide-fixture-test.mjs')
         packets.push(await fixtureTest(db,store,url,region,area))
         await signedCartography(db,store,url,packets)
+        const history=await inspect()
+        assert.equal(history.head,3)
+        assert.deepEqual(history.events.slice(0,2),audit.events)
+        assert.equal(history.events[2].origin,'RESIDENT')
+        assert.equal(history.events[2].storedSafetyScore,false)
+        assert.equal(history.events[2].preferenceBasis,null)
+        assert.deepEqual(history.legs,audit.legs)
+        assert.deepEqual((await db.query('SELECT state FROM climbing.changes WHERE record_id=$1 AND revision=2',[walk])).rows[0].state,inherited)
+        console.log('PASS signed legacy scope correction and independent walk history')
         assert.equal((await reconcileOutlines(db)).bumped,0)
         assert.equal((await visible(isolated)).spatial.point,null)
       }

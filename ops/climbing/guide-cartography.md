@@ -150,3 +150,19 @@ For a partial link add these fields to the APPROACH value in the intended sector
 Use numbers in the coordinate pairs. Bind one to 32 distinct active BOULDER or CLIFF records of this sector. Supply horizontalUncertaintyMetres, status, basis and description including remaining gaps. Never combine toward with destinations. These references identify intended formations beyond the endpoint. They grant no arrival, turns, permission or onward geometry. Rebind the targets explicitly when correcting this walk.
 
 Inspect projection.rows[].geography.spatial.evidenceIds for split:<edge>:<revision>:<first>:<last> or toward:<formation>:<revision>, scope:PARTIAL and end:GAP. Compare line, parkingId, segmentIds and evidence against independent owner readback. Verify the gap on the walk and intended formation, absence on unrelated formations, and absence of directions in both readers and saved views. Reconcile any unfinished delivery before further work.
+
+### Inspect an inherited approach
+
+Use a dedicated read-only `rock preview` with a fresh inspection UUID. Supply the active authorized original digest, its source UUID, the APPROACH UUID and the current positive integer revision. Do not include an action, grant, assets or a history flag.
+
+    {"packets":[{"original":"<original sha256>","inspect":[{"id":"<approach UUID>","revision":2,"walkSourceId":"<source UUID>","inspectionId":"<fresh UUID>"}]}]}
+
+Read `projection.status[0].walkHistory` alongside the protection flags. Compare the head, sector, parking, ordered leg IDs and live revisions with `rock record` for each public identity. A null leg revision means the current public path could not be verified. Inspect the vertices and reversal flags separately. The audit confers no permissions and supplies no directions.
+
+The last 16 journal slots are filtered to public resident walks with the same original and source. An absent baseline or a gap yields null changedFields and derivedOnly. OWNER_DERIVATION identifies the owner's approach calculation. A true derivedOnly means that pass changed only revision, metrics or preference on this approach, with other state unchanged. It says nothing about separate edits to referenced records. Compare each leg independently. OTHER includes unresolved attribution. RESIDENT identifies a service action and does not establish approval for a new action.
+
+An old signed receipt describes the transaction at commit. A later owner calculation can remain in the raw revision and journal. Stored terrain values are historical estimates for the measured line alone. Neither a score nor a preference establishes access, hazards, arrival or safe passage. The shared viewers suppress automatic scores and rankings for signed walks. Unspecified scope, endpoints and status read as UNKNOWN regardless of prose. Check each alternative separately, including the saved guide.
+
+To make an explicit scope correction without replacing paths, use a fresh signed walkingNetwork AMEND with **one** APPROACH action, decision correct and its current revision. Supply the whole value from Walking status and arrivals, the original and assessment, current sectorRevision and current references for every unchanged leg and any parking. Preserve orientation, sharing, destinations, restrictions, stage and unrelated text. Supply the reviewed journey, status, basis and uncertainty. Compare from and to with the exact ordered endpoints. Do not submit a PATH_SEGMENT edit for an unchanged leg.
+
+Check the preview contains only that approach and its intended evidence and references. Publish only the identical reviewed packet under the normal grant. Reconcile the receipt before any further attempt. Inspect the new revision and unchanged legs independently. Superseded machine derivations stay in the journal. Human decisions, holds and unresolved corrections remain protected.

@@ -1,0 +1,68 @@
+--- a/project.py
++++ b/project.py
+@@ -101,4 +101,65 @@
+         rows[0]['formationSource']=evidence[v['id']]
+         rows[0]['inspectionId']=v['inspectionId']
++    if any('walkSourceId' in v for v in p['inspect']):
++        check(len(rows)==1 and not read(Path('assets.json')),'Inspect a single approach without assets')
++        v,=p['inspect']
++        check(set(v)=={'id','revision','walkSourceId','inspectionId'} and type(v['revision']) is int
++              and all(literal(v[k])=="'"+v[k]+"'" for k in ('id','walkSourceId','inspectionId')),
++              'Use an exact walk inspection')
++        # One snapshot. Include only public, source-bound events and never
++        # attribute a change across a gap in the visible journal.
++        import re
++        check(re.fullmatch('[a-f0-9]{64}',p['original']),'Expected an authorized original digest')
++        walk_sql="""WITH target AS (
++          SELECT id,revision,state,state->'record' r FROM climbing.records WHERE id=$1
++        ), events AS (
++          SELECT c.*,lag(c.state) OVER w previous,lag(c.revision) OVER w prior
++          FROM target t CROSS JOIN LATERAL (
++            SELECT revision,actor,decision_id,operation,state FROM climbing.changes
++            WHERE record_id=t.id AND revision<=t.revision ORDER BY revision DESC LIMIT 16
++          ) c WHERE c.state#>>'{record,kind}'='APPROACH'
++            AND c.state#>>'{record,visibility}'='PUBLIC'
++            AND c.state#>'{record,spatial,evidenceIds}' @> jsonb_build_array('rockingest:walk:v1',$3::text)
++            AND c.state#>'{record,sources}' @> jsonb_build_array(jsonb_build_object('sourceId',$2::text))
++          WINDOW w AS (ORDER BY c.revision)
++        ), diff AS (
++          SELECT *,revision=prior+1 adjacent,
++            ARRAY(SELECT key FROM jsonb_object_keys((previous->'record')||(state->'record')) key
++              WHERE previous->'record'->key IS DISTINCT FROM state->'record'->key ORDER BY key) fields,
++            actor='service:rockexplorer:approach-derivations' AND operation='EDIT'
++              AND decision_id='approach-derivations:v1' owner_pass
++          FROM events
++        )
++        SELECT json_build_object('head',revision,'evidence',r#>'{spatial,evidenceIds}',
++          'sectorId',r->'sectorId','parkingId',r->'parkingId',
++          'legs',(SELECT json_agg(json_build_object('id',leg,'revision',l.revision) ORDER BY n)
++            FROM jsonb_array_elements_text(r->'segmentIds') WITH ORDINALITY AS s(leg,n)
++            LEFT JOIN climbing.records l ON l.id=leg AND l.state#>>'{record,kind}'='PATH_SEGMENT'
++               AND l.state#>>'{record,visibility}'='PUBLIC' AND l.state#>>'{record,stage}'<>'ARCHIVED'),
++          'events',(SELECT json_agg(json_build_object('revision',d.revision,
++            'origin',CASE WHEN owner_pass THEN 'OWNER_DERIVATION'
++                          WHEN actor='service:rockingest' THEN 'RESIDENT' ELSE 'OTHER' END,
++            'changedFields',CASE WHEN adjacent THEN fields END,
++            'derivedOnly',CASE WHEN adjacent THEN owner_pass
++              AND fields <@ ARRAY['revision','approachPreference','approachMetrics']
++              AND (d.state-'record'-'derivations')=(previous-'record'-'derivations')
++              AND (coalesce(d.state->'derivations','{}')-'approachPreference'-'approachMetrics')=
++                  (coalesce(previous->'derivations','{}')-'approachPreference'-'approachMetrics') END,
++            'preferenceBasis',d.state#>>'{record,approachPreference,basis}',
++            'storedSafetyScore',d.state#>>'{record,approachMetrics,safetyStars}' IS NOT NULL,
++            'storedTerrainEstimate',d.state#>>'{record,approachMetrics,distanceMetres}' IS NOT NULL
++          ) ORDER BY d.revision) FROM diff d)) AS audit
++        FROM target t WHERE r->>'stage'<>'ARCHIVED'
++          AND EXISTS(SELECT FROM events e WHERE e.revision=t.revision AND e.state=t.state)"""
++        audit=query("SELECT json_agg(q.audit) FROM ("+walk_sql.replace('$1',literal(v['id'])).replace(
++            '$2',literal(v['walkSourceId'])).replace('$3',"'"+p['original']+"'")+") q")
++        check(audit and len(audit)==1,'Missing public walk history for this original and source')
++        result=audit[0]
++        check(result['head']==v['revision'],'Walk changed during inspection')
++        tags=result.pop('evidence')
++        for field in ('scope','start','end','access','basis'):
++            values=[t.split(':',1)[1] for t in tags if t.startswith(field+':')]
++            result[field]=values[0] if len(values)==1 else 'UNKNOWN'
++        rows[0].update(walkHistory=result,inspectionId=v['inspectionId'])
+     with Path('projection.json').open('xb') as f:f.write(encode(dict(status=rows,readOnly=True)))
+     sys.exit(0)
