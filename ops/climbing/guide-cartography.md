@@ -179,3 +179,27 @@ Check projection.readOnly, status[0].inspectionId and status[0].spatialHistory.h
 * migration describes the sealed import when available. sameProviderRow compares both coordinates and the entire outline to one immutable place. memberDerived indicates that the legacy place reported boulder members. Its older renderer used a member centre and a buffered hull, sometimes partitioning overlaps. No shape is classified by visual similarity. sameContributionGeometry compares point and footprint only. Evidence or precision differences alone could produce a correction. catalogAutomatic describes the legacy outline mode. curated or nativeEditor indicates separate authority.
 * MANUAL and spatialConfirmation protect human decisions. SIGNED_RESIDENT identifies a verified resident transition. Provider media and retirement are different operations. SERVICE alone proves no authority. A MACHINE_CHAIN describes the spatial correction history only. It cannot authorize publication or override a hold, measurement, correction or stale revision. Preserve unresolved evidence. A migrated container now requires matching source or provider geometry and checks retained native authorship and outline mode under the owner lock.
 * Compare rock coverage with geometry true against the same revision. For containers, previousPublicBoundary and candidateBoundary are historical evidence. Only a manual or resident placement supplies the current public outline or point. A missing outline stays absent. A separate member anchor or camera extent can frame a branch. Check actual app detail and fresh saved data independently, comparing geometry and extent with the decision. Retained downloads may still reflect an older projection.
+
+## Administrative decisions independent of position
+
+Use the signed AMEND subject and field `administrative` for one public region, area or sector at a time. This decides where to browse a climbing branch. It leaves the climbing hierarchy, geometry, explicit unknowns, access and source contributions intact. The resident judges applicability, competing evidence, coverage and uncertainty. A position, outline or estimate is never a prerequisite. Revisit affected ancestors and narrower exceptions individually.
+
+Inspect up to 100 public containers via a plan-free read-only preview. Supply one authorized original digest, a fresh inspection UUID for each observation and the target UUIDs. No assets.
+
+```json
+{"packets":[{"original":"SHA256","inspectionId":"UUID","inspectAdministrative":["CONTAINER_UUID"]}]}
+```
+
+Check projection.targets for the current id, revision, kind, parentId, point and footprint presence, and the directly recorded administrative decision or null. A null decision is unreviewed. Check each ancestor separately for inherited context.
+
+For a signed action use decision correct and set both plan.sectorId and actions[0].recordId to the target container itself. Use its current revision. Supply the original, associated sourceId and registered guide title or file. For a registered web capture use its file or URL. Use no other packet or assets. Bind the exact evidence and the reason for the reviewed scope in the assessment. Use the usual finding digest over [assessment,value]. The complete value has these fields.
+
+```json
+{"kind":"REGION","previous":null,"status":"ASSIGNED","members":[{"country":"country:XX","region":null}],"citation":"Synthetic edition, sheet 2"}
+```
+
+Replace the placeholder with an actual supported ISO alpha-2 identity. Use null for an unestablished subdivision, or a full matching catalogue identity such as region:nuts: followed by the NUTS 2024 level 2 code in Europe. The edition follows the shared administrative layer. For other countries use the catalogue's region prefix and first subdivision identifier. Keep finer distinctions and evidence in the citation and assessment. The citation is public, limited to 500 characters. Never put private notes in it. For subsequent revisions set previous to the exact superseded decision's request UUID, including when resolving competing evidence.
+
+Use ASSIGNED for exactly one branch. MIXED lists two to 32 distinct supported branches. A country-only entry cannot also list a subdivision from that country. UNKNOWN has an empty members array and explicitly suppresses inference from coordinates, ancestry and legacy coverage. A mixed branch has several navigation links to one climbing identity. Its counts describe the whole branch, and country totals count the same root only once per country.
+
+Compare projection.rows[0].administrative and previous to your review. After a successful publication check the verified receipt, repeat the read-only inspection with a fresh UUID, and compare record fields and membership. Inspect both world and country discovery, list, filters and saved views as applicable. A country label belongs to its administrative area and never represents a climbing location. Old unreviewed coverage remains a fallback until reviewed.

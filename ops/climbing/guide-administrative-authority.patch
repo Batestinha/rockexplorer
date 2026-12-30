@@ -1,0 +1,86 @@
+--- a/authorize.py
++++ b/authorize.py
+@@ -298,2 +298,12 @@
+     chapter=packet['original']
++    if packet['plan']['subject']=='administrative':
++        policy=read(root/'library.json')
++        check(len(read(Path('plans.json'))['packets'])==1 and not read(Path('assets.json')) and
++              (root/'authorized').read_text().splitlines()==[chapter] and chapter not in policy['held'],
++              'One administrative decision and one authorized original')
++        docs=[d for d in policy['documents'] if d['id']==chapter and d.get('authorized',True) is True]
++        web=policy['web'].get(chapter,{})
++        check((len(docs)==1 and packet['guide'] in ((docs[0].get('edition') or {}).get('file'),
++              (docs[0].get('edition') or {}).get('title'))) or packet['guide'] in (web.get('file'),web.get('url')),
++              'Use the registered title or file for this original')
+     if any(e.get('field')=='sourceMapSpread' for e in packet['edits']):
+@@ -624,3 +634,3 @@
+     check(original['edits'][0].get('field')!='guideGallery','Use receipt lookup and a fresh reviewed request')
+-    check(original['plan']['subject'] not in ('documentaryPhoto','physicalParent','placeTree','hierarchy','editorialReview','placeAccess','topoRevision','routeHistory','webGallery','walkingNetwork','cartography'),'Use receipt lookup and a fresh reviewed request')
++    check(original['plan']['subject'] not in ('administrative','documentaryPhoto','physicalParent','placeTree','hierarchy','editorialReview','placeAccess','topoRevision','routeHistory','webGallery','walkingNetwork','cartography'),'Use receipt lookup and a fresh reviewed request')
+     return dict(original,**{k:str(uuid.uuid5(uuid.UUID(original[k]),str(n))) for k in ('scope','request')})
+@@ -755,2 +765,7 @@
+                 done[-1]['replacedPage']=old
++        if packet['plan']['subject']=='administrative':
++            actual,=[x['state'] for x in read(folder/'after.json') if x['state']['record']['id']==rid]
++            check(actual['administrative']==projected[rid]['administrative'] and digest(actual)==projected[rid]['after']
++                  and after[rid]==dict(before[rid],revision=a['revision']+1),'Administrative decision drift')
++            done[-1]['administrative']=actual['administrative']
+         if packet['plan']['subject']=='walkingNetwork':
+--- a/project.py
++++ b/project.py
+@@ -14,2 +14,22 @@
+ check_importer(packets,sha256(Path('ops/guide-revision.mjs').read_bytes()).hexdigest())
++if any('inspectAdministrative' in p for p in packets):
++    check(len(packets)==1 and Path('operation').read_text()=='preview' and not read(Path('assets.json')),
++          'Dedicated administrative preview only')
++    p=packets[0]
++    check(set(p)=={'original','inspectionId','inspectAdministrative'} and
++          Path('proof/authorized').read_text().splitlines()==[p['original']],'Expected one authorized original')
++    ids=p['inspectAdministrative']
++    check(type(ids) is list and 1<=len(ids)<=100 and len(set(ids))==len(ids) and
++          all(literal(i)=="'"+i+"'" for i in [*ids,p['inspectionId']]),'Use fresh inspection UUID and 1–100 distinct place UUIDs')
++    rows=query("""SELECT coalesce(json_agg(json_build_object('id',id,'revision',revision,'kind',state#>>'{record,kind}',
++       'parentId',state#>>'{record,parentId}','administrative',state->'administrative',
++       'point',state#>'{record,spatial,point}'<>'null'::jsonb,
++       'footprint',state#>'{record,spatial,footprint}'<>'null'::jsonb) ORDER BY id),'[]')
++       FROM climbing.records WHERE state#>>'{record,kind}' IN ('REGION','AREA','SECTOR')
++       AND state#>>'{record,visibility}'='PUBLIC' AND state#>>'{record,stage}'<>'ARCHIVED'
++       AND id IN (SELECT id FROM climbing.readable_ids(ARRAY['PUBLIC']::text[]))
++       AND id IN ("""+','.join(map(literal,ids))+")")
++    with Path('projection.json').open('xb') as f:
++        f.write(encode(dict(readOnly=True,inspectionId=p['inspectionId'],targets=rows)))
++    sys.exit(0)
+ if any('compareWalk' in p for p in packets):
+--- a/ops/project.mjs
++++ b/ops/project.mjs
+@@ -2,3 +2,3 @@
+ import * as mediaCore from '/workspace/dist/climbing/published-media.js'
+-import {mapDocument,gradeBinding,diagnoseTopo,inspectTopo,packet,projectTree,revise,evidenceMap,inspectReview as inspectTarget} from '/proof/guide-revision.mjs'
++import {checkAdministrative,mapDocument,gradeBinding,diagnoseTopo,inspectTopo,packet,projectTree,revise,evidenceMap,inspectReview as inspectTarget} from '/proof/guide-revision.mjs'
+ import {readFileSync as read} from 'node:fs'
+@@ -11,3 +11,3 @@
+ }
+-const graph=new Map(states.map(s=>[s.record.id,(delivery||['documentaryPhoto','placeAccess','routeHistory','webGallery','cartography','walkingNetwork','placeTree'].includes(documents[0]?.plan?.subject))?core.RecordStateSchema.parse(s):s]))
++const graph=new Map(states.map(s=>[s.record.id,(delivery||['administrative','documentaryPhoto','placeAccess','routeHistory','webGallery','cartography','walkingNetwork','placeTree'].includes(documents[0]?.plan?.subject))?core.RecordStateSchema.parse(s):s]))
+ const origins=delivery?evidenceMap(delivery):new Map(Object.entries(history))
+@@ -53,3 +53,3 @@
+ const approved=[]
+-function project(payload,batch=false){
++async function project(payload,batch=false){
+   const start=rows.length
+@@ -57,2 +57,3 @@
+   const bytes=Buffer.from(JSON.stringify(payload)),p=packet(bytes)
++  await checkAdministrative(p,core)
+   const projectedTree=p.plan.subject==='placeTree'?projectTree(graph,p,core,origins):null
+@@ -75,2 +76,3 @@
+         witnesses:p.edits[i].value.members.map(({id,revision,label})=>({id,revision,label,unchanged:true}))}}:{}),
++      ...(p.plan.subject==='administrative'?{administrative:next.administrative,previous:graph.get(a.recordId).administrative??null}:{}),
+       ...(p.plan.subject==='routeHistory'?{routeHistory:next.routeHistory}:{}),
+@@ -118,5 +120,5 @@
+ }
+-for(const payload of combined??[])project(payload,true)
++for(const payload of combined??[])await project(payload,true)
+ const projected=new Set(rows.map(r=>r.id))
+-for(const payload of documents)if(!projected.has(payload.plan.actions[0].recordId))project(payload)
++for(const payload of documents)if(!projected.has(payload.plan.actions[0].recordId))await project(payload)
+ console.log(JSON.stringify({records:graph.size,rows,tree,...(isolate?{rejected,approved}:{})}))
