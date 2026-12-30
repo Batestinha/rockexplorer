@@ -1,3 +1,5 @@
+import {LocationFilters} from './LocationFilters'
+import {levels} from './location-filter'
 import { facets } from '@topomare/rockexplorer/climbing/explorer-filters'
 import { ClimbFacets } from './facets'
 import {ObjectIcon} from '@topomare/rockexplorer/ObjectIcon'
@@ -6,7 +8,7 @@ import { Alert, Button, DialogPanel, Input } from '@topomare/ui'
 import type { Context } from '@rock/contract'
 import { isClimb, kinds, label } from './records'
 
-const fields = ['kind','discipline','protectionStyle','minimumGrade','maximumGrade','minimumPitches','maximumPitches',
+const fields = [...levels,'kind','discipline','protectionStyle','minimumGrade','maximumGrade','minimumPitches','maximumPitches',
   'facilityClimbing','facilityBoard','source','sort',...facets] as const
 type Key = typeof fields[number]
 export const clearFilters = Object.fromEntries(fields.map(key => [key, null]))
@@ -81,6 +83,7 @@ export function Filters({ ctx, close }: { ctx: Context; close: () => void }) {
       ...Object.fromEntries(fields.map(key => [key, get(key) || null])),
       // An order of climbs only shows in a list of climbs.
       show: ['GRADE','QUALITY','UPDATED'].includes(get('sort')) ? 'climbs' : null,
+      ...(levels.some(level=>values.has(level))?{list:null}:{}),
       selected: null, offset: null, search: null
     })
     close()
@@ -92,6 +95,7 @@ export function Filters({ ctx, close }: { ctx: Context; close: () => void }) {
       <Button variant="primary" type="submit" form="rx-filters">{t('Apply','Aplicar')}</Button>
     </>}>
     <form className="rx-form" id="rx-filters" onSubmit={event => { event.preventDefault(); if (!invalidGrade && !invalidPitch) apply() }}>
+      <LocationFilters ctx={ctx} values={values} change={change}/>
       {select('kind', t('Type','Tipo'), Object.keys(kinds))}
       {gym ? <>
         {select('facilityClimbing', t('Climbing','Escalada'), ['BOULDERING','ROPED','BOTH','BOARDS'])}

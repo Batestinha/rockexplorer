@@ -1,3 +1,5 @@
+import {useBrowsePage,readUnrecorded} from './LocationScope'
+import {levels} from './location-filter'
 import {useExplorationSettings} from './exploration'
 import {useGeographicIndex,useSearchAreas,type Visibility} from './geographic-index'
 import { readRoots } from './geography'
@@ -49,7 +51,7 @@ export function Results({ ctx, query, choose, reset, branches, setBranches, loca
   const { t, navigate, params } = ctx
   const { tree, geographic, opening, climbs, sectors, limit, request } = listing(params, query)
   const path = browsePath('items', request, ctx.access)
-  const result = useRead<PageData>(ctx,path,{ acrossRefresh: true, load:geographic ? readRoots : undefined })
+  const result = useBrowsePage(ctx,path,{ acrossRefresh: true, load:geographic ? readRoots : undefined })
   const data = result.data
   const geographicQuery=query.toString()
   const settings=useExplorationSettings()
@@ -63,7 +65,8 @@ export function Results({ ctx, query, choose, reset, branches, setBranches, loca
   const style = query.get('protectionStyle')
   const unrecorded = new URLSearchParams(query)
   unrecorded.set('protectionStyle','UNKNOWN'); unrecorded.set('limit','1'); unrecorded.set('group','SECTOR'); unrecorded.delete('sort')
-  const silent = useRead<PageData>(ctx, climbs && style && style !== 'UNKNOWN' ? browsePath('items', unrecorded, ctx.access) : null)
+  const silent = useRead<PageData>(ctx, climbs && style && style !== 'UNKNOWN' ? browsePath('items', unrecorded, ctx.access) : null,
+    {load:levels.some(key=>query.has(key))?readUnrecorded:undefined})
   const missing = silent.data?.matches ?? 0
   const [cards, setCards] = useState(false)
   const selected = params.get('selected')

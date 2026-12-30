@@ -1,10 +1,11 @@
 import { browseFrame } from './cartography'
+import {useBrowsePage} from './LocationScope'
 import { useEffect, useRef, useState } from 'react'
 import { Button, LoadingIndicator } from '@topomare/ui'
 import { ChevronRight, Globe2, Map as MapIcon, MapPinOff, MapPinned } from 'lucide-react'
 import type { Context } from '@rock/contract'
 import { Row, entryName } from './entries'
-import { useRead, placement, type Item, type PageData } from './records'
+import { useRead, placement, type Item } from './records'
 import { ADMINISTRATIVE_ATTRIBUTION } from '@topomare/rockexplorer/map/administrative-areas'
 import { openingGroup, OPENING_GROUPS, type OpeningGroup } from '@topomare/rockexplorer/climbing/explorer-browse'
 import { ObjectIcon } from '@topomare/rockexplorer/ObjectIcon'
@@ -169,7 +170,7 @@ function Children({props, path, offset=0}: {props:Props; path:string[]; offset?:
   params.set('parent',path.at(-1)!)
   params.set('limit','36')
   params.set('offset',String(offset))
-  const {data,failed,retry} = useRead<PageData>(ctx,browsePath('items',params,ctx.access),{acrossRefresh:true})
+  const {data,failed,retry} = useBrowsePage(ctx,browsePath('items',params,ctx.access),{acrossRefresh:true})
   const [more,setMore] = useState(false)
   if (failed) return <Button flat onClick={retry}>{t('Could not load. Retry','Erro ao carregar. Tentar de novo')}</Button>
   if (!data) return <LoadingIndicator label={t('Loading places…','A carregar locais…')} />

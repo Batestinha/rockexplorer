@@ -9,7 +9,7 @@ import {mapContainerScreen} from '@topomare/rockexplorer/map/selection-camera'
 import {countryFlag,geographicPins,readRoots,SUBDIVISION_OPEN_ZOOM,type GeographicPin,type GeoTarget} from './geography'
 import {useGeographicIndex,type useSearchAreas,type Visibility} from './geographic-index'
 import {browsePath} from './visibility'
-import {useRead,type PageData} from './records'
+import {useBrowsePage} from './LocationScope'
 import {listing} from './results'
 
 export function useGeographicMap(ctx:Context,map:LibreMap|undefined,enabled:boolean,query:string,
@@ -31,7 +31,7 @@ export function useGeographicMap(ctx:Context,map:LibreMap|undefined,enabled:bool
   const params=new URLSearchParams(query)
   const {request,geographic,opening}=listing(new URLSearchParams(),params)
   const active=enabled&&geographic&&!!map&&(camera?.map===map?camera.zoom:map.getZoom())<SUBDIVISION_OPEN_ZOOM
-  const page=useRead<PageData>(ctx,active?browsePath('items',request,ctx.access):null,{load:readRoots,acrossRefresh:true})
+  const page=useBrowsePage(ctx,active?browsePath('items',request,ctx.access):null,{load:readRoots,acrossRefresh:true})
   const index=useGeographicIndex(ctx,active?page.data:undefined,query,visibility,search)
   const {groups,pending,failed,partial}=index
   const unavailable=active&&!!(page.failed||failed||partial)

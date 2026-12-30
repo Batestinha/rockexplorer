@@ -1,4 +1,6 @@
 import { browseFrame } from './cartography'
+import {LocationScope} from './LocationScope'
+import {levels,selectedLocations} from './location-filter'
 import {LAST_COUNTRY_OPEN_ZOOM,SUBDIVISION_OPEN_ZOOM,type GeoTarget} from './geography'
 import type { Visibility } from './geographic-index'
 import { closed } from './tree'
@@ -61,6 +63,7 @@ export default function Explorer({ tool, visible=true, ...ctx }: Context & { vis
   const [draft, setDraft] = useState(q)
   const searching = params.get('search') === '1'
   const query = filters(params)
+  const locations=selectedLocations(query)
   const branchScope=JSON.stringify([query.toString(),selected,ctx.access.user.id,ctx.access.actions,ctx.access.development,tool?.page,visible])
   useEffect(()=>{ pendingBranch.current=undefined },[branchScope,list])
   const filtered = Array.from(query.keys()).some(key => key !== 'sort')
@@ -198,12 +201,16 @@ export default function Explorer({ tool, visible=true, ...ctx }: Context & { vis
         options={[{ value:'places', label:t('Browse','Explorar') },{ value:'leads', label:t('Leads','Pistas') }]}
         onChange={value => navigate('explore',{ list: value === 'leads' ? 'leads' : null, offset:null, selected:null }, true)} />
     </div>}
-    {(query.has('within') || query.has('bounds') || query.has('placeUnknown')) && <div className="rx-actions rx-scopes">
+    {(locations.size>0 || query.has('within') || query.has('bounds') || query.has('placeUnknown')) && <div className="rx-actions rx-scopes">
+      {locations.size>0 && <Button size="small" icon={<X />} onClick={()=>navigate('explore',{
+        ...Object.fromEntries(levels.map(key=>[key,null])),offset:null,selected:null
+      })}>{t('Locations','Locais')} · {locations.size}</Button>}
       {query.has('within') && <Button size="small" icon={<X />} onClick={() => navigate('explore',{within:null,offset:null})}>{t('Within place','Neste local')}</Button>}
       {query.has('bounds') && <Button size="small" icon={<X />} onClick={() => navigate('explore',{bounds:null,offset:null})}>{t('Map area','Área do mapa')}</Button>}
       {query.has('placeUnknown') && <Button size="small" icon={<X />} onClick={() => navigate('explore',{placeUnknown:null,offset:null})}>{placeUnknownLabel(t)}</Button>}
     </div>}
     <div className="rx-body">
+      <LocationScope ctx={ctx} query={query}>
       {(mounted || !list) && <div className="rx-map-wrap" hidden={list}>
         <Suspense fallback={loading}><ExplorerMap ctx={ctx} query={query.toString()} selected={camera} active={active && !list}
           choose={pickMarker} highlight={highlight} locateRevision={locateRevision} focus={focus} onMap={setMap} pointConsumer={drawing.consume}
@@ -220,6 +227,7 @@ export default function Explorer({ tool, visible=true, ...ctx }: Context & { vis
           navigate('explore',{view:'map',selected:row.id,search:null})
           setFull(false); setFocus(n => n+1)
         }} />}
+      </LocationScope>
       {tool && <MapCanvasContext.Provider value={drawing.canvas}>
         <ToolPanel ctx={ctx} tool={tool} compact={narrow} canvas={canvasTools.includes(tool.page)} />
       </MapCanvasContext.Provider>}

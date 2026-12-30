@@ -63,7 +63,7 @@ export type OriginalFrame = {raster:string;title:string}
 export type GuidePlacement=PointOnPhoto & {point?:number;via?:PointOnPhoto[]}
 export type GuideLine={climbId:string; label:string; originalSha256?:string; points:PointOnPhoto[];members?:string[];gaps?:number[];placement?:GuidePlacement}
 type PointOnPhoto={x:number;y:number}
-interface Facts {
+type Facts = {
   openingBounds?: [Point, Point]
   uploadedPhotos?: Array<{id:string;sha256:string}>
   originalPhotoTopos?: Array<{documentId:string;photoId:string;revisionId:string;photoSha256:string;imageSha256:string}>
@@ -246,9 +246,9 @@ export function unlocated(item: Item) {
 }
 
 // Bind each response to the full request. A cancelled or slow read can never replace a newer selection.
-export interface ReadOptions<T> {
+export interface ReadOptions<T,R=T> {
   /** Optional multi-page reader. All requests share the same cancellation signal. */
-  load?: (path:string, read:(url:string)=>Promise<T>)=>Promise<T>
+  load?: (path:string, read:(url:string)=>Promise<R>)=>Promise<T>
   /** A presentation scope within which a previous result may stay on screen while the next one loads. */
   retainWhileLoading?: string
   /**
@@ -257,7 +257,7 @@ export interface ReadOptions<T> {
    */
   acrossRefresh?: boolean
 }
-export function useRead<T>(ctx: Context, path: string | null, options?: ReadOptions<T>) {
+export function useRead<T,R=T>(ctx: Context, path: string | null, options?: ReadOptions<T,R>) {
   const [stamp, setStamp] = useState(0)
   const [result, setResult] = useState<{ key: string; scope: string; identity: string; path: string; data?: T; text?: string; failed?: boolean }>()
   // The host keeps Explorer mounted while an editor, logbook or offline view is
@@ -278,8 +278,8 @@ export function useRead<T>(ctx: Context, path: string | null, options?: ReadOpti
   useEffect(() => {
     if (!path || ctx.page !== 'explore' || result?.key === key) return
     const controller = new AbortController()
-    const read=(url:string)=>request.current<T>(url,{signal:controller.signal})
-    const response=options?.load ? options.load(path,read) : read(path)
+    const read=(url:string)=>request.current<R>(url,{signal:controller.signal})
+    const response=options?.load ? options.load(path,read) : request.current<T>(path,{signal:controller.signal})
     response.then(
       data => {
         if (controller.signal.aborted) return
