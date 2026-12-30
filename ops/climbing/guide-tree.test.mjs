@@ -145,7 +145,19 @@ test('the owner persists exactly the sealed tree and exposes the new public ance
       const client=await db.connect()
       try{
         await client.query('BEGIN')
-        const before=await store.loadGraph(client),p=make(located),changes=apply(before,p)
+        await client.query("SELECT pg_advisory_xact_lock(hashtextextended('climbing:write',0))")
+        const before=await store.loadGraph(client),p=make(split()),changes=apply(before,p)
+        if(process.env.CLIMBING_TEST_RESIDENT_PROJECTION==='1'){
+          const {execFileSync}=await import('node:child_process')
+          const preview=packet=>JSON.parse(execFileSync(process.execPath,['/proof/project.mjs'],{
+            input:JSON.stringify([[packet],[...before.values()],false,[],{},null]),timeout:15000
+          }))
+          const unsealed=structuredClone(p)
+          unsealed.plan.context.seal=null
+          unsealed.review=digest(unsealed.plan)
+          assert.deepEqual(preview(unsealed).tree,preview(p).tree)
+          assert.deepEqual(preview(p).tree,projectTree(before,p,core).tree)
+        }
         const expected=structuredClone(changes),grant=uid()
         for(const next of changes.values())assert.deepEqual(await store.normalizeAliases(client,next),next)
         await store.persistGraph(client,{id:'service:rockingest',decisionId:grant},p.request,before,changes,new Map(),'EDIT',p.request,true)
@@ -162,7 +174,15 @@ test('the owner persists exactly the sealed tree and exposes the new public ance
       assert.equal((await store.record(sectorId,['PUBLIC'])).parentId,newArea)
       assert.equal((await store.record(route,['PUBLIC'])).climb.areaId,newArea)
       assert.deepEqual((await store.record(newArea,['PUBLIC'])).spatial.point,geometry.point)
-      assert(await store.explorer(['PUBLIC']))
+      const index=await store.explorer(['PUBLIC'])
+      assert.deepEqual(index.item(route).rootIds,[region,newArea,sectorId])
+      assert.deepEqual(index.item(route).path.map(x=>x.id),[region,newArea,sectorId,rock,route])
+      assert.deepEqual(index.page({kind:'PROBLEM',within:newArea}).items.map(x=>x.id),[route])
+      assert.equal(index.page({kind:'PROBLEM',within:area}).total,0)
+      assert.equal(index.item(newArea).details.information.accessRules[0].sourceDate,'2025')
+      assert.equal(index.item(newArea).view.counts.climbs,1)
+      assert.equal(index.item(rock).revision,1)
+      assert.deepEqual(index.item(newArea).geometry,geometry.point)
     }finally{
       await db.end()
       await admin.query('DROP DATABASE '+name)
@@ -230,4 +250,94 @@ test('only the secondary comparison ignores administrative revisions',()=>{
   assert.equal(a.content,b.content)
   g.get(lot).record.description='Changed'
   assert.notEqual(a.content,projectTree(g,p,core).tree.content)
+})
+
+function split(){
+  const rows=structuredClone(located)
+  rows[0][1].access={
+    navigation:{status:'withheld',text:'Fixture navigation'},
+    accessRules:[{id:'rule',kind:'PERMISSION',text:'Fixture permission',sourceDate:'2025',
+      sourceId,evidenceIds:[sha(newArea),sha('guide')]}]}
+  return rows
+}
+
+test('seal covers unchanged rocks, source and destination ancestors, access and new descendants',()=>{
+  const g=new Map([...graph,state(newRegion,'REGION',null),state(newArea,'AREA',newRegion)])
+  const p=sign(g,make([move(sectorId,'SECTOR',ref(newArea))]))
+  for(const id of [rock,area,region,newRegion]){
+    const drift=structuredClone(g)
+    drift.get(id).record.revision++
+    assert.throws(()=>revise(drift,p,core),/changed since preview/)
+    drift.get(id).reviewHold={}
+    assert.throws(()=>projectTree(drift,p,core),/hold|held/)
+  }
+  const expanded=new Map([...g,state(uid(),'CLIFF',sectorId)])
+  assert.throws(()=>revise(expanded,p,core),/changed since preview/)
+  const sibling=structuredClone(g)
+  sibling.get(other).record.revision++
+  assert(!revise(sibling,p,core).has(other))
+  const cycle=structuredClone(g)
+  cycle.get(newRegion).record.parentId=newArea
+  assert.throws(()=>projectTree(cycle,p,core),/Cyclic/)
+})
+
+test('region-owned walks follow an area crossing regions while shared links stay independent',()=>{
+  const shared=uid(),another=uid(),s=uid()
+  const g=new Map([...graph,state(another,'AREA',region),state(s,'SECTOR',another),
+    state(shared,'PARKING',region,{sectorIds:[s,sectorId]}),state(lot,'PARKING',region,{sectorIds:[sectorId]})])
+  const p=sign(g,make(relocate)),result=revise(g,p,core)
+  assert.equal(result.get(lot).record.parentId,newRegion)
+  assert(!result.has(shared))
+  g.get(shared).record.revision++
+  assert.throws(()=>revise(g,p,core),/changed since preview/)
+})
+
+test('project both access scopes with the original retained and the new area evidence bound',()=>{
+  const old={id:'prior',kind:'SITE_PRACTICE',text:'Existing fixture'}
+  const g=new Map([...graph,state(area,'AREA',region,{information:{schemaVersion:1,accessRules:[old]}})])
+  const rows=split(),p=make(rows),{tree}=projectTree(g,p,core)
+  const [{before,after}]=tree.accessScopes
+  assert.deepEqual(before.map(x=>x.id),[sectorId,area,region])
+  assert.deepEqual(before[1].accessRules,[old])
+  assert.deepEqual(after.map(x=>x.id),[sectorId,newArea,region])
+  assert.deepEqual(after[1].accessRules.map(r=>r.id),['rule','rockingest:withheld'])
+  const result=apply(g,p)
+  assert(!result.has(area))
+  const next=result.get(newArea)
+  assert.deepEqual(next.record.information.accessRules,after[1].accessRules)
+  assert.deepEqual(next.contributions[0].fields.information,next.record.information)
+  assert.deepEqual(next.record.information.accessRules[1].evidenceIds,[sha(newArea),sha('guide')])
+  for(const patch of [{sourceId:uid()},{evidenceIds:[sha('other')]},{kind:'CAPACITY_LIMIT'}]){
+    const bad=split()
+    Object.assign(bad[0][1].access.accessRules[0],patch)
+    assert.throws(()=>projectTree(g,make(bad),core),/source|assessment|capacity/)
+  }
+  const invalid=structuredClone(relocate)
+  invalid[0][1].access=rows[0][1].access
+  assert.throws(()=>projectTree(g,make(invalid),core),/new area access/)
+  const changed=split()
+  changed[0][1].access.navigation.text='Changed'
+  const changedPacket=make(changed)
+  changedPacket.plan.context.seal=tree.seal
+  assert.throws(()=>revise(g,changedPacket,core),/changed since preview/)
+})
+
+test('fresh region, new area and sector move share one projection independent of input order',()=>{
+  const rows=split()
+  rows[0][1].to=ref(newRegion,0)
+  rows.push(create(newRegion,'REGION',null))
+  const p=make(rows)
+  const {tree}=projectTree(graph,p,core)
+  assert.deepEqual(tree,projectTree(graph,make([...rows].reverse()),core).tree)
+  const result=apply(graph,p)
+  assert.equal(result.get(newArea).record.parentId,newRegion)
+  assert.equal(result.get(route).record.climb.regionId,newRegion)
+  assert.equal(result.get(route).record.climb.areaId,newArea)
+  assert(!result.has(rock))
+  assert(!result.has(other))
+  const q=make([[area,{mode:'rename',name:'Another area',kind:'AREA'}]])
+  const signed=sign(graph,q)
+  const drift=structuredClone(graph)
+  drift.get(route).record.revision++
+  assert.throws(()=>revise(drift,signed,core),/changed since preview/)
 })

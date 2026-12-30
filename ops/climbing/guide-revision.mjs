@@ -1060,6 +1060,57 @@ function conditionRule(environment,basis){
   return {id,rule:{id,kind:'SITE_PRACTICE',text,...basis,...(sourceDate!==undefined?{sourceDate}:{})}}
 }
 
+function accessInformation(r,value,p,assessment,rock){
+  const navIds=['rockingest:directions','rockingest:withheld']
+  const before=r.information?.accessRules??[]
+  const nav=before.filter(x=>navIds.includes(x.id))
+  const basis={sourceId:p.sourceId,evidenceIds:[assessment,p.original]}
+  if(Object.hasOwn(value,'accessRules')||Object.hasOwn(value,'navigation')||Object.hasOwn(value,'environment')){
+    const reserved=id=>id.startsWith(environmentPrefix)
+    const conditions=before.filter(x=>reserved(x.id))
+    const rules=Object.hasOwn(value,'accessRules')?value.accessRules:before.filter(x=>!navIds.includes(x.id)&&!reserved(x.id))
+    assert(Array.isArray(rules),'Expected complete access rule list')
+    for(const rule of rules){
+      assert(typeof rule.id==='string'&&rule.id===rule.id.trim()&&!navIds.includes(rule.id)&&!reserved(rule.id),
+        'Use dedicated navigation and environment fields')
+      const old=before.find(x=>x.id===rule.id)
+      if(old&&JSON.stringify(sorted(old))===JSON.stringify(sorted(rule)))continue
+      assert.equal(rule.sourceId,p.sourceId,'Wrong access source')
+      assert.deepEqual(rule.evidenceIds,basis.evidenceIds,'Missing assessment and original')
+      assert(rule.kind!=='CAPACITY_LIMIT'||rule.capacity,'Missing typed capacity')
+    }
+    if(rock)for(const old of before){
+      if(!reserved(old.id)&&!navIds.includes(old.id)&&old.sourceId!==p.sourceId)
+        assert(rules.some(x=>x.id===old.id&&digestValue(x)===digestValue(old)),'Preserve other access sources')
+    }
+    const accessRules=[...rules]
+    if(Object.hasOwn(value,'environment')){
+      const {id,rule}=conditionRule(value.environment,basis)
+      const index=conditions.findIndex(x=>x.id===id)
+      if(index!==-1){
+        assert(conditions[index].kind==='SITE_PRACTICE'&&conditions[index].sourceId===p.sourceId&&
+          conditions[index].evidenceIds?.[1]===p.original,'Conflicting condition provenance')
+        conditions.splice(index,1,...(rule?[rule]:[]))
+      }else{
+        assert(rule,'No matching condition to remove')
+        conditions.push(rule)
+      }
+    }
+    accessRules.push(...conditions)
+    if(Object.hasOwn(value,'navigation')){
+      const {status,text}=value.navigation
+      if(status==='clear')assert.deepEqual(value.navigation,{status})
+      else{
+        assert.deepEqual(value.navigation,{status,text})
+        assert(['directions','withheld'].includes(status)&&typeof text==='string'&&text.trim(),'Expected directions or reason')
+        accessRules.push({id:'rockingest:'+status,kind:'SITE_PRACTICE',text,...basis})
+      }
+    }else accessRules.push(...nav)
+    if(JSON.stringify(sorted(before))!==JSON.stringify(sorted(accessRules)))
+      return {schemaVersion:1,...r.information,accessRules}
+  }
+}
+
 function placeAccess(graph,p,core,histories){
   const changed=new Map(),sector=available(graph.get(p.plan.sectorId))
   assert(p.operation==='AMEND'&&sector.kind==='SECTOR'&&p.plan.actions.length<=2,'Expected one or two targets in one sector scope')
@@ -1083,54 +1134,8 @@ function placeAccess(graph,p,core,histories){
       assert(typeof value.description==='string'&&value.description===value.description.trim(),'Send complete trimmed description')
       if(value.description!==r.description)patch.description=value.description
     }
-    const navIds=['rockingest:directions','rockingest:withheld']
-    const before=r.information?.accessRules??[]
-    const nav=before.filter(x=>navIds.includes(x.id))
-    const basis={sourceId:p.sourceId,evidenceIds:[assessment,p.original]}
-    if(Object.hasOwn(value,'accessRules')||Object.hasOwn(value,'navigation')||Object.hasOwn(value,'environment')){
-      const reserved=id=>id.startsWith(environmentPrefix)
-      const conditions=before.filter(x=>reserved(x.id))
-      const rules=Object.hasOwn(value,'accessRules')?value.accessRules:before.filter(x=>!navIds.includes(x.id)&&!reserved(x.id))
-      assert(Array.isArray(rules),'Expected complete access rule list')
-      for(const rule of rules){
-        assert(typeof rule.id==='string'&&rule.id===rule.id.trim()&&!navIds.includes(rule.id)&&!reserved(rule.id),
-          'Use dedicated navigation and environment fields')
-        const old=before.find(x=>x.id===rule.id)
-        if(old&&JSON.stringify(sorted(old))===JSON.stringify(sorted(rule)))continue
-        assert.equal(rule.sourceId,p.sourceId,'Wrong access source')
-        assert.deepEqual(rule.evidenceIds,basis.evidenceIds,'Missing assessment and original')
-        assert(rule.kind!=='CAPACITY_LIMIT'||rule.capacity,'Missing typed capacity')
-      }
-      if(rock)for(const old of before){
-        if(!reserved(old.id)&&!navIds.includes(old.id)&&old.sourceId!==p.sourceId)
-          assert(rules.some(x=>x.id===old.id&&digestValue(x)===digestValue(old)),'Preserve other access sources')
-      }
-      const accessRules=[...rules]
-      if(Object.hasOwn(value,'environment')){
-        const {id,rule}=conditionRule(value.environment,basis)
-        const index=conditions.findIndex(x=>x.id===id)
-        if(index!==-1){
-          assert(conditions[index].kind==='SITE_PRACTICE'&&conditions[index].sourceId===p.sourceId&&
-            conditions[index].evidenceIds?.[1]===p.original,'Conflicting condition provenance')
-          conditions.splice(index,1,...(rule?[rule]:[]))
-        }else{
-          assert(rule,'No matching condition to remove')
-          conditions.push(rule)
-        }
-      }
-      accessRules.push(...conditions)
-      if(Object.hasOwn(value,'navigation')){
-        const {status,text}=value.navigation
-        if(status==='clear')assert.deepEqual(value.navigation,{status})
-        else{
-          assert.deepEqual(value.navigation,{status,text})
-          assert(['directions','withheld'].includes(status)&&typeof text==='string'&&text.trim(),'Expected directions or reason')
-          accessRules.push({id:'rockingest:'+status,kind:'SITE_PRACTICE',text,...basis})
-        }
-      }else accessRules.push(...nav)
-      if(JSON.stringify(sorted(before))!==JSON.stringify(sorted(accessRules)))
-        patch.information={schemaVersion:1,...r.information,accessRules}
-    }
+    const information=accessInformation(r,value,p,assessment,rock)
+    if(information)patch.information=information
     assert(Object.keys(patch).length,'No access change')
     for(const field of Object.keys(patch)){
       assert(!state.confirmations?.some(c=>c.field===field),'Human confirmation')
@@ -1644,7 +1649,8 @@ export function projectTree(graph,p,core,histories=new Map()){
       located.add(id)
     }
     if(mode==='create'){
-      assert.deepEqual(value,{mode,kind,name,description,stage,to,...position})
+      const {access}=value
+      assert.deepEqual(value,{mode,kind,name,description,stage,to,...position,...(access===undefined?{}:{access})})
       assert(!graph.has(id)&&a.revision===0&&a.decision==='enrich'&&placeKinds.includes(kind),'Invalid new place '+id)
       assert(nameOK(name)&&typeof description==='string'&&['SCOUTED','DEVELOPMENT_STARTED','DEVELOPMENT_ADVANCED'].includes(stage))
       assert(kind==='REGION'?to===null:uuid(to?.id),'Missing parent')
@@ -1652,6 +1658,12 @@ export function projectTree(graph,p,core,histories=new Map()){
         spatial:spatial??{precision:'UNKNOWN',horizontalUncertaintyMetres:null,point:null,footprint:null,evidenceIds:[]},
         sources:[{sourceId:p.sourceId,subjectId:id,guide:p.guide}],characteristics:[],media:[],establishment:[],
         grade:null,sectorIds:[],sectorId:null,parkingId:null,segmentIds:[],line:null}
+      if(access!==undefined){
+        assert(kind==='AREA'&&access&&typeof access==='object'&&!Array.isArray(access)&&
+          Object.keys(access).every(k=>['accessRules','navigation'].includes(k)),'Expected new area access')
+        fields.information=accessInformation(fields,access,p,assessment,false)
+        assert(fields.information,'Empty area access')
+      }
       const next=core.RecordStateSchema.parse({record:{id,revision:1,...fields},createdByHuman:false,corrections:spatial?{spatial}:{},
         contributions:[{key:'rockingest:tree:'+id,revision:1,withdrawn:false,fields,claimIds:[assessment,p.original]}]})
       next.record={...core.resolveRecordState(next),revision:1}
@@ -1697,7 +1709,10 @@ export function projectTree(graph,p,core,histories=new Map()){
   }
   // Creating a missing branch must connect it to the authorized work.
   for(const id of [...used])for(let key=id;changes.has(key);key=current(key).parentId)used.add(key)
-  for(const [id] of create)assert(used.has(id),'Connect the new place to a move or merge')
+  for(const [id,v] of create){
+    assert(used.has(id),'Connect the new place to a move or merge')
+    if(v.access)assert(get(sectorId,'parentId')===id&&!merges.has(sectorId),'Move the anchor sector under the new area')
+  }
   if(destination)assert(refs.has(destination.sectorId),'Unused destination grant')
   const active=[...graph.values()].map(s=>s.record).filter(r=>r.stage!=='ARCHIVED')
   const parent=id=>get(id,'parentId')
@@ -1754,7 +1769,7 @@ export function projectTree(graph,p,core,histories=new Map()){
   for(const [id,sectors] of links){
     const r=original(id)
     if(!r||r.stage==='ARCHIVED'||actions.some((a,i)=>a.recordId===id&&p.edits[i].value.mode!=='walk'))continue
-    if(![...sectors].some(s=>patches.has(s)||changes.has(s))&&!patches.has(id))continue
+    if(![...sectors].some(s=>patches.has(s)||changes.has(s)||patches.get(parent(s))?.parentId)&&!patches.has(id))continue
     const areas=new Set([...sectors].map(parent))
     const kind=current(parent(id))?.kind
     const owners=kind==='REGION'?new Set([...areas].map(parent)):areas
@@ -1795,13 +1810,68 @@ export function projectTree(graph,p,core,histories=new Map()){
       fields:Object.keys(patches.get(id)??{}).sort(),parentId:r.parentId,
       ...(r.climb?{ancestry:[r.climb.sectorId,r.climb.areaId,r.climb.regionId]}:{})}
   })
-  const stamp=digest(effects.map(({id})=>[id,digest(graph.get(id)??null),digest(changes.get(id))]))
+  // A move or rename also changes browse paths for records whose own
+  // fields stay the same. Bind their preimages without emitting no-op edits.
+  const roots=new Set(actions.flatMap(({recordId},i)=>{
+    const {mode,kind}=p.edits[i].value
+    return placeKinds.includes(kind)&&['move','merge','rename'].includes(mode)?[recordId]:[]
+  }))
+  const {reads,accessScopes}=treeDependencies(roots,active,links,graph,changes,refs,sectorId,newSector)
+  const dependencies=[...reads].sort().map(id=>[id,digest(graph.get(id))])
+  const stamp=digest([dependencies,effects.map(({id})=>[id,digest(graph.get(id)??null),digest(changes.get(id))])])
   assert(seal===null||seal===stamp,'Tree changed since preview. Inspect the new projection.')
   // A second digest lets the signer compare two complete projections across
   // a proven revision-only bump. The owner still verifies the exact seal.
   const contentOf=s=>s?digest({...s,record:{...s.record,revision:0}}):null
-  const content=digest(effects.map(({id})=>[id,contentOf(graph.get(id)),contentOf(changes.get(id))]))
-  return {changes,tree:{seal:stamp,content,effects}}
+  // The reader can prove administrative bumps only for the write set.
+  const content=digest([dependencies,effects.map(({id})=>[id,contentOf(graph.get(id)),contentOf(changes.get(id))])])
+  return {changes,tree:{seal:stamp,content,effects,dependencies:dependencies.length,accessScopes}}
+}
+
+function treeDependencies(roots,active,links,graph,changes,refs,sectorId,newSector){
+  const reads=new Set(),accessScopes=[]
+  if(!roots.size)return {reads,accessScopes}
+  const watch=id=>{
+    if(changes.has(id))return
+    const state=graph.get(id)
+    assert(state&&!state.reviewHold,'Missing or held hierarchy dependency '+id)
+    reads.add(id)
+  }
+  // The scoped preview includes the descendants of each direct decision
+  // and all containers and walks. Do not bind unrelated sibling branches.
+  const children=new Map()
+  for(const r of active){
+    if(!children.has(r.parentId))children.set(r.parentId,[])
+    children.get(r.parentId).push(r.id)
+  }
+  const affected=new Set(roots),sectors=new Set()
+  for(const id of affected){
+    watch(id)
+    const r=graph.get(id).record
+    if(r.kind==='SECTOR')sectors.add(id)
+    for(const child of children.get(id)??[])affected.add(child)
+  }
+  for(const [id,sids] of links)if([...sids].some(s=>sectors.has(s)))watch(id)
+  const scope=(id,after)=>{
+    const seen=new Set(),path=[]
+    while(id){
+      assert(!seen.has(id),'Cyclic place hierarchy')
+      seen.add(id)
+      const r=available(after&&changes.has(id)?changes.get(id):graph.get(id))
+      watch(id)
+      path.push({id,kind:r.kind,revision:r.revision,accessRules:r.information?.accessRules??[]})
+      id=r.parentId
+    }
+    return path
+  }
+  for(const id of [sectorId,...roots])scope(id,false)
+  for(const id of refs.keys())scope(id,true)
+  for(const sid of [...sectors].sort()){
+    const before=scope(sid,false),after=scope(newSector(sid),true)
+    if(before.length!==after.length||before.some((r,i)=>r.id!==after[i].id))
+      accessScopes.push({before,after})
+  }
+  return {reads,accessScopes}
 }
 
 function protect(state,fields,histories){

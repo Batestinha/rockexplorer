@@ -29,3 +29,23 @@ In placeTree, create, move and rename decisions may include `geometry={basis,pre
 For a separate location within the same branch use `value={mode:"locate",kind,geometry}` on the anchor, either ancestor or a physical rock in the anchor sector. A rock needs its own point. Include geometry on a move to change both at once. For parking, paths and approaches, use `mode:"walk"` plus the complete walkingNetwork value from guide-cartography.md inside the placeTree edit. Keep the original anchor revision. Retain the source-bound walking comparison and complete connected references. Walks follow the anchor's amended parent in this transaction. Use separate packets for a different walking sector.
 
 Review projection.tree.effects including changed geometry, membership, access and cascaded records. Check the final sealed preview. The content digest compares complete states except record revisions so a proven administrative revision can be safely resealed. The exact seal still includes all revisions. After publication independently inspect the stored record, map, walking access and displaced neighbours.
+
+## Branch moves and access review
+
+Use a single packet and one genuine source sector for the branch. For example, the following are two matching edit **values** in a sector split. The first action uses a fresh area UUID and revision 0. The second uses the current sector UUID and its exact revision. Replace all placeholders with reviewed data. Access and geometry are optional.
+
+```json
+[
+  {"mode":"create","kind":"AREA","name":"<name>","description":"<description>","stage":"SCOUTED",
+   "to":{"id":"<destination region UUID>","revision":4},
+   "access":{"accessRules":[{"kind":"PERMISSION","id":"<rule ID>","text":"<reviewed statement>",
+     "sourceId":"<packet sourceId>","sourceDate":"<source date>",
+     "evidenceIds":["<creation assessment SHA256>","<packet original SHA256>"]}],
+     "navigation":{"status":"withheld","text":"<reviewed reason>"}}},
+  {"mode":"move","kind":"SECTOR","to":{"id":"<fresh area UUID>","revision":0}}
+]
+```
+
+Use the placeAccess rule and navigation formats in /library/guide-access.md. Only a new AREA receiving the anchor sector accepts this optional access object. Omit it to create the area without rules. The owner preserves rules on the old area and on the moving sector. Review the change in inherited rules explicitly. For a move between existing areas, use just the second edit with the receiving area's current revision. For an AREA move, use the same move shape with kind AREA and a REGION destination. A new REGION uses create with to set to null. Use a separate rename decision for an existing ancestor. Each record appears once per packet.
+
+Inspect projection.tree.accessScopes for each changed sector path. Before and after lists run from sector to region with each owner's id, revision and local accessRules. Check inherited restrictions and local overrides. The seal covers unchanged descendants, affected walking links and old and new parent scopes. The dependencies count excludes writes. Only effects should produce revision events. Refresh the importer and preview again if a seal or dependency changes. After publication compare rock receipt with effects, reread the same IDs and inspect the new and old browse paths, map, counts, access and scoped search results. Refresh downloaded areas to inspect the new branch offline.
