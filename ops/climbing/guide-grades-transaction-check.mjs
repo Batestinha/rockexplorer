@@ -3,13 +3,15 @@
 import {createHash,generateKeyPairSync,randomUUID,sign} from 'node:crypto'
 import {createServer} from 'node:http'
 import {readFileSync,readdirSync,writeFileSync} from 'node:fs'
-import {execFile} from 'node:child_process'
+import {execFile,execFileSync} from 'node:child_process'
 import {promisify} from 'node:util'
 import assert from 'node:assert/strict'
 import pg from 'pg'
 import * as core from '../dist/climbing/record-state.js'
-import {gradeDeliverySQL,gradeBinding} from './guide-revision.mjs'
-import {graph,row,p,grant,proof,payload,mutation,decision,clear} from './guide-grades-check.mjs'
+import {gradeDeliverySQL,routeGradeSQL,gradeBinding} from './guide-revision.mjs'
+const route=process.env.TEST_ROUTE==='1'
+const {graph,row,p,grant,proof,payload,mutation,decision,clear}=await import(
+  route?'./guide-route-grades-check.mjs':'./guide-grades-check.mjs')
 
 const connectionString='postgresql://postgres@127.0.0.1/review_fixture'
 const hash=v=>createHash('sha256').update(core.canonicalValue(v)).digest('hex')
@@ -38,12 +40,25 @@ try{
   await query("INSERT INTO climbing.climb_heads VALUES($1,$2,1,$3,'UPSERT',$4)",[source,id,payload.revisionId,[sector]])
   const before=await snapshot()
   const scope=new Map(before.map(x=>[x.id,core.RecordStateSchema.parse(x.state)]))
-  const delivery=async()=>await query(gradeDeliverySQL,[source,[id]])
+  const delivery=async()=>(await query(route?routeGradeSQL:gradeDeliverySQL,[source,[id]])).map(
+    v=>route?{...v,capture:row.capture}:v)
   const [head]=await delivery()
   assert.deepEqual(gradeBinding(scope,id,1,source,p.original,head),p.edits[0].value.legacy)
   await query("UPDATE climbing.climb_heads SET operation='WITHDRAW' WHERE climb_id=$1",[id])
   assert.deepEqual(await delivery(),[])
   await query("UPDATE climbing.climb_heads SET operation='UPSERT' WHERE climb_id=$1",[id])
+  if(route&&process.env.CHECK_RESIDENT_PROJECTOR){
+    const project=doc=>JSON.parse(execFileSync(process.execPath,['/proof/project.mjs'],{
+      input:core.canonicalValue([[doc],before.map(r=>r.state),false,[],{[id]:head}])}))
+    const inspected=project({original:p.original,inspect:[{id,revision:1,inspectionId:randomUUID(),gradeSourceId:source}]})
+    assert.equal(inspected.readOnly,true)
+    assert.deepEqual(inspected.targets[0].legacy,p.edits[0].value.legacy)
+    const result=project(p).rows[0]
+    assert.equal(result.after,hash(clear))
+    assert.equal(result.ropedFacts.printedLabel,clear.record.printedLabel)
+    assert.deepEqual(result.ropedFacts.gradeReadings,clear.record.information.gradeReadings)
+    console.log('PASS read-only grade inspection, projector, label and readings readback')
+  }
   const packet=p
   write('/review/revision.json',core.canonicalValue(packet))
   write('/run/secrets/api-database-url',connectionString)

@@ -138,23 +138,77 @@ export const gradeDeliverySQL=`SELECT r.id,r.revision::integer head,d.payload_sh
  AND d.payload#>>'{sources,0,sha256}'=d.payload->>'sourceSha256'
  AND d.payload#>>'{sources,0,sourceDocumentId}'=d.payload->>'sourceDocumentId'`
 
+// Separate from the single-document problem and access witness. Bind every
+// document of a composite route delivery, including the original primary.
+export const routeGradeSQL=`SELECT r.id,r.revision::integer head,d.payload_sha256 delivery,
+ d.payload->>'sourceDocumentId' document,d.payload->>'sourceSha256' digest,d.source_id source,
+ d.payload->'sources' documents,
+ ARRAY(SELECT s.state#>>'{record,printedLabel}' FROM climbing.records s
+   WHERE s.id<>r.id AND s.state#>>'{record,parentId}'=r.state#>>'{record,parentId}'
+   AND s.state#>>'{record,kind}'='ROUTE' AND s.state#>>'{record,stage}'<>'ARCHIVED'
+   AND s.state#>>'{record,printedLabel}' IS NOT NULL LIMIT 4097) labels,
+ x.entry,EXISTS (
+   SELECT 1 FROM climbing.changes e JOIN climbing.mutations m
+    ON m.actor=e.actor AND m.mutation_id=e.mutation_id
+   CROSS JOIN LATERAL jsonb_array_elements(m.request#>'{p,plan,actions}') WITH ORDINALITY a(action,n)
+   WHERE e.record_id=r.id AND e.revision<=r.revision AND e.actor='service:rockingest' AND e.operation='EDIT'
+    AND m.request#>>'{grant,id}'=e.decision_id AND m.request#>>'{grant,kind}'='SERVICE'
+    AND m.request#>>'{grant,manifest}'=m.request_sha256
+    AND m.request#>>'{p,contract}'='rockingest.guide-revision.v1'
+    AND m.request#>>'{p,sourceId}'=h.source_id::text AND m.request#>>'{p,request}'=e.mutation_id::text AND m.response->'complete'='true'::jsonb
+    AND action->>'recordId'=r.id AND action->>'revision'=(e.revision-1)::text
+    AND m.request#>>ARRAY['p','edits',(n-1)::text,'field']='ropedFacts'
+    AND m.request#>>ARRAY['p','edits',(n-1)::text,'value','legacy','delivery']=d.payload_sha256
+    AND e.state->'contributions'=r.state->'contributions'
+ ) amended
+ FROM climbing.records r JOIN climbing.climb_heads h ON h.climb_id=r.id
+ JOIN climbing.climb_deliveries d USING (revision_id,source_id,climb_id)
+ CROSS JOIN LATERAL jsonb_array_elements(d.payload->'records') x(entry)
+ WHERE h.source_id=$1 AND r.id=ANY($2::text[]) AND h.operation='UPSERT'
+ AND r.state#>>'{record,visibility}'='PUBLIC' AND x.entry->>'id'=r.id
+ AND d.payload->>'contract'='rocksuite.source-contribution.v2' AND d.payload->>'operation'='UPSERT'
+ AND d.payload->>'revisionId'=h.revision_id::text AND d.payload->>'revision'=h.revision::text
+ AND d.payload->>'climbId'=r.id AND d.payload->>'sourceId'=h.source_id::text
+ AND d.payload->>'idempotencyKey'=d.idempotency_key::text
+ AND d.proof->>'contract'='rocksuite.climb-seal.v1' AND d.proof->>'payloadSha256'=d.payload_sha256
+ AND d.proof->>'idempotencyKey'=d.idempotency_key::text AND d.proof->>'assemblyId'=d.payload#>>'{assembly,id}'
+ AND d.proof->>'evidenceSha256' ~ '^[0-9a-f]{64}$' AND d.proof->>'dependencySha256' ~ '^[0-9a-f]{64}$'
+ AND d.proof->>'dependencySha256'=d.payload#>>'{assembly,dependencySha256}'
+ AND x.entry#>>'{fields,kind}'='ROUTE' AND jsonb_array_length(d.payload->'sources') BETWEEN 1 AND 64
+ AND d.payload#>>'{sources,0,sha256}'=d.payload->>'sourceSha256'
+ AND d.payload#>>'{sources,0,sourceDocumentId}'=d.payload->>'sourceDocumentId'`
+
 export function gradeBinding(graph,id,revision,sourceId,original,row){
-  const state=graph.get(id),r=available(state)
-  assert(r.id===id&&r.kind==='PROBLEM'&&r.revision===revision&&r.climb,'Stale or ineligible problem')
+  const state=graph.get(id),r=available(state),route=r.kind==='ROUTE'
+  assert(r.id===id&&(route||r.kind==='PROBLEM')&&r.revision===revision&&r.climb,'Stale or ineligible climb')
   assert(!state.createdByHuman&&!state.confirmations?.length&&!state.priorEditions?.length&&
     !state.beforeArchiveStage&&!state.routeHistory&&!state.producerMarks?.length&&
-    !['grade','information','sources'].some(k=>Object.hasOwn(state.corrections,k)),'Protected problem')
+    !['grade','information','sources'].some(k=>Object.hasOwn(state.corrections,k)),'Protected grade claim')
   const active=state.contributions.filter(c=>!c.withdrawn),claim=active[0]
   assert(active.length===1&&claim.key==='rocksuite:'+sourceId+':'+id&&!claim.unverified&&!claim.markedReview&&
-    !claim.assertedFields&&claim.claimIds.length,'Expected one active RockSuite problem')
+    !claim.assertedFields&&claim.claimIds.length,'Expected one active RockSuite climb')
   const source=claim.fields.sources[0]
-  assert(claim.fields.sources.length===1&&source.sourceId===sourceId&&source.kind==='file'&&
-    uuid(source.subjectId)&&source.guide?.trim()&&r.sources.length===1&&
-    digestValue(r.sources)===digestValue(claim.fields.sources),'Wrong problem source')
+  assert(claim.fields.sources.length===1&&source.sourceId===sourceId&&(source.kind==='file'||route&&source.kind==='web')&&
+    uuid(source.subjectId)&&(source.guide??(route?source.title:null))?.trim()&&r.sources.length===1&&
+    digestValue(r.sources)===digestValue(claim.fields.sources),'Wrong climb source')
   assert(row?.id===id&&row.head===revision&&row.source===sourceId&&hex(row.delivery)&&uuid(row.document)&&
-    hex(original)&&row.digest===original,'No current sealed delivery for this original')
+    hex(original)&&hex(row.digest),'No current sealed delivery for this source')
+  const web=route&&source.kind==='web'
+  if(route){
+    const docs=row.documents
+    assert(Array.isArray(docs)&&docs.length&&docs.every(d=>uuid(d.sourceDocumentId)&&hex(d.sha256))&&
+      docs[0].sha256===row.digest&&docs[0].sourceDocumentId===row.document&&
+      new Set(docs.map(d=>d.sourceDocumentId)).size===docs.length,'Unresolved route documents')
+  }
+  if(web){
+    const cited=new URL(source.url),capture=new URL(row.capture)
+    const host=u=>u.hostname.replace(/^www[.]/,'')
+    assert([cited,capture].every(u=>u.protocol==='https:'&&!u.username&&!u.password&&!u.port&&!u.search&&!u.hash)&&
+      host(cited)===host(capture)&&(cited.pathname==='/'||cited.pathname===capture.pathname),
+      'Capture outside the sealed publisher or page')
+  }else assert.equal(row.digest,original,'Wrong sealed document')
   const x=row.entry
-  assert(x.id===id&&x.fields.kind==='PROBLEM'&&!x.unverified&&!x.assertedFields&&x.evidenceIds.length&&
+  assert(x.id===id&&x.fields.kind===r.kind&&!x.unverified&&!x.assertedFields&&x.evidenceIds.length&&
     x.publicationDate===claim.publicationDate&&x.fields.climb.sectorId===r.climb.sectorId&&
     digestValue(x.evidenceIds)===digestValue(claim.claimIds.slice(0,x.evidenceIds.length)),'Unbound source claim')
   if(claim.revision===x.revision){
@@ -164,6 +218,7 @@ export function gradeBinding(graph,id,revision,sourceId,original,row){
     // Only a prior signed decision on this very delivery can extend the claim.
     const stable=({grade,information,...fields})=>{
       const {schemaVersion,gradeReadings,...rest}=information??{}
+      if(route)delete fields.printedLabel
       return digestValue([fields,rest])
     }
     assert(row.amended===true&&claim.revision>x.revision&&stable(x.fields)===stable(claim.fields)&&
@@ -172,15 +227,15 @@ export function gradeBinding(graph,id,revision,sourceId,original,row){
   const {rockId,sectorId,areaId,regionId,ownership}=r.climb
   const lineage=[]
   let parent=r.parentId
-  for(const [key,kind] of [...(rockId?[[rockId,'BOULDER']]:[]),[sectorId,'SECTOR'],[areaId,'AREA'],[regionId,'REGION']]){
+  for(const [key,kind] of [...(rockId?[[rockId,route?'CLIFF':'BOULDER']]:[]),[sectorId,'SECTOR'],[areaId,'AREA'],[regionId,'REGION']]){
     const v=available(graph.get(key))
-    assert(v.id===key&&key===parent&&v.kind===kind,'Unverified problem ancestry')
+    assert(v.id===key&&key===parent&&v.kind===kind,'Unverified climb ancestry')
     lineage.push([key,v.revision])
     parent=v.parentId
   }
-  assert(ownership===(rockId?'ROCK':'SECTOR'),'Unverified problem placement')
+  assert(ownership===(rockId?'ROCK':'SECTOR'),'Unverified climb placement')
   return {subjectId:source.subjectId,document:row.document,delivery:row.delivery,claimRevision:claim.revision,
-    ancestry:digestValue(lineage)}
+    ancestry:digestValue(lineage),...(route?{documents:row.documents,original,...(web?{capture:row.capture}:{})}:{})}
 }
 
 
@@ -201,26 +256,56 @@ function climbFacts(graph,p,a,item,core,histories){
   assert(!state.createdByHuman&&!state.confirmations?.length,'Human record or confirmed readings')
   const active=state.contributions.filter(c=>!c.withdrawn)
   const claim=active[0]
-  const legacy=problem&&Object.hasOwn(item.value,'legacy')
+  const legacy=Object.hasOwn(item.value,'legacy')
   if(legacy){
-    const binding=gradeBinding(graph,r.id,a.revision,p.sourceId,p.original,histories.get(r.id))
+    const row=histories.get(r.id)
+    const binding=gradeBinding(graph,r.id,a.revision,p.sourceId,p.original,
+      problem?row:{...row,capture:item.value.legacy?.capture})
     assert.deepEqual(item.value.legacy,binding,'Stale legacy binding. Refresh inspection')
     assert(a.decision==='correct'&&![p.original,binding.delivery,binding.ancestry].includes(item.assessment)&&
       !claim.claimIds.includes(item.assessment),'Supply a fresh independent grade assessment')
   }else assert(active.length===1&&claim.key==='guide_index:'+r.id&&!claim.unverified&&!claim.markedReview&&
     !state.priorEditions?.length,'Expected one active guide index contribution')
-  const cited=s=>s.guide===p.guide&&s.sourceId===p.sourceId
+  const cited=s=>(s.guide??(legacy&&!problem?s.title:null))===p.guide&&s.sourceId===p.sourceId
   assert(claim.fields.sources.length===1&&cited(claim.fields.sources[0])&&r.sources.some(cited),'Wrong guide source')
   const {value,assessment}=item
   assert.deepEqual(item,{field:item.field,value,assessment,finding:a.finding})
   assert(hex(assessment)&&a.finding===sha(JSON.stringify(sorted([assessment,value]))),'Wrong assessment digest')
-  const allowed=problem?['grade','gradeReadings','legacy']:['grade','roped','gradeReadings','classifications','sequence']
+  const allowed=problem?['grade','gradeReadings','legacy']:legacy?
+    ['grade','gradeReadings','legacy','printedLabel','witnesses']:['grade','roped','gradeReadings','classifications','sequence']
   assert(value&&Object.keys(value).every(k=>allowed.includes(k)),'Unsupported climb field')
   if(problem)assert(value.gradeReadings?.length,'Cite at least one problem grade reading')
   if(Object.hasOwn(value,'grade')||Object.hasOwn(value,'gradeReadings')){
     assert(!['grade','information','sources'].some(k=>Object.hasOwn(state.corrections,k)),'Protected grade, information or source')
   }
   const f=claim.fields,patch={}
+  if(legacy&&!problem){
+    const label=Object.hasOwn(value,'printedLabel')
+    assert(label||value.gradeReadings?.length,'Supply a printed mark or source observations')
+    assert(!Object.hasOwn(value,'grade')||value.gradeReadings?.length,'Baseline changes require readings')
+    if(label){
+      const mark=value.printedLabel,labels=histories.get(r.id).labels
+      assert(r.printedLabel==null&&f.printedLabel==null&&!Object.hasOwn(state.corrections,'printedLabel')&&
+        !r.verification?.unverified.some(m=>m.field==='printedLabel'),'Existing or protected printed mark')
+      assert(typeof mark==='string'&&mark.trim()===mark&&mark.length>0&&mark.length<=24&&
+        !/[\p{Cc}\p{Zl}\p{Zp}]/u.test(mark),'Invalid printed mark')
+      assert(labels.length<=4096&&!labels.some(l=>normalize(l)===normalize(mark))&&
+        !p.edits.some((e,i)=>e!==item&&e.value.printedLabel&&
+          graph.get(p.plan.actions[i].recordId)?.record.parentId===r.parentId&&
+          normalize(e.value.printedLabel)===normalize(mark)),'Conflicting printed mark')
+      patch.printedLabel=mark
+    }
+    if(value.legacy.capture){
+      const keys=[...(label?['printedLabel']:[]),...(value.gradeReadings??[]).map(row=>'reading:'+row.id)]
+      assert(Array.isArray(value.witnesses)&&value.witnesses.length===keys.length,'One archive locator per decision')
+      for(const [i,w] of value.witnesses.entries()){
+        assert.deepEqual(w,{key:keys[i],path:w.path,sha256:w.sha256})
+        assert(hex(w.sha256)&&Array.isArray(w.path)&&w.path.length>=2&&w.path.length<=8&&
+          ['tables','galleries','prose','headings'].includes(w.path[0])&&w.path.slice(1).every(k=>
+            (Number.isSafeInteger(k)&&k>=0)||['pages','title','description','headers'].includes(k)),'Invalid archive locator')
+      }
+    }else assert(!Object.hasOwn(value,'witnesses'),'Web witnesses require an archived page')
+  }
   if(Object.hasOwn(value,'grade'))patch.grade=value.grade
   if(Object.hasOwn(value,'roped'))patch.roped=value.roped
   for(const key of ['gradeReadings','classifications'])if(Object.hasOwn(value,key)){
@@ -272,6 +357,7 @@ function climbFacts(graph,p,a,item,core,histories){
   const next=core.contribute(legacy&&state.hierarchyBasis===basis(claim)?
     {...state,hierarchyBasis:basis(revised)}:state,revised)
   assert.deepEqual(next.contributions.at(-1),revised,'Source projection changed the input')
+  if(legacy)assert.deepEqual(next.contributions.slice(0,-1),state.contributions.filter(c=>c!==claim))
   assert.deepEqual(next.corrections,state.corrections)
   assert.deepEqual(next.ratingAuthority,state.ratingAuthority)
   const expected={...r,revision:r.revision+1,...patch}
@@ -2721,10 +2807,11 @@ async function run(){
         histories.get(row.record_id).push(row)
       }
     }
-    if(p.edits.some(e=>e.field==='boulderGrades'&&Object.hasOwn(e.value,'legacy'))){
-      assert(p.plan.subject==='climbing'&&p.edits.every(e=>e.field==='boulderGrades'&&e.value.legacy),
+    if(p.edits.some(e=>['boulderGrades','ropedFacts'].includes(e.field)&&Object.hasOwn(e.value,'legacy'))){
+      const field=p.edits[0].field
+      assert(p.plan.subject==='climbing'&&p.edits.every(e=>e.field===field&&e.value.legacy),
         'Use a dedicated legacy grade packet')
-      for(const row of (await query(gradeDeliverySQL,[p.sourceId,ids])).rows){
+      for(const row of (await query(field==='ropedFacts'?routeGradeSQL:gradeDeliverySQL,[p.sourceId,ids])).rows){
         assert(!histories.has(row.id),'Ambiguous grade delivery')
         histories.set(row.id,row)
       }

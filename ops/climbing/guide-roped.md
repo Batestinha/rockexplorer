@@ -58,3 +58,28 @@ For a decision use one dedicated signed AMEND packet, subject climbing, decision
 Use a fresh assessment digest of the independently reviewed source evidence for each target, including locator and identity comparison. The normal finding covers the complete [assessment,value] including legacy. Omit grade to keep the current baseline, use null to clear it or supply {system,value} for owner normalization. No reading text is converted. Retaining the baseline preserves any earlier normalization. Check rows[].boulderGrades in preview including previousReadings, gradeReadings, previousBaseline, baseline, displayed and legacy.
 
 The owner checks the same sealed source and active claim under lock. A prior signed grade amendment on that delivery may be extended after fresh inspection. Other changed claims, stale ancestry, holds, drafts, protected corrections or uncertain evidence block the transaction. Record and contribution revisions advance. Original deliveries remain immutable. A future producer change must advance beyond the current contribution revision. Review the projected facts before publication. Use rock receipt on uncertainty and refresh inspection after any revision change.
+
+## Legacy route grade and mark decisions
+
+Use a dedicated inspection as above with 1–32 active ROUTE identities from one source. Use the actual sourceId from each current owner citation. For web evidence the original is the SHA256 of the authorized archived page JSON. For a file it must equal the sealed primary document SHA256. Use a fresh inspectionId for each route. Do not mix problems and routes.
+
+Read the eligible flag and reason. Copy each returned legacy object unchanged. It binds the source subject, claim revision, current sealed delivery, primary document, all delivery documents, current ancestry and reviewed original. On web captures it includes the exact registered capture URL. The delivery documents and the independent capture are separate evidence. A publisher root or a name alone does not establish a match. Review the exact archived entry, source subject and stable route ID before making a decision.
+
+Use one AMEND packet with subject climbing, decision correct and field ropedFacts per action. Use guide from the matching source, or its title when guide is null. Keep sourceId, sectorId and all target revisions exact. The envelope is {"packets":[packet],"staged":[]}. Use fresh request and scope UUIDs, the mounted importer SHA256, and the usual job and comparison digests. The following is structural notation.
+
+```js
+value = {legacy, printedLabel, gradeReadings, witnesses}
+reading = {id, kind, text, sourceId, evidenceIds:[assessment]}
+edit = {field:"ropedFacts", assessment, value, finding:hash([assessment,value])}
+action = {recordId, revision, decision:"correct", finding:edit.finding}
+plan = {job, comparison, subject:"climbing", sectorId, actions}
+review = hash(plan)
+```
+
+- Supply printedLabel only to fill an absent mark. A mark-only decision omits grade and gradeReadings. A reading-only decision omits printedLabel. A digital ordinal is never a mark witness.
+- Provide separate stable reading ids for separate observations. Use TABLE, PHOTO_CAPTION, SCHEMATIC or HIGHLIGHT as explicitly reviewed. Preserve the exact expression and include any desired public attribution in text. The current viewer renders each reading's text and has no separate HIGHLIGHT badge. Omitted readings remain intact.
+- Omit grade to keep the current baseline. Only with readings, set grade to null or an explicit owner grade object {system,value} to clear or normalize the source baseline. Votes retain authority. Protection, route structure, digital numbering, photos and other corrections stay unchanged.
+- For web evidence include one witness per supplied mark and reading. Put the mark first when present, then each reading in array order. For a file omit witnesses. Each web witness has {key,path,sha256}. Use key "printedLabel" or "reading:"+reading.id. Path is an array of literal keys and zero-based indexes into the archived JSON. Examples include ["tables",t,"pages",p,r,c], ["prose",i] and ["galleries",g,n,"description"]. Supply the SHA256 of the full selected string's exact UTF-8 bytes without JSON quoting, trimming or added newline. The signer rechecks the authorized page, index, locator and digest. Supply one fresh independent assessment digest per target, binding identity and each interpretation.
+- For observations on another page use a separate reviewed packet after fresh inspection. Keep separate ids to preserve both readings. Never resubmit an uncertain publication.
+
+Run rock preview first. Check each projected ropedFacts for previousLabel, printedLabel, witnesses, previousReadings, gradeReadings, previousBaseline, baseline, displayed and status. Recheck ancestry and source evidence on any stale result. Only after independent review use rock publish with the identical body. Inspect rock receipt DELIVERY_SHA256, rock record for the exact route and its parent, and both Explorer widths. Compare the digital legend separately.
