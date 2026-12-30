@@ -94,6 +94,60 @@ class Workflow(unittest.TestCase):
         for row in [group,*group['companions']]:
             self.assertTrue((self.state/row['key']/'verified.json').exists())
 
+    def test_owner_refusal_only_defers_the_declined_photos(self):
+        jobs=self.publication_jobs()
+        group=w.publication_group(self.db,jobs[0],set())
+        blocked={group['photo'],group['companions'][1]['photo']}
+        expected=[row['photo'] for row in group['companions'] if row['photo'] not in blocked]
+        passes=[]
+        def invoke(role,**data):
+            action=data.get('action')
+            if action=='preview' and data['source']['photo'] in blocked:
+                raise RuntimeError('owner: Error: Record unavailable')
+            if 'batch' in data:
+                passes.append(action)
+                self.assertEqual([p['source']['photo'] for p in data['batch']],expected)
+                if action=='verify':
+                    return [dict(version=photo) for photo in expected]
+                if action=='apply':
+                    self.committed=True
+                return [dict(seal='same') for _ in expected]
+            return self.invoke(role,**data)
+        with patch.object(w,'invoke',invoke):
+            w.process(self.db,group,False)
+        self.assertEqual(passes,['rehearse','apply','verify'])
+        self.assertEqual(w.summary(self.db)['counts'],{'verified':2,'ready':2,'waiting-owner':2})
+        for row in self.db.execute("select * from job where stage='waiting-owner'"):
+            self.assertIn(row['photo'],blocked)
+            self.assertFalse((self.state/row['key']/'commit.json').exists())
+
+    def test_all_declined_skips_rehearsal_and_verification(self):
+        group=w.publication_group(self.db,self.publication_jobs()[0],set())
+        def invoke(role,**data):
+            if data.get('action')=='preview':
+                raise RuntimeError('owner: Error: Record unavailable')
+            return self.invoke(role,**data)
+        with patch.object(w,'invoke',invoke):
+            w.process(self.db,group,False)
+        self.assertEqual(w.summary(self.db)['counts'],{'waiting-owner':4,'ready':2})
+        self.assertFalse({'rehearse','apply','verify'}.intersection(self.actions))
+
+    def test_declined_group_still_verifies_prior_commit_without_replay(self):
+        group=w.publication_group(self.db,self.publication_jobs()[0],set())
+        committed=group['companions'][1]
+        def invoke(role,**data):
+            if data.get('action')=='lookup':
+                return dict(committed=data['source']['photo']==committed['photo'])
+            if data.get('action')=='preview':
+                raise RuntimeError('owner: Error: Record unavailable')
+            return self.invoke(role,**data)
+        with patch.object(w,'invoke',invoke):
+            w.process(self.db,group,False)
+        self.assertEqual(self.actions.count('verify'),1)
+        self.assertNotIn('apply',self.actions)
+        self.assertTrue((self.state/committed['key']/'verified.json').exists())
+        self.assertEqual(w.summary(self.db)['counts'],{'waiting-owner':3,'verified':1,'ready':2})
+
     def test_lost_batch_ack_never_reapplies_the_primary(self):
         jobs=self.publication_jobs()
         group=w.publication_group(self.db,jobs[0],set())

@@ -544,6 +544,11 @@ def owner_pass(action,packets):
     return results
 
 
+def owner_refusal(error):
+    return str(error).startswith(('owner: Error: Record unavailable','owner: Error: inactive formation','owner: Error: protected ',
+                                  'owner: Error: stale ','owner: Error: source already published'))
+
+
 def publish(db,job,source,root):
     group=[(job,source,root)]
     for peer in dict(job).get('companions',()):
@@ -557,21 +562,40 @@ def publish(db,job,source,root):
     if todo:
         with release_lock():
             ensure_runtimes(busy=True)
-            pending=[packets[i] for i in todo]
+            accepted=[]
             previews=[]
-            for i,packet in zip(todo,pending):
-                preview=invoke('owner',action='preview',**packet)
-                write(group[i][2]/'preview.json',preview)
+            for i in todo:
+                record,_,path=group[i]
+                packet=packets[i]
+                try:
+                    preview=invoke('owner',action='preview',**packet)
+                except RuntimeError as error:
+                    if not owner_refusal(error):
+                        raise
+                    # A preview belongs to just one photo. Keep its refusal
+                    # durable even if a later commit or readback must retry.
+                    advance(db,record['key'],'waiting-owner',str(error).splitlines()[0],3600)
+                    print(record['key'],'waiting-owner',flush=True)
+                    continue
+                write(path/'preview.json',preview)
                 packet['expected']=preview['seal']
+                accepted.append(i)
                 previews.append(preview)
-            if owner_pass('rehearse',pending)!=previews:
+            pending=[packets[i] for i in accepted]
+            if pending and owner_pass('rehearse',pending)!=previews:
                 raise ValueError('rehearsal mismatch')
-            for i,preview in zip(todo,previews):
+            for i,preview in zip(accepted,previews):
                 write(group[i][2]/'rehearsal.json',preview)
-            if owner_pass('apply',pending)!=previews:
+            if pending and owner_pass('apply',pending)!=previews:
                 raise ValueError('commit mismatch')
-        for i in todo:
+        for i in accepted:
             receipts[i]=invoke('owner',action='lookup',**packets[i])
+        included=[i for i in range(len(group)) if i not in todo or i in accepted]
+        if not included:
+            return
+        group=[group[i] for i in included]
+        packets=[packets[i] for i in included]
+        receipts=[receipts[i] for i in included]
     for (record,_,path),receipt in zip(group,receipts):
         if not receipt['committed']:
             raise ValueError('publication has no owner receipt')
@@ -643,6 +667,11 @@ def process(db,job,private):
                 except Exception as error:
                     if not dict(job).get('companions'):
                         raise
+                    if db.execute('select stage from job where key=?',(key,)).fetchone()[0]=='waiting-owner':
+                        # Other claims retain their stages. The next pass
+                        # looks up their receipts before retrying any write.
+                        print('retry peers',key,str(error)[:160],flush=True)
+                        return
                     # A declined or stale peer must never stall an unrelated
                     # drawing. Recheck durable receipts even after a lost ACK.
                     print('retry separately',key,str(error)[:160],flush=True)
@@ -657,8 +686,7 @@ def process(db,job,private):
         with db:
             db.execute('update job set attempts=attempts+1 where key=?',(key,))
         delay=min(86400,120*2**min(10,job['attempts']))
-        if str(error).startswith(('owner: Error: Record unavailable','owner: Error: inactive formation','owner: Error: protected ',
-                                  'owner: Error: stale ','owner: Error: source already published')):
+        if owner_refusal(error):
             # An authority change must be observed before this can be used.
             advance(db,key,'waiting-owner',str(error).splitlines()[0],3600)
             return
