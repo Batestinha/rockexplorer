@@ -105,7 +105,7 @@ interface Facts {
   matches?: number
   childFacts?: Record<string, ChildFacts>
   accessPlaces?: Array<{ id: string; kind: string; name: string }>
-  accessNotices?: Array<{ placeId: string; placeName: string; text: string; unverified?: boolean }>
+  accessNotices?: Array<{ placeId: string; placeName: string; placeKind?: string; text: string; unverified?: boolean; rule?: Observation; guide?: string }>
   connectorRanges?: unknown[]
   protectionStyle?: string
   climb?: { locationHint?: { description?: string; evidenceIds?: string[]; inheritedFrom?: {id:string;kind:string} }; rockId?: string; sectorId?:string; drawings?: Array<{ photoSha256: string; points: Array<{ x: number; y: number }> }> }
@@ -154,7 +154,7 @@ export interface Item extends Entry {
   media: Media[]
   provenance?: { documents?: Array<{ title: string; url?: string; edition?: string }> }
   view?: {
-    record?: { sources?:Array<{sourceId:string;subjectId?:string;guide?:string;title?:string}>; visibility?:string; review?:string; printedLabel?: string; spatial?: { precision?: string; point?: Shape; footprint?: Shape } }
+    record?: { information?: Facts['information']; sources?:Array<{sourceId:string;subjectId?:string;guide?:string;title?:string}>; visibility?:string; review?:string; printedLabel?: string; spatial?: { precision?: string; point?: Shape; footprint?: Shape } }
     children: Entry[]
     media?: Array<{ id: string; sha256?: string; problemIds?: string[]; documentaryPhoto?: unknown }>
     access: Entry[]

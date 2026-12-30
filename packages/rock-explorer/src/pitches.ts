@@ -43,9 +43,15 @@ export function inheritedAccessAllowed(item:Item, sector: Item, id:string) {
   return publicPlace(sector,id,'SECTOR') && walkingAllowed([item,sector])
 }
 
+// A saved detail can carry the full owner record without the convenience projection.
+// An explicitly empty list is authoritative, even on an older device.
+export function accessRules(place:Item){
+  return place.details.information?.accessRules ?? place.view?.record?.information?.accessRules ?? []
+}
+
 export function walkingAllowed(places:Item[]){
-  return places.every(row=>!row.details.information?.accessRules?.some(rule=>rule.kind==='CLOSURE'||rule.id==='rockingest:withheld') &&
-    !row.details.accessNotices?.some(n=>/\b(closed|closure|nesting|prohibit\w*|forbidden|nidifica\w*|interdi\w*|proibi\w*|encerrad\w*)/iu.test(n.text)))
+  return places.every(row=>!accessRules(row).some(rule=>rule.kind==='CLOSURE'||rule.id==='rockingest:withheld') &&
+    !row.details.accessNotices?.some(n=>n.rule ? n.rule.kind==='CLOSURE'||n.rule.id==='rockingest:withheld' : /\b(closed|closure|nesting|prohibit\w*|forbidden|nidifica\w*|interdi\w*|proibi\w*|encerrad\w*)/iu.test(n.text)))
 }
 
 // Only physical ownership can transmit a formation's conditions. An adjacent

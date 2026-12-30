@@ -37,3 +37,22 @@ describe('getting there',()=>{
     expect(index.snapshot({within:'north'}).items.find(i=>i.id==='north')!.details).toHaveProperty('accessNotices');
   });
 });
+
+it('projects typed practices independently of permission, scope and navigation in detail and offline',()=>{
+  const practice={kind:'SITE_PRACTICE' as const,id:'practice',text:'Notice',mandatory:true,sourceId:'guide',
+    validFrom:'2026-01-02',validUntil:'2030-10-12',sourceDate:'Edition',evidenceIds:['witness']}
+  const permission={...practice,id:'permit',kind:'PERMISSION' as const}
+  const advice={...practice,id:'advice',mandatory:false}
+  const navigation=['directions','withheld'].map(id=>({...practice,id:'rockingest:'+id,text:id}))
+  const area=record('a','AREA',null,{sources:[{sourceId:'guide',subjectId:'a',guide:'Book'}],
+    information:{schemaVersion:1,accessRules:[permission,practice,...navigation]}})
+  const sector=record('s','SECTOR','a',{information:{schemaVersion:1,accessRules:[advice]}})
+  const parent=record('wall','CLIFF','s')
+  const view=new ClimbingExplorerIndex([area,sector,parent].map(record=>({record,updatedAt:'2026-12-24T00:00:00.000Z'})),new Map(),'2')
+  for(const row of [view.item('wall'),view.snapshot({within:'s'}).items.find(i=>i.id==='wall')]){
+    expect(ClimbingExplorerItemSchema.parse(row).details.accessNotices).toMatchObject([
+      {placeId:'s',rule:advice},{placeId:'a',rule:permission,guide:'Book'},{placeId:'a',rule:practice,guide:'Book'}])
+  }
+  expect(view.item('a')!.details.accessNotices).toHaveLength(2)
+  expect(view.page({}).items.every(i=>!i.details.accessNotices)).toBe(true)
+})

@@ -1,4 +1,4 @@
-import {walkingAllowed,publicPlace,formationRef} from './pitches'
+import {accessRules as rules,walkingAllowed,publicPlace,formationRef} from './pitches'
 import {ObjectIcon} from '@topomare/rockexplorer/ObjectIcon'
 import { useState } from 'react'
 import { Alert, Button, Tag } from '@topomare/ui'
@@ -102,7 +102,6 @@ export function useAccessScope(ctx:Context,item:Item){
 }
 
 type Scoped={ctx:Context;item:Item;scope:ReturnType<typeof useAccessScope>}
-const rules=(place:Item)=>place.details.information?.accessRules??[]
 const navigation=(place:Item)=>rules(place).find(r=>r.kind==='SITE_PRACTICE'&&r.id==='rockingest:directions')
 function directions(place:Item){
   const nav=navigation(place)
@@ -136,21 +135,52 @@ function ruleLabel(t:Translate,r:Observation){
 
 export function Restrictions({ ctx, item, scope }: Scoped) {
   const { t } = ctx
-  const structured=scope.places.flatMap(place=>rules(place)
-    .filter(r=>r.kind!=='SITE_PRACTICE'||r.id!=='rockingest:directions').map(rule=>{
+  type Attribution={name:string;kind:string;guide?:string|undefined;unverified?:boolean|undefined}
+  type Row={rule:Observation;owners:Attribution[]}
+  const general:Row[]=[], withheld:Row[]=[]
+  function add(rule:Observation,owner:Attribution){
+    if(rule.kind==='SITE_PRACTICE'&&rule.id==='rockingest:directions')return
+    if(rule.kind==='SITE_PRACTICE'&&rule.id==='rockingest:withheld'){
+      // Combine only identical withholding notices. Each scope keeps its own source and mark.
+      const same=withheld.find(row=>row.rule.text===rule.text&&row.rule.reason===rule.reason&&
+        row.rule.mandatory===rule.mandatory&&row.rule.sourceDate===rule.sourceDate&&
+        row.rule.observedAt===rule.observedAt&&row.rule.validFrom===rule.validFrom&&
+        row.rule.validUntil===rule.validUntil&&row.rule.recurrence?.start===rule.recurrence?.start&&
+        row.rule.recurrence?.end===rule.recurrence?.end)
+      if(same)same.owners.push(owner)
+      else withheld.push({rule,owners:[owner]})
+    }else general.push({rule,owners:[owner]})
+  }
+  for(const place of scope.places){
+    for(const rule of rules(place)){
       const source=place.view?.record?.sources?.find(s=>s.sourceId===rule.sourceId)
-      return {place,rule,guide:source?.guide??source?.title}
-    }))
-  const notices = item.details.accessNotices ?? accessText(item.description).notices.map(text => ({ placeId: item.id, placeName: item.name, text, unverified: marked(item, 'description') }))
-  const other=notices.filter(n=>!structured.some(({place,rule})=>place.id===n.placeId&&rule.text===n.text))
-  if (!other.length&&!structured.length) return null
-  return <Alert tone="warning" title={t('Restrictions','Restrições')} detail={<>
-    {structured.map(({place,rule,guide},i)=><p key={'rule'+i}>
-      <strong>{label(t,place.kind)} · {place.name} · {ruleLabel(t,rule)}</strong><br/>
-      {rule.text}{rule.reason && rule.reason!==rule.text && ' · '+rule.reason}
-      {marked(place,'information','accessRules') && <Mark t={t}/>}{guide&&<><br/><small>{guide}</small></>}</p>)}
-    {other.map((notice, i) => <p key={i}>{notice.placeId !== item.id && <strong>{notice.placeName}: </strong>}{notice.text}{notice.unverified && <Mark t={t} />}</p>)}
-  </>} />
+      add(rule,{name:place.name,kind:place.kind,guide:source?.guide??source?.title,
+        unverified:marked(place,'information','accessRules')})
+    }
+  }
+  const notices:NonNullable<Item['details']['accessNotices']> = item.details.accessNotices ??
+    accessText(item.description).notices.map(text => ({ placeId:item.id,placeName:item.name,text,unverified:!!marked(item,'description') }))
+  const other=notices.filter(n=>{
+    const place=scope.places.find(p=>p.id===n.placeId)
+    if(n.rule&&n.placeKind){
+      // A loaded scope supersedes its snapshot, including removals and changed wording.
+      if(!place)add(n.rule,{name:n.placeName,kind:n.placeKind,guide:n.guide,unverified:n.unverified})
+      return false
+    }
+    return !place||!rules(place).some(rule=>rule.text===n.text)
+  })
+  const render=({rule,owners}:Row,i:number)=><p key={'rule'+i} style={{overflowWrap:'anywhere'}}>
+    <strong>{owners.map((o,j)=><span key={j}>{j>0&&' / '}{label(t,o.kind)} · {o.name}
+      {owners.length>1&&o.guide&&' · '+o.guide}{o.unverified&&<Mark t={t}/>}</span>)} · {ruleLabel(t,rule)}</strong><br/>
+    {rule.text}{rule.reason && rule.reason!==rule.text && ' · '+rule.reason}
+    {owners.length===1&&owners[0]?.guide&&<><br/><small>{owners[0].guide}</small></>}</p>
+  return <>
+    {!!(general.length||other.length)&&<Alert tone="warning" title={t('Restrictions','Restrições')} detail={<>
+      {general.map(render)}
+      {other.map((notice, i) => <p key={i}>{notice.placeId !== item.id && <strong>{notice.placeName}: </strong>}{notice.text}{notice.unverified && <Mark t={t} />}</p>)}
+    </>} />}
+    {!!withheld.length&&<Alert tone="warning" title={t('Navigation notice','Aviso de orientação')} detail={withheld.map(render)}/>}
+  </>
 }
 
 function placesOf(item: Item): Place[] {

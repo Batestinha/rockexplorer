@@ -165,7 +165,9 @@ function childDetails(child:ClimbingRecord){
 /** Where a record's access leads: the places its parkings and approaches serve, by name. */
 export type AccessPlace={id:string;kind:string;name:string};
 /** A restriction in its source's words, with the place it was stated for. */
-export type AccessNotice={placeId:string;placeKind:string;placeName:string;text:string;unverified?:true};
+type AccessRule=NonNullable<NonNullable<ClimbingRecord['information']>['accessRules']>[number];
+export type AccessNotice={placeId:string;placeKind:string;placeName:string;text:string;unverified?:true;
+  rule?:AccessRule;guide?:string};
 /** Details only a record's own page shows; list and map pages leave them out. */
 const PAGE_ONLY_DETAILS=['accessPlaces','accessNotices','childFacts','guideLayers','historicalRoutes'] as const;
 const nodeOf=({id,kind,name}:ClimbingExplorerItem)=>({id,kind,name});
@@ -303,12 +305,28 @@ export class ClimbingExplorerIndex{
     };
     add(r.id);add(r.climb?.sectorId);add(r.sectorId);r.sectorIds.forEach(add);
     for(const place of places.values()){
-      const rules=(place.information?.accessRules??[]).filter(rule=>rule.kind!=='SITE_PRACTICE').map(rule=>rule.text);
-      const name=pathLabel(place).name;
-      const push=(text:string,unverified:boolean)=>{if(!notices.some(n=>n.text===text))
-        notices.push({placeId:place.id,placeKind:place.kind,placeName:name,text,...(unverified?{unverified:true as const}:{})});};
-      rules.forEach(text=>push(text,Boolean(fieldVerification(place,'information','accessRules'))));
-      accessText(place.description).notices.forEach(text=>push(text,Boolean(fieldVerification(place,'description'))));
+      const scope={placeId:place.id,placeKind:place.kind,placeName:pathLabel(place).name};
+      const seen=new Set<string>();
+      // Detail and offline snapshots may be read without their parent records.
+      // Preserve each applicable rule independently, even when its wording matches another.
+      for(const rule of place.information?.accessRules??[]){
+        seen.add(rule.text);
+        if(rule.kind==='SITE_PRACTICE'&&(rule.id==='rockingest:directions'||rule.id==='rockingest:withheld'))continue;
+        const unverified=Boolean(fieldVerification(place,'information','accessRules'));
+        if(place.id!==r.id&&(place.stage==='ARCHIVED'||place.stage==='BUSTED'||place.obsolete||
+          place.visibility!=='PUBLIC'||place.review==='PENDING'||place.review==='MARKED_PENDING')){
+          // Keep the existing legal warning without expanding a restricted parent's projection.
+          if(rule.kind!=='SITE_PRACTICE')notices.push({...scope,text:rule.text,...(unverified?{unverified:true as const}:{})});
+          continue;
+        }
+        const source=place.sources.find(s=>s.sourceId===rule.sourceId),guide=source?.guide??source?.title;
+        notices.push({...scope,text:rule.text,rule,...(guide?{guide}:{}),
+          ...(unverified?{unverified:true as const}:{})});
+      }
+      for(const text of accessText(place.description).notices){
+        if(!seen.has(text))notices.push({...scope,text,...(fieldVerification(place,'description')?{unverified:true as const}:{})});
+        seen.add(text);
+      }
     }
     return notices;
   }
