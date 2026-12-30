@@ -30,12 +30,15 @@ try{
   for(const name of readdirSync('/schema').filter(n=>/^\d+_.*\.sql$/.test(n)).sort())
     await query(readFileSync('/schema/'+name,'utf8'))
   await query('UPDATE climbing.contract_activation SET active=true WHERE version=2')
+  // A holder references the sibling whose parent is that holder. Commit the fixture as one graph.
+  if(panel)await query('BEGIN')
   for(const [key,state] of graph){
     await query('INSERT INTO climbing.records(id,revision,state) VALUES($1,$2,$3)',[key,state.record.revision,state])
     if(doc&&key===id){await seed(query,actor);continue}
     await query("INSERT INTO climbing.changes(record_id,revision,state,operation,actor,decision_id,mutation_id) VALUES($1,$2,$3,'CREATE',$4,$5,$6)",
       [key,state.record.revision,state,actor,randomUUID(),randomUUID()])
   }
+  if(panel)await query('COMMIT')
   const before=await snapshot()
   const packet=p
   write('/review/revision.json',core.canonicalValue(packet))
@@ -67,7 +70,7 @@ try{
   const after=await snapshot()
   if(panel){
     assert.deepEqual(after,before.map(row=>changes.has(row.id)?
-      {id:row.id,state:changes.get(row.id),revision:row.revision+1}:row))
+      {id:row.id,state:changes.get(row.id),revision:String(BigInt(row.revision)+1n)}:row))
     const events=await query('SELECT record_id,state FROM climbing.changes WHERE mutation_id=$1 ORDER BY record_id',[p.request])
     assert.deepEqual(events,after.filter(row=>changes.has(row.id)).map(row=>({record_id:row.id,state:row.state})))
     assert.equal((await query('SELECT 1 FROM climbing.mutations WHERE mutation_id=$1',[p.request])).length,1)
