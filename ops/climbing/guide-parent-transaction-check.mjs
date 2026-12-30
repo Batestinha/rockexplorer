@@ -8,7 +8,10 @@ import {promisify} from 'node:util'
 import assert from 'node:assert/strict'
 import pg from 'pg'
 import * as core from '../dist/climbing/record-state.js'
-import {graph,id,p,grant,created} from './guide-parent-check.mjs'
+const access=process.argv[2]==='access'
+const {graph,id,p,grant,created}=access
+  ? await import('./guide-access-check.mjs')
+  : await import('./guide-parent-check.mjs')
 const connectionString='postgresql://postgres@127.0.0.1/review_fixture'
 const hash=v=>createHash('sha256').update(core.canonicalValue(v)).digest('hex')
 const db=new pg.Client({connectionString})
@@ -58,7 +61,7 @@ try{
   assert.deepEqual(after.filter(x=>x.id!==id),before.filter(x=>x.id!==id))
   const actual=after.find(x=>x.id===id).state
   assert.deepEqual(actual,created)
-  assert.equal((await query('SELECT 1 FROM climbing.changes WHERE record_id=$1',[id])).length,1)
+  assert.equal((await query('SELECT 1 FROM climbing.changes WHERE record_id=$1',[id])).length,access?2:1)
   assert.equal((await query('SELECT 1 FROM climbing.aliases')).length,0)
-  console.log('PASS locked parent rehearsal, late rollback, isolated signed commit, immutable children, no aliases and receipt')
+  console.log('PASS locked',p.plan.subject,'rehearsal, late rollback, isolated signed commit, immutable children, no aliases and receipt')
 }finally{server?.close();await db.end()}

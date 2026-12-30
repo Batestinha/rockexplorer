@@ -66,3 +66,63 @@ assert.throws(()=>revise(next,update,core,history(false)),/Human correction/)
 assert.deepEqual(revise(next,update,core,history(true)).get(areaId).record.information.accessRules,[rule])
 assert.equal(encode([...graph]),before)
 console.log('Scoped access, immutable originals, revision, review, provenance and typed validation passed')
+
+// A narrow rule on a physical record leaves its sector and siblings untouched.
+const cliffId=randomUUID(),subjectId=fields.sources[0].subjectId
+for(const [uid,kind] of [[id,'BOULDER'],[cliffId,'CLIFF']]){
+  const state=core.newSourceRecord(uid,{...claim,key:'guide_index:'+uid,fields:{...fields,kind,name:kind}})
+  state.record.revision=1
+  graph.set(uid,state)
+}
+const child=randomUUID()
+const climb={schemaVersion:1,sectorId,areaId,regionId,ownership:'ROCK',rockId:id,routeId:null,omissions:[],drawings:[],
+  locationHint:{description:'Fixture',evidenceIds:[hash(child)]},processing:[]}
+graph.set(child,core.newSourceRecord(child,{...claim,key:'guide_index:'+child,
+  fields:{...fields,kind:'PROBLEM',name:'Child',parentId:id,climb}}))
+const environment={condition:'LOW_TIDE_ONLY',text:'Recorded condition',sourceDate:'Fixture edition'}
+const rock={sectorRevision:1,subjectId,environment}
+const accessPacket=request([rock],[id])
+const baseline=encode([...graph])
+const result=revise(graph,accessPacket,core)
+assert.deepEqual([...result.keys()],[id])
+const revised=result.get(id),entry=revised.record.information.accessRules[0]
+assert.deepEqual(entry,{id:'rockingest:environment:'+sourceId+':LOW_TIDE_ONLY',text:environment.text,
+  kind:'SITE_PRACTICE',sourceDate:environment.sourceDate,sourceId,evidenceIds:[assessment,original]})
+assert.deepEqual(revised.record.media,graph.get(id).record.media)
+assert.deepEqual(revised.contributions,graph.get(id).contributions)
+assert.equal(revised.record.revision,2)
+assert.equal(revise(graph,request([rock],[cliffId]),core).size,1)
+for(const delta of [{sectorRevision:2},{subjectId:randomUUID()},{environment:{...environment,condition:'OPEN'}},
+  {environment:{...environment,open:true}},{environment:{...environment,text:' '}},{navigation:{status:'clear'}},
+  {accessRules:[entry]},{accessRules:[{...entry,id:'new',sourceId:randomUUID()}]}]){
+  assert.throws(()=>revise(graph,request([{...rock,...delta}],[id]),core))
+}
+assert.throws(()=>revise(graph,request([rock],[id],2),core))
+assert.throws(()=>revise(graph,request([rock],[areaId]),core))
+for(const delta of [{reviewHold:{}},{pendingUpdate:{}},{pendingCorrections:{}},{pendingCompletion:{}},
+  {confirmations:[{field:'information'}]},{contributions:[]}]){
+  assert.throws(()=>revise(new Map(graph).set(id,{...graph.get(id),...delta}),accessPacket,core))
+}
+for(const delta of [{generated:true},{parentId:areaId},{visibility:'PRIVATE'},{stage:'ARCHIVED'}]){
+  const state=structuredClone(graph.get(id))
+  Object.assign(state.record,delta)
+  assert.throws(()=>revise(new Map(graph).set(id,state),accessPacket,core))
+}
+const foreign={...rule,sourceId:randomUUID()}
+const guarded=structuredClone(graph)
+guarded.get(id).record.information={schemaVersion:1,accessRules:[foreign]}
+assert.throws(()=>revise(guarded,request([{...rock,accessRules:[]}],[id]),core),/Preserve other/)
+const withdrawn=structuredClone(graph)
+withdrawn.get(id).contributions[0].withdrawn=true
+assert.throws(()=>revise(withdrawn,accessPacket,core),/Missing active/)
+const later=new Map(graph).set(id,revised)
+const remove=request([{...rock,environment:{condition:'LOW_TIDE_ONLY',remove:true}}],[id],2)
+const provenance=machine=>new Map([[id,[{field:'information',machine,head:2}]]])
+assert.throws(()=>revise(later,remove,core),/unresolved/)
+assert.throws(()=>revise(later,remove,core,provenance(false)),/Human correction/)
+assert.deepEqual(revise(later,remove,core,provenance(true)).get(id).record.information.accessRules,[])
+assert.equal(encode([...graph]),baseline)
+console.log('PASS physical access scope, file subject, typed conditions, preservation, corrections and holds')
+const grant={contract:'platform.guide-revision.v1',kind:'SERVICE',actor:randomUUID(),id:randomUUID(),
+  destination:'rockdb',request:accessPacket.request,scope:accessPacket.scope,original,importer,operation:'AMEND',sector:sectorId,actions:1}
+export {graph,id,grant,accessPacket as p,revised as created}

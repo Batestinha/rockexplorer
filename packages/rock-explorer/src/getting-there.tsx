@@ -1,4 +1,4 @@
-import {walkingAllowed,publicPlace} from './pitches'
+import {walkingAllowed,publicPlace,formationRef} from './pitches'
 import {ObjectIcon} from '@topomare/rockexplorer/ObjectIcon'
 import { useState } from 'react'
 import { Alert, Button, Tag } from '@topomare/ui'
@@ -83,16 +83,21 @@ export function useAccessScope(ctx:Context,item:Item){
   const sid=chain.filter(p=>p.kind==='SECTOR').at(-1)?.id
   const aid=chain.filter(p=>p.kind==='AREA').at(-1)?.id
   const url=(id?:string)=>id ? '/v1/explorer/detail?'+new URLSearchParams({id}) : null
+  const ref=formationRef(item)
+  const rockRead=useRead<Item>(ctx,url(ref?.id))
+  const rock=ref&&publicPlace(rockRead.data,ref.id,ref.kind)&&rockRead.data.parentId===ref.sectorId
+    ? rockRead.data : undefined
   const sectorRead=useRead<Item>(ctx,url(sid))
   const areaRead=useRead<Item>(ctx,url(aid))
   const sector=item.kind==='SECTOR'?item:sid&&publicPlace(sectorRead.data,sid,'SECTOR')?sectorRead.data:undefined
   const area=aid && publicPlace(areaRead.data,aid,'AREA') && (sector ? sector.parentId===aid : !sid && item.parentId===aid)
     ? areaRead.data : undefined
   const places=[item]
+  if(rock)places.push(rock)
   if(sector&&sector!==item)places.push(sector)
   if(area)places.push(area)
-  const loading=sectorRead.loading||areaRead.loading
-  const complete=!loading && (!sid||!!sector) && (!aid||!!area)
+  const loading=rockRead.loading||sectorRead.loading||areaRead.loading
+  const complete=!loading && (!ref||!!rock) && (!sid||!!sector) && (!aid||!!area)
   return {places,loading,complete}
 }
 
@@ -105,12 +110,23 @@ function directions(place:Item){
   return nav?[nav.text]:accessText(place.description).notes
 }
 
+function practiceLabel(t:Translate,r:Observation){
+  if(r.id==='rockingest:withheld')return t('Directions withheld','Indicações suspensas')
+  if(r.kind==='SITE_PRACTICE'&&r.sourceId&&r.evidenceIds?.length===2){
+    const prefix='rockingest:environment:'+r.sourceId+':'
+    if(r.id===prefix+'LOW_TIDE_ONLY')return t('Low tide only · Source report','Apenas na maré baixa · Segundo a fonte')
+    if(r.id===prefix+'TIDE_DEPENDENT')return t('Tide dependent · Source report','Depende da maré · Segundo a fonte')
+    if(r.id===prefix+'OTHER')return t('Environmental condition · Source report','Condição ambiental · Segundo a fonte')
+  }
+  return t('Site practice','Prática local')
+}
+
 function ruleLabel(t:Translate,r:Observation){
   const units={CLIMBERS_PER_PLACE:t('climbers per place','escaladores por local'),
     CLIMBERS_PER_SECTOR:t('climbers per sector','escaladores por setor'),
     PEOPLE_PER_GROUP:t('people per group','pessoas por grupo'),VEHICLES:t('vehicles','veículos')}
   return [r.kind==='CLOSURE'?t('Closure','Interdição'):r.kind==='PERMISSION'?t('Permission','Permissão'):
-    r.kind==='CAPACITY_LIMIT'?t('Capacity','Lotação'):t('Directions withheld','Indicações suspensas'),
+    r.kind==='CAPACITY_LIMIT'?t('Capacity','Lotação'):practiceLabel(t,r),
     r.mandatory===true?t('Mandatory','Obrigatório'):r.mandatory===false?t('Advisory','Recomendação'):null,
     r.capacity && r.capacity.maximum+' '+units[r.capacity.unit],
     r.recurrence && t('Every year (MM-DD)','Todos os anos (MM-DD)')+' '+r.recurrence.start+' – '+r.recurrence.end,
@@ -121,15 +137,18 @@ function ruleLabel(t:Translate,r:Observation){
 export function Restrictions({ ctx, item, scope }: Scoped) {
   const { t } = ctx
   const structured=scope.places.flatMap(place=>rules(place)
-    .filter(r=>r.kind!=='SITE_PRACTICE'||r.id==='rockingest:withheld').map(rule=>({place,rule})))
+    .filter(r=>r.kind!=='SITE_PRACTICE'||r.id!=='rockingest:directions').map(rule=>{
+      const source=place.view?.record?.sources?.find(s=>s.sourceId===rule.sourceId)
+      return {place,rule,guide:source?.guide??source?.title}
+    }))
   const notices = item.details.accessNotices ?? accessText(item.description).notices.map(text => ({ placeId: item.id, placeName: item.name, text, unverified: marked(item, 'description') }))
   const other=notices.filter(n=>!structured.some(({place,rule})=>place.id===n.placeId&&rule.text===n.text))
   if (!other.length&&!structured.length) return null
   return <Alert tone="warning" title={t('Restrictions','Restrições')} detail={<>
-    {structured.map(({place,rule},i)=><p key={'rule'+i}>
+    {structured.map(({place,rule,guide},i)=><p key={'rule'+i}>
       <strong>{label(t,place.kind)} · {place.name} · {ruleLabel(t,rule)}</strong><br/>
       {rule.text}{rule.reason && rule.reason!==rule.text && ' · '+rule.reason}
-      {marked(place,'information','accessRules') && <Mark t={t}/>}</p>)}
+      {marked(place,'information','accessRules') && <Mark t={t}/>}{guide&&<><br/><small>{guide}</small></>}</p>)}
     {other.map((notice, i) => <p key={i}>{notice.placeId !== item.id && <strong>{notice.placeName}: </strong>}{notice.text}{notice.unverified && <Mark t={t} />}</p>)}
   </>} />
 }
@@ -152,7 +171,7 @@ export function GettingThere({ ctx, item, scope }: Scoped) {
   const sections = accessSections(entries, places, wide, record => measure(record, item))
   const local=directions(item)
   const inherited=!sections.length&&!local.length&&scope.complete&&walkingAllowed(scope.places)
-    ? scope.places.slice(1).find(p=>directions(p).length) : undefined
+    ? scope.places.slice(1).find(p=>['SECTOR','AREA'].includes(p.kind)&&directions(p).length) : undefined
   const notes=inherited?directions(inherited):local
   const source=inherited??item
   const sector = item.kind === 'SECTOR' ? undefined : ancestors(item).filter(p => p.kind === 'SECTOR').at(-1)

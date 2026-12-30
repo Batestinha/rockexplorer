@@ -71,7 +71,7 @@ function Facts({ ctx, item }: { ctx: Context; item: Item }) {
   }
   const visible = facts.filter(([,value]) => value != null && value !== '')
   const info = {
-    accessRules: t('Access rules','Regras de acesso'), equipment: t('Equipment','Equipamento'),
+    equipment: t('Equipment','Equipamento'),
     descents: t('Descent','Descida'), history: t('History','História'), classifications: t('Style','Estilo'),
     gradeReadings: unknownGrade
       ? t('Source grades · unconfirmed','Graus na fonte · por confirmar') : t('Grades in sources','Graus nas fontes')
@@ -86,7 +86,7 @@ function Facts({ ctx, item }: { ctx: Context; item: Item }) {
       {descent.steps.map((step,k) => <p key={k}>{label(t,step.kind)} {metres(step.lengthMetres)} · {step.directions}</p>)}
     </section>)}
     {(Object.keys(info) as (keyof typeof info)[]).map(key => {
-      const rows = d.information?.[key]?.filter(row=>key==='accessRules' ? row.kind==='SITE_PRACTICE' && !['rockingest:directions','rockingest:withheld'].includes(row.id??'') : key!=='classifications'||!choices.includes(row))
+      const rows = d.information?.[key]?.filter(row=>key!=='classifications'||!choices.includes(row))
       return rows?.length ? <section key={key}><h3>{info[key]}{marked(item,'information',key) && <Mark t={t} />}</h3>
         {rows.map((row,i) => {
           const origin = key==='gradeReadings' && (
@@ -169,6 +169,7 @@ export function Detail({ ctx, item, showMap, guide }: { guide:GuideActions; ctx:
       <Disciplines mix={details.disciplineMix} t={t}/>
       {view && view.counts.climbs > 0 && !isClimb(kind) && <small>{t('Problems','Problemas')} {view.counts.problems} · {t('Routes','Vias')} {view.counts.routes}</small>}
     </div>
+    <Restrictions scope={scope} ctx={ctx} item={item} />
     <div className="rx-actions">
       {!history && isClimb(kind) && <Button variant="primary" icon={<BookPlus />} onClick={() => navigate('log',{selected:id})}>{t('Log ascent','Registar ascensão')}</Button>}
       {!history && showMap && (kind !== 'APPROACH' || !!walk) && <Button icon={<MapPinned />} onClick={showMap}>{t('Show on map','Ver no mapa')}</Button>}
@@ -190,7 +191,6 @@ export function Detail({ ctx, item, showMap, guide }: { guide:GuideActions; ctx:
     {history && <Alert tone="warning" title={history.status==='DESTROYED'
       ? t('Historical route · Destroyed','Via histórica · Destruída') : t('Historical route','Via histórica')}
       detail={history.reason+' · '+history.guide} />}
-    <Restrictions scope={scope} ctx={ctx} item={item} />
     {!!details.obsolete && <Alert tone="warning" title={t('Awaiting an update','A aguardar atualização')} />}
     {!!details.verification?.unverified.length && <Alert tone="warning" title={t('Unverified information','Informação por confirmar')}
       detail={details.verification.unverified.map(mark => (mark.key ?? mark.field) + (mark.note ? ' · ' + mark.note : '')).join(', ')} />}

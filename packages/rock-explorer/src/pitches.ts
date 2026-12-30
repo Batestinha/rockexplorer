@@ -33,7 +33,7 @@ export function styleChoices(item?: Item) {
   return rows
 }
 
-export function publicPlace(place: Item | undefined, id:string, kind:'SECTOR'|'AREA'):place is Item {
+export function publicPlace(place: Item | undefined, id:string, kind:'SECTOR'|'AREA'|'BOULDER'|'CLIFF'):place is Item {
   return !!place && place.id===id && place.kind===kind && !!place.view && !place.details.obsolete &&
     place.lifecycle!=='ARCHIVED' && !['MARKED_PENDING','PENDING'].includes(place.view.record?.review ?? '') &&
     place.view.record?.visibility==='PUBLIC'
@@ -46,4 +46,20 @@ export function inheritedAccessAllowed(item:Item, sector: Item, id:string) {
 export function walkingAllowed(places:Item[]){
   return places.every(row=>!row.details.information?.accessRules?.some(rule=>rule.kind==='CLOSURE'||rule.id==='rockingest:withheld') &&
     !row.details.accessNotices?.some(n=>/\b(closed|closure|nesting|prohibit\w*|forbidden|nidifica\w*|interdi\w*|proibi\w*|encerrad\w*)/iu.test(n.text)))
+}
+
+// Only physical ownership can transmit a formation's conditions. An adjacent
+// rock, shared photograph or sector membership is not evidence of ownership.
+export function formationRef(item:Item){
+  const chain=item.view?.ancestors??[]
+  const rock=chain.at(-1),sector=chain.at(-2)
+  if(!['PROBLEM','ROUTE','PITCH'].includes(item.kind)||!rock||sector?.kind!=='SECTOR'||
+      (rock.kind!=='BOULDER'&&rock.kind!=='CLIFF')||item.parentId!==rock.id||
+      item.details.climb?.rockId!==rock.id||item.details.climb.sectorId!==sector.id||
+      markedRock(item))return
+  return {id:rock.id,kind:rock.kind,sectorId:sector.id} as const
+}
+function markedRock(item:Item){
+  return [item.verification,item.details.verification].some(v=>v?.unverified.some(m=>
+    m.field==='climb'&&(!m.key||m.key==='rockId'||m.key==='sectorId')))
 }

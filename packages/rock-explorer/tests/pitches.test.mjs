@@ -57,3 +57,17 @@ test('area scope rejects a stale or restricted ancestor and never promotes withh
     assert.equal(walkingAllowed([area,{details:{information:{accessRules:[rule]}}}]),false)
   }
 })
+
+import {formationRef} from '../src/pitches.ts'
+test('formation rules follow the confirmed physical parent only',()=>{
+  const sector={id:'s',kind:'SECTOR'}
+  for(const kind of ['PROBLEM','ROUTE','PITCH']){
+    const rock={id:'r',kind:kind==='PROBLEM'?'BOULDER':'CLIFF'}
+    const item={kind,parentId:'r',view:{ancestors:[sector,rock]},details:{climb:{rockId:'r',sectorId:'s'}}}
+    assert.deepEqual(formationRef(item),{...rock,sectorId:'s'})
+    for(const delta of [{parentId:'other'},{details:{climb:{rockId:'other'}}},{view:{ancestors:[rock]}},
+      {kind:'APPROACH'},{verification:{unverified:[{field:'climb'}]}},{details:{...item.details,verification:{unverified:[{field:'climb',key:'rockId'}]}}}]){
+      assert.equal(formationRef({...item,...delta}),undefined)
+    }
+  }
+})

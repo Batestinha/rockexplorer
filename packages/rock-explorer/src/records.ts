@@ -106,7 +106,7 @@ interface Facts {
   accessNotices?: Array<{ placeId: string; placeName: string; text: string; unverified?: boolean }>
   connectorRanges?: unknown[]
   protectionStyle?: string
-  climb?: { locationHint?: { description?: string }; rockId?: string; drawings?: Array<{ photoSha256: string; points: Array<{ x: number; y: number }> }> }
+  climb?: { locationHint?: { description?: string }; rockId?: string; sectorId?:string; drawings?: Array<{ photoSha256: string; points: Array<{ x: number; y: number }> }> }
   cliff?: { heightMetres?: number; aspectDegrees?: number; notes?: string }
   roped?: {
     protectionStyle?: string
@@ -152,7 +152,7 @@ export interface Item extends Entry {
   media: Media[]
   provenance?: { documents?: Array<{ title: string; url?: string; edition?: string }> }
   view?: {
-    record?: { visibility?:string; review?:string; printedLabel?: string; spatial?: { precision?: string; point?: Shape; footprint?: Shape } }
+    record?: { sources?:Array<{sourceId:string;guide?:string;title?:string}>; visibility?:string; review?:string; printedLabel?: string; spatial?: { precision?: string; point?: Shape; footprint?: Shape } }
     children: Entry[]
     media?: Array<{ id: string; sha256?: string; problemIds?: string[] }>
     access: Entry[]

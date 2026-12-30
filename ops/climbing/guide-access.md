@@ -49,3 +49,17 @@ Only sectorRevision is required on every edit. Omission retains a field. At leas
 * Optional properties are mandatory (boolean), reason, observedAt (ISO timestamp with offset), sourceDate (source wording), validFrom and validUntil (real YYYY-MM-DD dates in order), and recurrence {"start":"MM-DD","end":"MM-DD"}. Annual windows may wrap across New Year. Explorer shows the windows and scopes as recorded and does not infer that a place is open. It suppresses inherited written directions when a closure or withheld flag applies.
 
 Check projection.rows for both revisions, hashes and the proposed access values. If the reader approves, use `rock publish` with identical JSON. Publication rehearses, checks the signed manifest again and commits atomically. Check finished and records, then verify the authorized detail and affected routes. For uncertain outcomes use `rock receipt DELIVERY_SHA256` before any further action. Never resubmit blindly. A stale record or anchor requires a fresh comparison. A pending review, hold, human confirmation or correction, or unresolved correction history blocks the affected change. The correction audit checks up to 512 revisions and requires continuous history showing the service origin. Missing authority or a mismatched original requires resolving the source first.
+
+## Physical access
+
+You can also target a current public BOULDER or CLIFF immediately under the anchor sector. Use one or two distinct actions in that sector per transaction. Use separate transactions across sectors. Use the same signed placeAccess envelope and correct decision. Supply the actual before revision for each formation. Bind the exact authorized file by original digest, unique edition file or title, sourceId, guide and the formation source subjectId. The target must still carry this active source.
+
+For the edit value use
+
+```json
+{"sectorRevision":1,"subjectId":"<formation source subject UUID>","environment":{"condition":"LOW_TIDE_ONLY","text":"<source wording>","sourceDate":"<edition or date>"}}
+```
+
+Replace the example revision. The discriminant is LOW_TIDE_ONLY, TIDE_DEPENDENT or OTHER. The optional sourceDate describes the source. There is no tide calculation, current open status or routing instruction. The text is displayed as supplied. The owner stores one condition per source and type as a SITE_PRACTICE with reserved ID `rockingest:environment:<sourceId>:<condition>`, sourceId and evidenceIds [assessment,original]. The projection and owner readback expose these under accessRules. A subsequent edit of the same type replaces that statement. To withdraw it use `"environment":{"condition":"LOW_TIDE_ONLY","remove":true}` with the same original, refreshed evidence and revisions.
+
+A formation also accepts the existing accessRules list for ordinary rules. Omit the list to preserve it. Exclude all reserved environment and navigation entries from the list, as the owner retains them separately. Keep every other source's rules unchanged. Description and navigation remain outside the formation operation. Only the addressed records advance. Verify both the formation and a direct child in Explorer. A confirmed rock, matching sector and published parent are required for inheritance. Retained offline packs require an up-to-date authorized snapshot containing those ancestors.

@@ -1044,17 +1044,40 @@ FROM transitions t CROSS JOIN (VALUES ('description'),('information')) k(field)
 LEFT JOIN climbing.mutations m ON m.actor=t.actor AND m.mutation_id=t.mutation_id
 WHERE t.total=t.head-t.first+1 AND t.fields ? k.field AND t.fields->k.field IS DISTINCT FROM t.prior->k.field`
 
+// Typed environmental testimony uses the owner's existing site-practice
+// storage. Only the signed condition tag carries semantics, never the prose.
+const environmentPrefix='rockingest:environment:'
+function conditionRule(environment,basis){
+  const {condition,text,sourceDate}=environment
+  assert(['LOW_TIDE_ONLY','TIDE_DEPENDENT','OTHER'].includes(condition),'Unknown environmental condition')
+  const id=environmentPrefix+basis.sourceId+':'+condition
+  if(environment.remove===true){
+    assert.deepEqual(environment,{condition,remove:true})
+    return {id}
+  }
+  assert.deepEqual(environment,{condition,text,...(sourceDate!==undefined?{sourceDate}:{})})
+  assert(typeof text==='string'&&text.trim()&&text===text.trim(),'Expected exact trimmed condition wording')
+  return {id,rule:{id,kind:'SITE_PRACTICE',text,...basis,...(sourceDate!==undefined?{sourceDate}:{})}}
+}
+
 function placeAccess(graph,p,core,histories){
   const changed=new Map(),sector=available(graph.get(p.plan.sectorId))
-  assert(p.operation==='AMEND'&&sector.kind==='SECTOR'&&p.plan.actions.length<=2,'Expected one sector and/or its immediate area')
+  assert(p.operation==='AMEND'&&sector.kind==='SECTOR'&&p.plan.actions.length<=2,'Expected one or two targets in one sector scope')
   for(const [i,a] of p.plan.actions.entries()){
     const state=graph.get(a.recordId),r=available(state)
     const {value,assessment}=p.edits[i]
     assert.deepEqual(p.edits[i],{field:'placeAccess',finding:a.finding,assessment,value})
     assert(hex(assessment)&&a.decision==='correct'&&a.finding===sha(JSON.stringify(sorted([assessment,value]))),'Access finding mismatch')
     assert(r.id===a.recordId&&r.revision===a.revision&&sector.revision===value.sectorRevision,'Stale access target or anchor')
-    assert(r.id===sector.id||(r.kind==='AREA'&&r.id===sector.parentId),'Outside the verified sector and area')
-    assert(Object.keys(value).every(k=>['sectorRevision','description','navigation','accessRules'].includes(k)),'Unexpected access field')
+    const rock=['BOULDER','CLIFF'].includes(r.kind)
+    if(rock){
+      assert(r.parentId===sector.id&&!r.generated&&r.stage!=='BUSTED','Expected a physical formation in the signed sector')
+      const matches=s=>s.kind==='file'&&s.sourceId===p.sourceId&&s.guide===p.guide&&s.subjectId===value.subjectId
+      assert(uuid(value.subjectId)&&r.sources.filter(matches).length===1&&
+        state.contributions.some(c=>!c.withdrawn&&c.fields.sources?.some(matches)),'Missing active formation source subject')
+    }else assert(r.id===sector.id||(r.kind==='AREA'&&r.id===sector.parentId),'Outside the verified sector and area')
+    const allowed=rock?['sectorRevision','subjectId','environment','accessRules']:['sectorRevision','description','navigation','accessRules']
+    assert(Object.keys(value).every(k=>allowed.includes(k)),'Unexpected access field')
     const patch={}
     if(Object.hasOwn(value,'description')){
       assert(typeof value.description==='string'&&value.description===value.description.trim(),'Send complete trimmed description')
@@ -1064,18 +1087,38 @@ function placeAccess(graph,p,core,histories){
     const before=r.information?.accessRules??[]
     const nav=before.filter(x=>navIds.includes(x.id))
     const basis={sourceId:p.sourceId,evidenceIds:[assessment,p.original]}
-    if(Object.hasOwn(value,'accessRules')||Object.hasOwn(value,'navigation')){
-      const rules=Object.hasOwn(value,'accessRules')?value.accessRules:before.filter(x=>!navIds.includes(x.id))
+    if(Object.hasOwn(value,'accessRules')||Object.hasOwn(value,'navigation')||Object.hasOwn(value,'environment')){
+      const reserved=id=>id.startsWith(environmentPrefix)
+      const conditions=before.filter(x=>reserved(x.id))
+      const rules=Object.hasOwn(value,'accessRules')?value.accessRules:before.filter(x=>!navIds.includes(x.id)&&!reserved(x.id))
       assert(Array.isArray(rules),'Expected complete access rule list')
       for(const rule of rules){
-        assert(!navIds.includes(rule.id),'Use navigation for written access')
+        assert(typeof rule.id==='string'&&rule.id===rule.id.trim()&&!navIds.includes(rule.id)&&!reserved(rule.id),
+          'Use dedicated navigation and environment fields')
         const old=before.find(x=>x.id===rule.id)
         if(old&&JSON.stringify(sorted(old))===JSON.stringify(sorted(rule)))continue
         assert.equal(rule.sourceId,p.sourceId,'Wrong access source')
         assert.deepEqual(rule.evidenceIds,basis.evidenceIds,'Missing assessment and original')
         assert(rule.kind!=='CAPACITY_LIMIT'||rule.capacity,'Missing typed capacity')
       }
+      if(rock)for(const old of before){
+        if(!reserved(old.id)&&!navIds.includes(old.id)&&old.sourceId!==p.sourceId)
+          assert(rules.some(x=>x.id===old.id&&digestValue(x)===digestValue(old)),'Preserve other access sources')
+      }
       const accessRules=[...rules]
+      if(Object.hasOwn(value,'environment')){
+        const {id,rule}=conditionRule(value.environment,basis)
+        const index=conditions.findIndex(x=>x.id===id)
+        if(index!==-1){
+          assert(conditions[index].kind==='SITE_PRACTICE'&&conditions[index].sourceId===p.sourceId&&
+            conditions[index].evidenceIds?.[1]===p.original,'Conflicting condition provenance')
+          conditions.splice(index,1,...(rule?[rule]:[]))
+        }else{
+          assert(rule,'No matching condition to remove')
+          conditions.push(rule)
+        }
+      }
+      accessRules.push(...conditions)
       if(Object.hasOwn(value,'navigation')){
         const {status,text}=value.navigation
         if(status==='clear')assert.deepEqual(value.navigation,{status})

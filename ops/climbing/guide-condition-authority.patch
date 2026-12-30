@@ -1,0 +1,10 @@
+--- a/authorize.py
++++ b/authorize.py
+@@ -123,4 +123,6 @@
+ def preflight(packet,chart):
+     chapter=packet['original']
+-    if packet['plan']['subject']=='physicalParent':
++    physicalAccess=packet['plan']['subject']=='placeAccess' and any(
++        chart[a['recordId']]['state']['record']['kind'] in ('BOULDER','CLIFF') for a in packet['plan']['actions'])
++    if packet['plan']['subject']=='physicalParent' or physicalAccess:
+         check((root/'authorized').read_text().splitlines()==[chapter],'Use one authorized formation source')
