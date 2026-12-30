@@ -58,19 +58,30 @@ def prepare(image, plan):
             raise ValueError('mask expansion')
         if grow:
             region = cv.dilate(region,cv.getStructuringElement(cv.MORPH_ELLIPSE,(2*grow+1,)*2))
-        if 'copyFrom' in mask:
-            # Explicit, source-local clone offsets for texture and diagram edges.
-            dx,dy=mask['copyFrom']
+        texture='textureFrom' in mask
+        if texture and 'copyFrom' in mask:
+            raise ValueError('choose either texture or clone')
+        if texture or 'copyFrom' in mask:
+            dx,dy=mask['textureFrom' if texture else 'copyFrom']
             x,y,r,b=cv.boundingRect(region)
             if not (type(dx) is int and type(dy) is int and 0<=x+dx<=w-r and 0<=y+dy<=h-b):
                 raise ValueError('copy offset leaves original')
-            clones.append((x,y,r,b,dx,dy,region[y:y+b,x:x+r].copy()))
+            clones.append((x,y,r,b,dx,dy,texture,region[y:y+b,x:x+r].copy()))
         stencil |= region
     if not np.any(stencil) or np.all(stencil):
         raise ValueError('empty mask or missing background')
     base = cv.inpaint(image,stencil,3,cv.INPAINT_TELEA)
-    for x,y,r,b,dx,dy,region in clones:
-        cv.copyTo(image[y+dy:y+b+dy,x+dx:x+r+dx],region,base[y:y+b,x:x+r])
+    for x,y,r,b,dx,dy,texture,region in clones:
+        if not r or not b:
+            continue
+        donor=image[y+dy:y+b+dy,x+dx:x+r+dx]
+        target=base[y:y+b,x:x+r]
+        if texture:
+            # Transfer only fine grain. Keep the shading interpolated from
+            # the mask boundary instead of copying a differently lit patch.
+            detail=cv.subtract(donor,cv.GaussianBlur(donor,(0,0),1.6),dtype=cv.CV_16S)
+            donor=cv.add(target,detail,dtype=cv.CV_8U)
+        cv.copyTo(donor,region,target)
     return jpeg(base),hashlib.sha256(stencil.tobytes()).hexdigest()
 
 

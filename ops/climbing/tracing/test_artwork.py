@@ -22,6 +22,22 @@ class Artwork(unittest.TestCase):
         with self.assertRaises(ValueError):
             prepare(image,dict(erase=[mask]))
 
+    def test_texture_keeps_local_shading_and_transfers_only_donor_detail(self):
+        image=np.full((100,100,3),70,np.uint8)
+        image[:,50:]=190
+        image[:,51::2]=240
+        image[35:55,15:35]=255
+        mask=dict(points=[[14,34],[35,34],[35,55],[14,55]],width=0,textureFrom=[50,0])
+        clean,_=prepare(image,dict(erase=[mask]))
+        result=decoded(clean)
+        sample=result[38:52,18:32,0]
+        self.assertAlmostEqual(float(sample.mean()),70,delta=8)
+        self.assertGreater(float(sample.std()),15)
+        self.assertLess(float(result[10:20,10:20].std()),3)
+        for override in [dict(copyFrom=[50,0]),dict(textureFrom=[100,0])]:
+            with self.assertRaises(ValueError):
+                prepare(image,dict(erase=[dict(mask,**override)]))
+
     def test_badge_and_stroke_leave_grade_gap(self):
         line=dict(label='B',points=[[50,90],[50,70],[50,30],[50,10]],anchor=0,badge=[65,90],gaps=[1])
         out=decoded(preview(np.zeros((100,100,3),np.uint8),[line]))

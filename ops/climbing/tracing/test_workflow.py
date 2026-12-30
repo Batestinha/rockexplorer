@@ -216,6 +216,27 @@ class Workflow(unittest.TestCase):
         self.assertEqual(w.summary(self.db)['counts'],{'pending':3,'review':1})
         self.assertEqual(self.db.execute('select count(*) from job where attempts=1 and due>unixepoch()').fetchone()[0],1)
 
+    def test_new_repair_tool_reopens_only_existing_art_once(self):
+        w.tick(self.db)
+        key=self.db.execute('select key from job').fetchone()[0]
+        self.answer=dict(decision='defer',reason='edge damage')
+        w.tick(self.db)
+        state=self.state/key/'review.json'
+        memo=json.loads(state.read_bytes())
+        del memo['plan']  # pre-upgrade deferral
+        w.write(state,memo)
+        self.db.execute('pragma user_version=3')
+        with patch.object(w,'invoke',wraps=self.invoke) as calls:
+            w.tick(self.db)
+            w.tick(self.db)
+        requests=[c for c in calls.call_args_list if c.args==('vision',)]
+        self.assertEqual(len(requests),1)
+        self.assertEqual(len(requests[0].kwargs['images']),4)
+        self.assertIn('textureFrom',requests[0].kwargs['prompt'])
+        self.assertIn('edge damage',requests[0].kwargs['prompt'])
+        self.assertEqual(w.summary(self.db)['counts'],{'deferred':1})
+        self.assertNotIn('apply',self.actions)
+
     def test_targeted_repair_keeps_geometry_and_requires_new_visual_review(self):
         self.answer['erase']=[dict(points=[[2,2]],width=3),dict(points=[[6,6]],width=4)]
         self.answer['reason']='first observation'

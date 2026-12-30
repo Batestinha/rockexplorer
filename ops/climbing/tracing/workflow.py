@@ -210,12 +210,22 @@ def scan(db):
                     source=json.loads(raw)
                     if source['parent'] in changed or any(c.get('parent') in changed for c in source['climbs']):
                         db.execute('update job set due=0,attempts=0 where key=?',(key,))
-    if version<3:
+    if version<4:
         # Only the old fourth-draw pause used exactly an hour in review.
         # Failures use exponential backoff and owner waits have their own stage.
         with db:
-            db.execute("update job set due=updated where stage='review' and due-updated=3600 and due>unixepoch()")
-            db.execute('pragma user_version=3')
+            if version<3:
+                db.execute("update job set due=updated where stage='review' and due-updated=3600 and due>unixepoch()")
+            # The texture transfer tool provides a new repair option for
+            # previously deferred drawings. Offer that evidence once. A
+            # deferral without a drawing has nothing new to inspect.
+            for row in db.execute("select key from job where live=1 and stage='deferred'").fetchall():
+                root=STATE/row[0]
+                if (root/'review.json').exists():
+                    memo=json.loads((root/'review.json').read_bytes())
+                    if deferred_plan(root,memo):
+                        db.execute("update job set due=0 where key=?",(row[0],))
+            db.execute('pragma user_version=4')
     # Reconsider retained partial copies as soon as the worker understands
     # their bindings, without re-reading or editing any records.
     for row in db.execute("select source from job where live=1 and stage='binding-review'").fetchall():
@@ -317,6 +327,20 @@ def edition(source,plan,art,approval,equivalents=None):
     return dict(trace=trace,inspection=inspection,asset=dict(assetId=assetId,sha256=clean,width=w,height=h))
 
 
+def deferred_plan(root,memo):
+    if 'issue' not in memo:
+        return None
+    if memo.get('plan'):
+        return memo['plan']
+    # Older deferrals saved only the explanation. Recover the exact drawing
+    # the previous reviewer saw, never an approval or a substituted recipe.
+    path=root/f"decision-{memo.get('round',0)-1}.json"
+    if path.exists():
+        prior=json.loads(path.read_bytes()).get('answer')
+        if isinstance(prior,dict) and prior.get('decision')=='draw':
+            return prior
+
+
 def repair_context(root,n):
     # Raw decision files survive process changes. Limit prompt size even
     # when a full page contains hundreds of masks.
@@ -373,7 +397,7 @@ def review(db,job,source,root):
     size=[info['width'],info['height']]
     state=root/'review.json'
     memo=json.loads(state.read_bytes()) if state.exists() else {}
-    plan=memo.get('plan')
+    plan=memo.get('plan') or deferred_plan(root,memo)
     issue=memo.get('issue')
     art=None
     if plan:
@@ -410,7 +434,7 @@ def review(db,job,source,root):
         advance(db,key,'review',reason)
         return roundno%4==0
     elif decision=='defer':
-        write(state,dict(issue=reason,round=roundno))
+        write(state,dict(issue=reason,round=roundno,plan=plan))
         advance(db,key,'deferred',reason,min(7*86400,86400*roundno))
     else:
         raise ValueError('expected draw, revise, defer or a reviewed approval')
