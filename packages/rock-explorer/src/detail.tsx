@@ -11,7 +11,8 @@ import type { Context } from '@rock/contract'
 import { grade, isClimb, label, marked, unlocated, useRead, type Entry, type Item, type PageData } from './records'
 import { SectorGuide } from './SectorGuide'
 import { readSector, type GuideActions } from './guide'
-import { Gallery } from './gallery'
+import { guidePlace } from './album'
+import { Gallery, PlaceMaps } from './gallery'
 import { accessText } from '@topomare/rockexplorer/climbing/access-text'
 import { ApproachFacts, approachKeys, FromParking, GettingThere, SourceLocation, Restrictions, useAccessScope } from './getting-there'
 import { Crumbs, GuideName, Mark } from './entries'
@@ -182,10 +183,13 @@ export function Detail({ ctx, item, showMap, guide }: { guide:GuideActions; ctx:
     </div>
     {['REGION','AREA','SECTOR'].includes(kind) && asksForClimbs(filters(ctx.params)) && ctx.params.get('within') !== id &&
       <Button onClick={() => navigate('explore',{within:id,show:'climbs',selected:null,view:'list',offset:null})}>{t('Show matching climbs here','Mostrar escaladas correspondentes')}</Button>}
+    {guidePlace(item) && <PlaceMaps key={id} item={item} ctx={ctx} />}
     {details.originals?.length && ctx.openOriginal ? <div className="rx-actions">
-      {details.originals.map(ref=><Button key={ref.book} icon={<BookOpen />} title={ref.title}
+      {details.originals.map(ref=><Button key={ref.book+'/'+ref.page} icon={<BookOpen />} title={ref.title}
         onClick={()=>ctx.openOriginal?.(ref.book,ref.page)}>
-        {details.originals!.length===1?t('Guide reference','Referência do guia'):ref.title}
+        {guidePlace(item)
+          ? t('Related guide pages','Páginas relacionadas do guia')+' · '+ref.title+' · '+ref.page
+          : details.originals!.length===1?t('Guide reference','Referência do guia'):ref.title}
       </Button>)}
     </div> : null}
     {history && <Alert tone="warning" title={history.status==='DESTROYED'

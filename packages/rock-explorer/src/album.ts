@@ -47,6 +47,20 @@ function eligible(m: Media) {
 
 export const guidePlace = (item: Item) => ['SECTOR','AREA','REGION'].includes(item.kind)
 
+// The compact gallery can prefer a crop or a stitched spread. The map
+// reader must also expose every signed view, including the input pages.
+// Keep role and identity even when two references share identical bytes.
+export function placeMapViews(item: Item): Slide[] {
+  if (!guidePlace(item)) return []
+  const owner=cited(item)
+  const originals=owner.media.filter(m=>eligible(m)&&!m.documentaryPhoto&&m.kind==='SOURCE_MAP')
+  const views=guideAlbum(owner,[]).filter(m=>m.kind==='SOURCE_MAP')
+  const shown=new Set(views.map(m=>m.id))
+  const rest=originals.filter(m=>!shown.has(m.id)).sort((a,b)=>
+    (a.source?.order??0)-(b.source?.order??0) || (a.source?.page??0)-(b.source?.page??0))
+  return [...views,...rest]
+}
+
 export function photos(item: Item, failed = new Set<string>()): Slide[] {
   return guidePlace(item) ? guideAlbum(item, [], failed) : standardPhotos(item,failed)
 }

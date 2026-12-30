@@ -10,7 +10,7 @@ import { Mark } from './entries'
 import { grade, isClimb, label, marked, useRead, type Entry, type Item, type PageData } from './records'
 
 import { climbNotes, legendPath, type Note } from './legend'
-import { markedView, guideKey, pairedOriginal, fullFrames, originalFallback, printedPhoto, printedMembers, printedNumber, guideAlbum, guidePlace, photos, photoPanels, splitPhoto, preferPanels, linkedSheet, coversNumbering, sameNumbering, type Slide, type Sheet } from './album'
+import { markedView, guideKey, pairedOriginal, fullFrames, originalFallback, printedPhoto, printedMembers, printedNumber, guideAlbum, guidePlace, placeMapViews, photos, photoPanels, splitPhoto, preferPanels, linkedSheet, coversNumbering, sameNumbering, type Slide, type Sheet } from './album'
 
 function inspect(img: HTMLImageElement, image: Slide): Sheet {
   const width=img.naturalWidth, height=img.naturalHeight
@@ -91,6 +91,57 @@ function useAlbum(item: Item, rows?: Item[], preview?: Context['originalPreview'
     </span>
   }
   return {documentary,media,render,tone,failed:new Set([...failed,...unloaded.keys()]),sheets,retry:()=>{setUnavailable(new Set());setFailed(new Set());setUnloaded(new Map())}}
+}
+
+// Reader links are book entry points and may open on a different formation.
+// Only owner media can open this place's overview. No book or page guessing.
+export function PlaceMaps({ctx,item}:{ctx:Context;item:Item}) {
+  const {t}=ctx
+  const views=placeMapViews(item)
+  const [index,setIndex]=useState<number>()
+  const [zoom,setZoom]=useState(false)
+  const [failed,setFailed]=useState(false)
+  function select(next?:number){
+    setZoom(false)
+    setFailed(false)
+    setIndex(next)
+  }
+  if (!views.length) return ctx.openOriginal && item.details.originals?.length
+    ? <small>{t('No map assigned to this place. Related pages may show other formations.',
+        'Sem mapa atribuído a este local. As páginas relacionadas podem mostrar outras formações.')}</small>
+    : null
+  const title=t('Original guide map','Mapa original do guia')
+  const image=index===undefined?undefined:views[index]
+  function caption(m:Slide) {
+    const s=m.source
+    const figure=s?.role==='FIGURE'||m.pages
+    const role=figure?t('Figure','Figura'):s?.role==='PAGE'?t('Full page','Página inteira'):t('Guide map','Mapa do guia')
+    const pages=s?.joinedPages ?? (m.pages ? undefined : s ? [s.page] : undefined)
+    return [role,pages && 'PDF '+pages.join('–'),
+      m.pages && !s?.joinedPages ? t('Pages','Páginas')+' '+m.pages.join('–')
+        : s?.printedPage && t('Printed page','Página impressa')+' '+s.printedPage].filter(Boolean).join(' · ')
+  }
+  return <div className="rx-actions">
+    <Button icon={<Expand />} onClick={()=>select(0)}>{title}</Button>
+    {image && index!==undefined && <DialogPanel open unmountOnClose width="96vw" title={title+' · '+item.name}
+      closable={false} onDismiss={()=>select()} actions={<>
+        <Button flat icon={zoom?<ZoomOut/>:<ZoomIn/>} aria-label={zoom?t('Fit','Ajustar'):t('Zoom','Ampliar')} onClick={()=>setZoom(!zoom)} />
+        <Button onClick={()=>select()}>{t('Close','Fechar')}</Button>
+      </>}>
+      {views.length>1 ? <label className="rx-ink-select">{t('Map view','Vista do mapa')}
+        <select value={index} onChange={e=>select(Number(e.target.value))}>
+          {views.map((view,i)=><option key={view.id} value={i}>{i+1} / {views.length} · {caption(view)}</option>)}
+        </select>
+      </label> : <strong>{caption(image)}</strong>}
+      {failed ? <div role="alert">{t('Image unavailable','Imagem indisponível')}
+        <Button onClick={()=>select(index)}>{t('Retry','Repetir')}</Button></div>
+        : <div key={image.id} className="rx-lightbox" data-zoom={zoom} tabIndex={0}>
+          <img alt={caption(image)+' · '+item.name} src={'/api/v1/explorer/media/'+image.sha256} onError={()=>setFailed(true)}/>
+        </div>}
+      {image.attribution && <small>{image.attribution}</small>}
+      <p className="rx-dim">{t('Guide illustration. Paths shown here may be unverified.','Ilustração do guia. Os caminhos assinalados podem estar por verificar.')}</p>
+    </DialogPanel>}
+  </div>
 }
 
 export function Cover({item,fallback}:{item:Item;fallback:React.ReactNode}) {

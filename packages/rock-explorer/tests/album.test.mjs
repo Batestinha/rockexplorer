@@ -2,7 +2,7 @@ const { test } = process.env.VITEST ? await import('vitest') : await import('nod
 import assert from 'node:assert/strict'
 import {depicted} from '../src/guide.ts'
 import {toneQuery} from '../src/photo-tone.ts'
-import {markedView,guideKey,pairedOriginal,fullFrames,originalFallback,guideAlbum,printedMembers,printedNumber,printedPhoto,photos,photoPanels,splitPhoto,preferPanels,linkedSheet,sameNumbering,coversNumbering} from '../src/album.ts'
+import {markedView,guideKey,pairedOriginal,fullFrames,originalFallback,guideAlbum,placeMapViews,printedMembers,printedNumber,printedPhoto,photos,photoPanels,splitPhoto,preferPanels,linkedSheet,sameNumbering,coversNumbering} from '../src/album.ts'
 
 const raw='a'.repeat(64), output='b'.repeat(64), published='c'.repeat(64)
 const original={kind:'PHOTO',id:'raw',status:'READY',sha256:raw,provider:'CATALOG'}
@@ -621,4 +621,22 @@ test('a digital topo keeps its own original and background alongside a cited pho
   assert.deepEqual(slides[1],cited)
   assert.equal(pairedOriginal(slides[1]),undefined)
   assert.deepEqual(photos(row,new Set([published])).filter(m=>m.documentaryPhoto),[cited])
+})
+
+test('place reader retains signed full pages alongside figures, spreads and byte-identical references',()=>{
+  const map=(id,role,page,c)=>({...original,id,kind:'SOURCE_MAP',sha256:c.repeat(64),
+    source:{role,page,printedPage:page+10,mapId:'pair',order:2}})
+  const figure=map('figure','FIGURE',4,'4')
+  const left=map('left','PAGE',4,'4'),right=map('right','PAGE',5,'5')
+  const excluded={...left,id:'pending',status:'PENDING'}
+  for(const kind of ['REGION','AREA','SECTOR']){
+    const item={kind,details:{originals:[{book:'unrelated',page:91}]},media:[original,right,left,figure,excluded]}
+    assert.deepEqual(placeMapViews(item).map(m=>m.id),['figure','left','right'])
+    assert.deepEqual(placeMapViews({...item,media:[original]}),[])
+    const spread={...original,id:'spread',sha256:'6'.repeat(64)}
+    const guideVisuals=[{sha:spread.sha256,kind:'spread',inputs:[left.sha256,right.sha256],maps:['pair'],pages:[4,5]}]
+    const joined={...item,media:[...item.media,spread],details:{guideVisuals}}
+    assert.deepEqual(placeMapViews(joined).map(m=>m.id),['spread','left','figure','right'])
+    assert.deepEqual(placeMapViews({...joined,kind:'ROUTE'}),[])
+  }
 })
