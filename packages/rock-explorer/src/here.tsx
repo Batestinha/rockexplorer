@@ -40,6 +40,7 @@ export function Here({ ctx, item, entries }: { ctx: Context; item: Item; entries
           {options.map(([value, title]) => <option key={value} value={value}>{title}</option>)}
         </select></label>} />
     <Group entries={pitches} ctx={ctx} title={t('Pitches','Largos')} pitches={links} />
-    <Group entries={named(kind => !places.includes(kind) && !rocks.includes(kind) && !isClimb(kind))} ctx={ctx} title={t('Also here','Também neste local')} />
+    <Group entries={named(kind => kind === 'PATH_SEGMENT')} ctx={ctx} title={t('Path segments','Troços de caminho')} />
+    <Group entries={named(kind => kind !== 'PATH_SEGMENT' && !places.includes(kind) && !rocks.includes(kind) && !isClimb(kind))} ctx={ctx} title={t('Also here','Também neste local')} />
   </>
 }

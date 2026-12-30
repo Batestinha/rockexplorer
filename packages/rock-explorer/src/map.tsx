@@ -1,3 +1,4 @@
+import { useSelectedPath } from './selected-path'
 import {useBrowsePage,useLocationScope} from './LocationScope'
 import {GeographicPins,useGeographicMap} from './geographic-map'
 import {useSearchAreas,type Visibility} from './geographic-index'
@@ -163,7 +164,9 @@ export default function ExplorerMap({ ctx, browseArea, onVisibility, query, sele
     if (global && !ctx.params.has('bounds') && frameItems.length) fit(map, frameItems)
   }, [active, map, places.data, query, selected, frameItems, global, ctx.params])
   // The shared map frames places. A walk is a line without a place of its own, so frame its path here.
-  const walk = selected?.kind === 'APPROACH' ? selected : undefined
+  useSelectedPath(active ? map : undefined, selected)
+  const walk = selected?.kind === 'APPROACH' || (selected?.kind === 'PATH_SEGMENT' && selected.geometry?.type === 'LineString')
+    ? selected : undefined
   useEffect(() => { if (map && active && walk) fit(map, [walk]) }, [map, active, walk?.id, focus])
   useEffect(() => {
     if (!map || !active) return
