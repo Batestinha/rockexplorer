@@ -49,3 +49,52 @@ Use a single packet and one genuine source sector for the branch. For example, t
 Use the placeAccess rule and navigation formats in /library/guide-access.md. Only a new AREA receiving the anchor sector accepts this optional access object. Omit it to create the area without rules. The owner preserves rules on the old area and on the moving sector. Review the change in inherited rules explicitly. For a move between existing areas, use just the second edit with the receiving area's current revision. For an AREA move, use the same move shape with kind AREA and a REGION destination. A new REGION uses create with to set to null. Use a separate rename decision for an existing ancestor. Each record appears once per packet.
 
 Inspect projection.tree.accessScopes for each changed sector path. Before and after lists run from sector to region with each owner's id, revision and local accessRules. Check inherited restrictions and local overrides. The seal covers unchanged descendants, affected walking links and old and new parent scopes. The dependencies count excludes writes. Only effects should produce revision events. Refresh the importer and preview again if a seal or dependency changes. After publication compare rock receipt with effects, reread the same IDs and inspect the new and old browse paths, map, counts, access and scoped search results. Refresh downloaded areas to inspect the new branch offline.
+
+## First publication without a move
+
+Choose one of the following signed operations. Check the archive-inclusive catalogue, current parent records, access, source and intended names first. Reuse an existing identity through the hierarchy workflow if appropriate. Both operations preserve existing parent records, corrections, media and map ownership. Resolve conflicts against current evidence. A hold, a draft, a stale parent or an archived collision can prevent creation.
+
+### A new sector and optionally its missing ancestors
+
+Use this form when there are no initial listings to publish or when a sealed parent preview is needed. Use the normal **placeTree** AMEND packet above with the exact authorized original, guide and sourceId. The new sector UUID is the only plan.sectorId. Set context to `{"revision":0,"seal":null}`. All actions use revision 0 and decision enrich. Supply one create per missing container, one to three actions in total. No destination scope or existing-record action is allowed. The following synthetic values create an area and sector under a current region.
+
+```json
+[
+  {"mode":"create","kind":"AREA","name":"<area>","description":"","stage":"SCOUTED",
+   "to":{"id":"<current region UUID>","revision":4}},
+  {"mode":"create","kind":"SECTOR","name":"<sector>","description":"","stage":"SCOUTED",
+   "to":{"id":"<new area UUID>","revision":0}}
+]
+```
+
+For a new REGION include its own create with to null and use its UUID with revision zero in the area. For a current AREA supply just the sector pointing to that area's current revision. Geometry is optional on each create. Use the geometry form above for a deliberate unknown or reviewed location. Review projection.tree.effects and accessScopes, including the inherited path. The seal binds the complete current ancestry. Refresh the seal and review hash as in steps 3–4. Check the sealed preview again and publish only that decision. Verify the receipt and rock record for all new IDs. Subsequent listings use the normal guide index with the actual current sector and ancestors.
+
+### A new branch with initial listings in one transaction
+
+Use `rock create @request.json` with the usual object containing draft and records. This is a publication command. It runs validation and a locked rollback rehearsal before committing. The separate rock preview command applies to AMEND. There is no separate CREATE preview command. Do not use a trial submission for inspection.
+
+Use draft.contract **rocksuite.reviewed-guide-index.v1**, reader **atlas-listings-v2**, a fresh idempotencyKey UUID, places, climbs, held, inventory (climbs length plus held) and recordsSha256 (SHA256 of compact recursively sorted UTF-8 records JSON). Add this draft member for one exact authorized file.
+
+```json
+{"branch":{"guide":"<guide>","original":"<file SHA256>","sourceId":"<source UUID>"}}
+```
+
+* Include every ancestor in places. Current REGION and AREA references use {id,kind,name,parent,rev} with the current name, parent and revision. A region's parent is null. Each new SECTOR must have initial listings. Each new AREA contains a new sector and each new REGION contains a new area. Supply no rev on fresh places. Supply no existingChildren, mapSha256, aliases or retired predecessor. Use at most 4800 new records.
+* For a new container use {id,kind,name,parent,book,sha256,evidence} and optional basis. Use the immediate parent UUID or null for a region. Evidence is the independent assessment SHA256 for that identity and source. For each new BOULDER or CLIFF use the ordinary formation row with members in draft.climbs order and evidence equal to SHA256 of the compact JSON members array. The members are listing evidence digests.
+* Each new row has exactly one records item {id,aliases:[],contribution:{key:"guide_index:<id>",revision:1,withdrawn:false,claimIds,fields}}. Use claimIds [evidence,original] for a new REGION, AREA or SECTOR and [evidence] for a rock or listing. Every new row uses the same book and sha256 as branch.guide and branch.original. Each fields.sources array contains one file reference with that guide and sourceId, subjectId equal to this row's id, and url null.
+* For each new place including rocks use the following fields shape. Replace placeholders, including parentId. Container stages may also be DEVELOPMENT_STARTED or DEVELOPMENT_ADVANCED. A new rock uses DEVELOPMENT_ADVANCED and an empty description. Append no unrelated assets or navigation links.
+
+```json
+{"kind":"SECTOR","name":"<sector>","parentId":"<area UUID>","description":"","stage":"SCOUTED",
+ "visibility":"PUBLIC","generated":false,"grouping":{"membership":"EXPLICIT","nameComponents":[]},
+ "spatial":{"point":null,"footprint":null,"precision":"UNKNOWN","horizontalUncertaintyMetres":null,"evidenceIds":[]},
+ "sources":[{"kind":"file","guide":"<guide>","sourceId":"<source UUID>","subjectId":"<sector UUID>","url":null}],
+ "sectorId":null,"sectorIds":[],"parkingId":null,"segmentIds":[],"line":null,"grade":null,
+ "media":[],"characteristics":[],"establishment":[]}
+```
+
+Optional container geography uses the cartography point, footprint, precision and uncertainty in fields.spatial. Put basis on the corresponding draft.places row and set spatial.evidenceIds to ["rockingest:cartography:v1","basis:<basis>",evidence,original]. An explicit unknown uses basis unknown and the nulls above. Omit basis and leave evidenceIds empty for an unreviewed location. No placement authorizes navigation.
+
+Use /library/guide-roped.md and /library/guide-index.mjs for listing fields. Reference the new sector and exact area, region and optional rock UUIDs in the climb. Match label to printedLabel, preserve the original sourceKey and sheet reference, and use null grade in both places when unknown. No reading or locationHint is needed for an absent observation on this branch form. Keep the five processing entries. Include raw observations where present. A printed mark can identify an unnamed climb on its physical parent.
+
+After publication check rock receipt with the exact delivery digest before considering any retry. Verify all IDs and revision 1 events, compare rock record and rock coverage with the reviewed placement and check Explorer membership, labels and access independently. Later reconciliation can advance head revisions. A missing reply alone does not establish failure.

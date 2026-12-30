@@ -341,3 +341,42 @@ test('fresh region, new area and sector move share one projection independent of
   drift.get(route).record.revision++
   assert.throws(()=>revise(drift,signed,core),/changed since preview/)
 })
+
+test('first sector seals only the new chain and its actual ancestry',()=>{
+  function first(rows){
+    const p=make(rows)
+    p.plan.sectorId=newSector
+    p.plan.context.revision=0
+    p.review=digest(p.plan)
+    return packet(Buffer.from(JSON.stringify(p)))
+  }
+  const chain=[create(newSector,'SECTOR',ref(newArea,0)),create(newRegion,'REGION',null),create(newArea,'AREA',ref(newRegion,0))]
+  const p=first(chain)
+  const before=structuredClone(graph)
+  assert.deepEqual([...apply(graph,p).keys()].sort(),[newSector,newRegion,newArea].sort())
+  assert.deepEqual(graph,before)
+  const partial=first([chain[0],create(newArea,'AREA',ref(region))])
+  const result=projectTree(graph,partial,core)
+  assert.equal(result.tree.dependencies,1)
+  assert.deepEqual(result.tree.accessScopes[0].after.map(r=>r.id),[newSector,newArea,region])
+  sign(graph,partial)
+  const changed=structuredClone(graph)
+  changed.get(region).record.revision++
+  assert.throws(()=>revise(changed,partial,core),/Stale destination/)
+  const single=first([create(newSector,'SECTOR',ref(area))])
+  sign(graph,single)
+  assert.throws(()=>revise(changed,single,core),/Tree changed/)
+  for(const key of [area,region]){
+    const held=structuredClone(graph)
+    held.get(key).reviewHold={requestId:uid()}
+    assert.throws(()=>projectTree(held,single,core),/hold/)
+  }
+  for(const stage of ['SCOUTED','ARCHIVED']){
+    const conflict=new Map(graph)
+    conflict.set(...state(uid(),'SECTOR',area,{stage,name:'NEW '+newSector}))
+    assert.throws(()=>projectTree(conflict,single,core),/already present/)
+  }
+  for(const rows of [[chain[0]],[chain[1]],[...chain.slice(0,2),move(area,'AREA',ref(newRegion,0))],
+    [create(newSector,'SECTOR',ref(area)),chain[1]]])
+    assert.throws(()=>projectTree(graph,first(rows),core))
+})

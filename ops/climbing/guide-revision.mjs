@@ -1796,6 +1796,12 @@ SELECT t.id AS record_id,t.head::integer AS head,t.revision,k.field,coalesce(
    AND m.request#>>'{p,request}'=t.mutation_id::text
    AND m.request#>>'{grant,id}'=t.decision_id AND m.request#>>'{grant,kind}'='SERVICE'
    AND m.request#>>'{grant,manifest}'=m.request_sha256)
+  OR (k.field='spatial' AND t.operation='CREATE' AND t.revision=1 AND t.human='false'
+   AND t.actor='service:rockingest' AND m.request->>'contract'='rockingest.guide-branch.v1'
+   AND m.request#>>'{grant,id}'=t.decision_id AND m.request#>>'{grant,manifest}'=m.request_sha256
+   AND m.request->'positions'->(t.id::text)=t.fields->'spatial'
+   AND t.fields#>>'{spatial,evidenceIds,0}'='rockingest:cartography:v1'
+   AND t.fields#>>'{spatial,evidenceIds,3}'=m.request->>'original')
   OR (k.field='spatial' AND t.operation='MEDIA' AND t.actor='service:rockexplorer:guide-photos'
    AND m.request->>'operation' IN ('PUBLISH_VERIFIED_GUIDE_PHOTOS','REVIEW_GUIDE_PLACEMENT_AND_MEDIA')
    AND t.decision_id ~ '^guide-photos:[a-f0-9]{64}$' AND
@@ -1836,9 +1842,12 @@ export function projectTree(graph,p,core,histories=new Map()){
   assert.deepEqual(context,{revision,seal,...(destination?{destination}:{})})
   assert(p.operation==='AMEND'&&p.plan.subject==='placeTree'&&(seal===null||hex(seal)))
   const original=id=>graph.get(id)?.record
-  const anchor=available(graph.get(sectorId))
-  assert(anchor.kind==='SECTOR'&&anchor.revision===revision,'Stale origin sector')
-  const area=original(anchor.parentId),region=original(area?.parentId)
+  const first=revision===0
+  const anchor=first?null:available(graph.get(sectorId))
+  if(first)assert(!destination&&!graph.has(sectorId)&&actions.length<=3&&
+    actions.every((a,i)=>a.revision===0&&p.edits[i].value.mode==='create'),'Expected only fresh containers')
+  else assert(anchor.kind==='SECTOR'&&anchor.revision===revision,'Stale origin sector')
+  const area=original(anchor?.parentId),region=original(area?.parentId)
   const branch=new Set([sectorId,area?.id,region?.id].filter(Boolean))
   const changes=new Map(),patches=new Map(),merges=new Map(),used=new Set(),refs=new Map()
   const current=id=>changes.get(id)?.record??original(id)
@@ -1950,6 +1959,16 @@ export function projectTree(graph,p,core,histories=new Map()){
     }
   }
   for(const [,v] of create)if(v.to)ref(v.to,[v.kind==='AREA'?'REGION':'AREA'])
+  if(first){
+    assert(changes.get(sectorId)?.record.kind==='SECTOR','Anchor the new sector')
+    used.add(sectorId)
+    const normalize=s=>s.normalize('NFKC').trim().toLowerCase().replace(/\s+/gu,' ')
+    for(const [id] of create){
+      const r=current(id)
+      for(const {record:old} of graph.values())assert(old.kind!==r.kind||old.parentId!==r.parentId||
+        normalize(old.name)!==normalize(r.name),'Place already present in branch history')
+    }
+  }
   for(const [i,{value:v}] of p.edits.entries()){
     if(!['move','merge'].includes(v.mode))continue
     const id=actions[i].recordId
@@ -2067,7 +2086,7 @@ export function projectTree(graph,p,core,histories=new Map()){
     const {mode,kind}=p.edits[i].value
     return placeKinds.includes(kind)&&['move','merge','rename'].includes(mode)?[recordId]:[]
   }))
-  const {reads,accessScopes}=treeDependencies(roots,active,links,graph,changes,refs,sectorId,newSector)
+  const {reads,accessScopes}=treeDependencies(roots,active,links,graph,changes,refs,sectorId,newSector,first)
   const dependencies=[...reads].sort().map(id=>[id,digest(graph.get(id))])
   const stamp=digest([dependencies,effects.map(({id})=>[id,digest(graph.get(id)??null),digest(changes.get(id))])])
   assert(seal===null||seal===stamp,'Tree changed since preview. Inspect the new projection.')
@@ -2079,9 +2098,9 @@ export function projectTree(graph,p,core,histories=new Map()){
   return {changes,tree:{seal:stamp,content,effects,dependencies:dependencies.length,accessScopes}}
 }
 
-function treeDependencies(roots,active,links,graph,changes,refs,sectorId,newSector){
+function treeDependencies(roots,active,links,graph,changes,refs,sectorId,newSector,first){
   const reads=new Set(),accessScopes=[]
-  if(!roots.size)return {reads,accessScopes}
+  if(!roots.size&&!first)return {reads,accessScopes}
   const watch=id=>{
     if(changes.has(id))return
     const state=graph.get(id)
@@ -2114,6 +2133,11 @@ function treeDependencies(roots,active,links,graph,changes,refs,sectorId,newSect
       id=r.parentId
     }
     return path
+  }
+  if(first){
+    const after=scope(sectorId,true)
+    assert.deepEqual(after.map(x=>x.kind),['SECTOR','AREA','REGION'],'Incomplete branch')
+    return {reads,accessScopes:[{before:[],after}]}
   }
   for(const id of [sectorId,...roots])scope(id,false)
   for(const id of refs.keys())scope(id,true)

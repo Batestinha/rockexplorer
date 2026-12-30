@@ -7,7 +7,8 @@ import pg from 'pg'
 import {ClimbingStore} from './services/climbing-api/dist/store.js'
 import {PlatformSourceApproval} from './services/climbing-api/dist/source-authorization.js'
 import {ClimbingRecordSchema,assertClimbingGraph} from './dist/climbing/model.js'
-import {ContributionSchema,resolveClimbingGrade,newSourceRecord} from './dist/climbing/record-state.js'
+import {ContributionSchema,resolveClimbingGrade,newSourceRecord,assertNoPendingSourceAssessment,
+  RecordStateSchema,resolveRecordState,canonicalValue} from './dist/climbing/record-state.js'
 import {z} from 'zod'
 const sha=value=>createHash("sha256").update(value).digest("hex")
 const bytes=read('/packet/draft.json'), raw=read('/packet/records.json')
@@ -15,9 +16,14 @@ const plan=JSON.parse(bytes), inputs=JSON.parse(raw)
 const physical=plan.reader==='atlas-physical-v1'
 const listings=plan.reader==='atlas-listings-v2'
 const atlas=plan.reader==='atlas-paired-v1'||physical||listings
+const branch=Object.hasOwn(plan,'branch')
+const container=kind=>['REGION','AREA','SECTOR'].includes(kind)
+const freshSector=x=>branch&&x?.kind==='SECTOR'&&!x.rev
+const positions=new Map()
 if(listings){
   assert(plan.places.every(p=>Number.isSafeInteger(p.rev)&&p.rev>0||
-    p.rev===undefined&&['CLIFF','BOULDER'].includes(p.kind)&&Array.isArray(p.members)&&!p.retiredPredecessor))
+    p.rev===undefined&&!p.retiredPredecessor&&(branch&&container(p.kind)||
+      ['CLIFF','BOULDER'].includes(p.kind)&&Array.isArray(p.members))))
   assert(!plan.mapSha256)
 }
 const slot=(id,n)=>id+'/'+n.normalize('NFKC').trim().toLowerCase().replace(/[’′]/gu,"'")
@@ -37,6 +43,22 @@ assert.equal(expected.size,plan.places.length+plan.climbs.length)
 assert(inputs.length>0&&inputs.length<=9000)
 const ids=new Set(), parents=new Set(), keys=new Set()
 const fieldsById=new Map(inputs.map(x=>[x.id,x.contribution.fields]))
+if(branch){
+  const {guide,original,sourceId}=plan.branch
+  assert.deepEqual(plan.branch,{guide,original:hex.parse(original),sourceId:uuid.parse(sourceId)})
+  assert(listings&&typeof guide==='string'&&guide.trim()&&!existing.length&&inputs.length<=4800)
+  assert(plan.climbs.length&&plan.climbs.every(x=>freshSector(expected.get(x.sector))&&
+    ['PROBLEM','ROUTE','PITCH'].includes(x.kind)&&x.key),'A new sector needs initial listings')
+  for(const p of plan.places){
+    const parent=expected.get(p.parent)
+    if(p.rev)assert(['AREA','REGION'].includes(p.kind)&&!fieldsById.has(p.id))
+    else assert(!p.key&&!p.retiredPredecessor)
+    if(p.kind==='REGION')assert.equal(p.parent,null)
+    else if(p.kind==='AREA')assert(parent?.kind==='REGION'&&(!p.rev||parent.rev))
+    else if(p.kind==='SECTOR')assert(parent?.kind==='AREA')
+    else assert(!p.rev&&['CLIFF','BOULDER'].includes(p.kind)&&freshSector(parent))
+  }
+}
 const pitchOwners=new Map()
 function checkProjection(record,fields){
   const projected=resolveClimbingGrade(fields)
@@ -56,11 +78,32 @@ for (const input of inputs){
   assert.equal(c.revision,1)
   assert.equal(c.withdrawn,false)
   const f=c.fields
+  const place=branch&&container(ref.kind)
+  if(branch){
+    assertNoPendingSourceAssessment(f)
+    const [s]=f.sources
+    assert(f.sources.length===1&&s.subjectId===id&&s.sourceId===plan.branch.sourceId&&
+      s.guide===ref.book&&ref.book===plan.branch.guide&&ref.sha256===plan.branch.original&&
+      s.kind==='file'&&!s.url&&hex.parse(ref.evidence)!==ref.sha256,'Branch original or source mismatch')
+    assert(f.sectorId===null&&!f.sectorIds.length&&f.parkingId===null&&!f.segmentIds.length&&f.line===null)
+    if(!ref.key)assert.deepEqual(f.grouping,{membership:'EXPLICIT',nameComponents:[]})
+    const {point,footprint,precision,horizontalUncertaintyMetres,evidenceIds}=f.spatial
+    if(place&&Object.hasOwn(ref,'basis')){
+      assert(['documented','inferred','field-verified','unknown'].includes(ref.basis))
+      assert((precision==='UNKNOWN')===(!point&&!footprint)&&(ref.basis==='unknown')===(precision==='UNKNOWN'))
+      if(precision==='UNKNOWN')assert.equal(horizontalUncertaintyMetres,null)
+      assert.deepEqual(evidenceIds,['rockingest:cartography:v1','basis:'+ref.basis,ref.evidence,ref.sha256])
+      positions.set(id,f.spatial)
+    }else{
+      assert(!Object.hasOwn(ref,'basis'))
+      assert.deepEqual(f.spatial,{point:null,footprint:null,precision:'UNKNOWN',horizontalUncertaintyMetres:null,evidenceIds:[]})
+    }
+  }
   const roped=listings&&['ROUTE','PITCH'].includes(f.kind)
   const problem=listings&&f.kind==='PROBLEM'
   const pitch=roped&&f.kind==='PITCH'
   if(roped||problem){
-    if(problem&&ref.grade===null)assert(f.information?.gradeReadings?.length,'An unset problem grade requires source readings')
+    if(problem&&ref.grade===null&&!branch)assert(f.information?.gradeReadings?.length,'An unset problem grade requires source readings')
     if(ref.grade!==null)assert.deepEqual(z.tuple([z.string().trim().min(1),z.string().trim().min(1)]).parse(ref.grade),ref.grade)
     if(f.information){
       assert(Object.keys(f.information).every(k=>['schemaVersion','gradeReadings'].includes(k)||roped&&k==='classifications'))
@@ -100,18 +143,22 @@ for (const input of inputs){
   assert.deepEqual(Object.keys(f).sort(),[
     'kind','name','parentId','description','visibility','stage','generated','spatial','sectorId','sectorIds',
     'parkingId','segmentIds','line','sources','media','characteristics','establishment','grade',
-    ...(ref.key?['climb']:[]),...(atlas&&ref.key?['printedLabel']:[]),
+    ...(ref.key?['climb']:branch?['grouping']:[]),...(atlas&&ref.key?['printedLabel']:[]),
     ...(problem&&f.information?['information']:[]),
     ...(roped?['information','roped',...(!pitch?['route']:[])].filter(k=>Object.hasOwn(f,k)):[])].sort())
   assert.equal(f.name,ref.name)
   assert.equal(f.kind,ref.kind)
-  assert.equal(f.stage,'DEVELOPMENT_ADVANCED')
+  if(place)assert(['SCOUTED','DEVELOPMENT_STARTED','DEVELOPMENT_ADVANCED'].includes(f.stage))
+  else assert.equal(f.stage,'DEVELOPMENT_ADVANCED')
   assert(!f.generated&&f.visibility==='PUBLIC'&&f.sources.length>0&&(f.name||atlas&&f.printedLabel))
-  if((physical||listings)&&!ref.key){
+  if(place){
+    assert(ref.name.trim()&&!ref.members)
+    assert.deepEqual(c.claimIds,[ref.evidence,ref.sha256])
+  }else if((physical||listings)&&!ref.key){
     // A guide-named rock is searchable under its sector. Never copy a
     // sector's coordinates, or infer a map point from a photograph.
     const sector=expected.get(ref.parent)
-    assert((ref.kind==='BOULDER'||listings&&ref.kind==='CLIFF')&&sector?.kind==='SECTOR'&&sector.rev&&ref.name.trim())
+    assert((ref.kind==='BOULDER'||listings&&ref.kind==='CLIFF')&&sector?.kind==='SECTOR'&&(sector.rev||branch)&&ref.name.trim())
     assert(!f.spatial.point&&f.spatial.precision==='UNKNOWN'&&!f.spatial.evidenceIds.length)
     assert.equal(f.sources.length,1)
     assert.equal(f.sources[0].guide,ref.book)
@@ -134,10 +181,10 @@ for (const input of inputs){
     assert(ref.url ? ref.edition==='cabo-da-roca'&&/^web-\d+$/.test(ref.page) :
       ref.page.startsWith(ref.sha256.slice(0,16)+'-')&&/^[a-f0-9]{64}$/.test(ref.sourceKey))
     assert.equal(f.printedLabel,ref.label)
-    if(pitch||ref.kind==='ROUTE')assert(typeof ref.label==='string'&&!/[\p{Cc}]/u.test(ref.label)&&ref.label.trim()&&ref.label===ref.label.trim())
+    if(branch||pitch||ref.kind==='ROUTE')assert(typeof ref.label==='string'&&!/[\p{Cc}]/u.test(ref.label)&&ref.label.trim()&&ref.label===ref.label.trim())
     else assert.match(ref.label,/^(?:[0-9]+(?:[.]\d+)?[a-z'’′]?|[A-Za-z]['’′]?)$/u)
     const sector=expected.get(ref.sector)
-    assert(sector?.kind==='SECTOR'&&sector.rev)
+    assert(sector?.kind==='SECTOR'&&(sector.rev||branch))
     assert.equal(f.climb.ownership,ref.rock?'ROCK':'SECTOR')
     assert.equal(f.climb.areaId,sector.parent)
     assert.equal(f.climb.regionId,expected.get(sector.parent).parent)
@@ -162,10 +209,13 @@ for (const input of inputs){
     uuid.parse(s.sourceId)
     if(s.url)assert(/^https:\/\/(www\.)?cabodaroca\.pt\//.test(s.url))
   }
-  assert(!f.media.length&&!f.line&&!f.establishment.length&&!f.description&&!f.characteristics.length)
-  assert(!f.spatial.footprint&&!f.spatial.measurement)
-  assert(!f.spatial.point||(['SECTOR','BOULDER'].includes(f.kind)&&f.spatial.precision==='APPROXIMATE'&&c.claimIds.includes(plan.mapSha256)))
-  assert.deepEqual(f.spatial.point?.coordinates??null,ref.gps??null)
+  assert(!f.media.length&&!f.line&&!f.establishment.length&&(place||!f.description)&&!f.characteristics.length)
+  assert(!f.spatial.measurement)
+  if(!positions.has(id)){
+    assert(!f.spatial.footprint)
+    assert(!f.spatial.point||(['SECTOR','BOULDER'].includes(f.kind)&&f.spatial.precision==='APPROXIMATE'&&c.claimIds.includes(plan.mapSha256)))
+    assert.deepEqual(f.spatial.point?.coordinates??null,ref.gps??null)
+  }else assert(!Object.hasOwn(ref,'gps'))
   if(ref.key){
     assert((pitch||['PROBLEM','ROUTE'].includes(f.kind))&&!keys.has(ref.key))
     keys.add(ref.key)
@@ -179,7 +229,7 @@ for (const input of inputs){
     assert.equal(f.sources[0].url,ref.url)
     assert.equal(f.climb.sectorId,ref.sector)
     assert.equal(f.climb.rockId,ref.rock)
-    assert(!f.climb.omissions.length&&!f.climb.drawings.length&&f.climb.locationHint)
+    assert(!f.climb.omissions.length&&!f.climb.drawings.length&&(branch||f.climb.locationHint))
     assert.deepEqual(f.climb.processing.map(p=>[p.element,p.status]),
       ['location','photograph','line','access','container_maps'].map(e=>[e,'PENDING']))
     let parent=f.parentId
@@ -258,6 +308,7 @@ async function machineGrant(){
   return {id:'service:rockingest',decisionId:id}
 }
 const action=process.env.GUIDE_ACTION
+if(branch)assert(['validate','verify-machine','publish-machine','rehearse-machine'].includes(action))
 assert(['validate','rehearse','publish','verify-machine','publish-machine','rehearse-machine'].includes(action))
 if(action==='validate')process.exit(0)
 if(action==='verify-machine'){await machineGrant();console.log('Platform grant verified');process.exit(0)}
@@ -283,6 +334,15 @@ const verify=async()=>{
   return {id:'service:rockingest',decisionId:check.authorizationId}
 }
 const actor=await verify()
+// A branch has no existing writes. Reproduce each complete state from the
+// granted bytes, independently of grouping, before consulting the live graph.
+const exact=new Map()
+if(branch)for(const {id,contribution} of inputs){
+  const state=newSourceRecord(id,contribution)
+  if(positions.has(id))state.corrections.spatial=positions.get(id)
+  state.record={...resolveRecordState(state),revision:1}
+  exact.set(id,RecordStateSchema.parse(state))
+}
 const db=await pool.connect()
 try{
  await db.query("BEGIN")
@@ -294,6 +354,10 @@ try{
    assert.equal(prior.rows.length,ids.size)
    assert.equal(new Set(prior.rows.map(r=>r.record_id)).size,ids.size)
    for(const row of prior.rows)assert(ids.has(row.record_id)&&row.decision_id===actor.decisionId&&row.actor===actor.id)
+   if(branch){
+     const journal=await db.query('SELECT request_sha256 FROM climbing.mutations WHERE actor=$1 AND mutation_id=$2',[actor.id,mutation])
+     assert.equal(journal.rows[0]?.request_sha256,hash,'Conflicting branch replay')
+   }
    console.log(JSON.stringify({replayed:true,mutation,count:prior.rows.length}))
    await db.query("ROLLBACK")
  }else{
@@ -302,7 +366,9 @@ try{
    for(const ref of plan.places.filter(p=>p.rev)){
      const state=snap.states.get(ref.id),r=state?.record
      assert(r&&r.revision===ref.rev&&r.kind===ref.kind&&r.name===ref.name&&r.stage!=='ARCHIVED'&&r.parentId===ref.parent)
-     if(listings&&plan.places.some(x=>!x.rev&&x.parent===r.id))
+     if(branch)assert(r.visibility==='PUBLIC'&&!r.obsolete&&(!r.review||r.review==='ACCEPTED')&&
+       !state.reviewHold&&!state.pendingCompletion&&!state.pendingUpdate&&!state.pendingCorrections,'Protected branch ancestor')
+     if(listings&&!branch&&plan.places.some(x=>!x.rev&&x.parent===r.id))
        assert(r.visibility==='PUBLIC'&&!r.obsolete&&!r.review&&!state.reviewHold&&!state.pendingCompletion&&
          !state.pendingUpdate&&!state.pendingCorrections,'Sector pending review or unavailable')
      if(listings&&plan.climbs.some(x=>x.kind==='ROUTE'&&!x.name&&(x.rock===r.id||x.sector===r.id))){
@@ -349,7 +415,7 @@ try{
        const referenced=await db.query("SELECT 1 FROM climbing.climb_heads WHERE operation='UPSERT' AND (climb_id=ANY($1::text[]) OR context_ids && $2::text[]) LIMIT 1",[existing.filter(x=>x.revision===undefined).map(x=>x.id),[...retired.keys()]])
        assert(!referenced.rowCount,'Logbook reference')
      }
-     for(const r of all)if(['BOULDER','CLIFF'].includes(r.kind)&&!retired.has(r.id)){
+     for(const r of all)if((['BOULDER','CLIFF'].includes(r.kind)||branch&&container(r.kind))&&!retired.has(r.id)){
        assert(!rockKeys.has(key(r.parentId,r.name)),'Rock already present in owner history')
      }
      for(const x of existing){
@@ -383,7 +449,26 @@ try{
    assertClimbingGraph([...all,...inputs.map(x=>({id:x.id,revision:1,...x.contribution.fields}))])
    console.log('graph validated',all.length)
    // Each chunk carries parents before children and the whole index shares one transaction.
-   for(let pos=0;pos<inputs.length;pos+=4800){
+   if(branch){
+     for(const spatial of positions.values())if(spatial.footprint)
+       assert((await db.query('SELECT ST_IsValid(ST_GeomFromGeoJSON($1::jsonb)) ok',
+         [JSON.stringify(spatial.footprint)])).rows[0].ok,'Invalid branch footprint')
+     const changes=structuredClone(exact)
+     for(const state of changes.values())assert.deepEqual(await store.normalizeAliases(db,state),state,'Aliased reference')
+     // Use the same explicit hierarchy persistence as a sealed placeTree.
+     await store.persistGraph(db,actor,mutation,snap.states,changes,new Map(),'EDIT',mutation,true)
+     assert.deepEqual([...changes.keys()].sort(),[...ids].sort(),'Unexpected dependent changes')
+     const request={contract:'rockingest.guide-branch.v1',original:plan.branch.original,
+       grant:{id:actor.decisionId,manifest:hash,recordsHash:sha(raw),importer:sha(read(new URL(import.meta.url)))},
+       positions:Object.fromEntries(positions)}
+     await db.query('INSERT INTO climbing.mutations(actor,mutation_id,request_sha256,request,response) VALUES($1,$2,$3,$4,$5)',
+       [actor.id,mutation,hash,request,{complete:true,records:[...ids]}])
+     const rows=await db.query(`SELECT c.record_id,c.state FROM climbing.changes c
+       JOIN climbing.records r ON r.id=c.record_id AND r.state=c.state AND r.revision=1
+       WHERE c.mutation_id=$1 AND c.actor=$2 AND c.decision_id=$3 AND c.operation='CREATE'`,[mutation,actor.id,actor.decisionId])
+     assert.equal(rows.rowCount,exact.size)
+     for(const row of rows.rows)assert(canonicalValue(row.state)===canonicalValue(exact.get(row.record_id)),'Branch projection drift')
+   }else for(let pos=0;pos<inputs.length;pos+=4800){
      await store.projectSources(db,actor,mutation,inputs.slice(pos,pos+4800),pos?undefined:snap)
      console.log('projected',Math.min(pos+4800,inputs.length))
    }
