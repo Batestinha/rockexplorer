@@ -3,9 +3,11 @@ Description=Advance RockExplorer guide digitization
 Wants=topomare-rockexplorer-digitize@owner.service topomare-rockexplorer-digitize@catalog.service topomare-rockexplorer-digitize@vision.service
 After=topomare-rockexplorer-digitize@owner.service topomare-rockexplorer-digitize@catalog.service topomare-rockexplorer-digitize@vision.service
 [Service]
-Type=oneshot
+Type=exec
+KillMode=mixed
+TimeoutStopSec=infinity
 WorkingDirectory=/var/lib/topomare/rockexplorer-climbing/digitize/current
-ExecStart=/usr/bin/python3 -Bu workflow.py
+ExecStart=/usr/bin/python3 -Bu workflow.py --drain
 UMask=0077
 TimeoutStartSec=infinity
 Nice=15

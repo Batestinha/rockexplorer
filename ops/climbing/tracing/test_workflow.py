@@ -2,6 +2,7 @@ import base64
 import json
 from pathlib import Path
 import tempfile
+import threading
 import unittest
 from unittest.mock import patch
 import workflow as w
@@ -22,7 +23,7 @@ class Workflow(unittest.TestCase):
         self.committed=False
         self.actions=[]
         self.page=dict(through=3,ids=['p'],rows=[self.row])
-        for obj,value in [('STATE',self.state),('invoke',self.invoke),('release_lock',lambda:(self.state/'lock').open('a')),('ensure_runtimes',lambda:None)]:
+        for obj,value in [('STATE',self.state),('ROOT',self.state),('invoke',self.invoke),('release_lock',lambda:(self.state/'lock').open('a')),('ensure_runtimes',lambda **_:None)]:
             p=patch.object(w,obj,value)
             p.start()
             self.addCleanup(p.stop)
@@ -121,6 +122,99 @@ class Workflow(unittest.TestCase):
         ticket=json.loads(next(self.state.glob('*/paired.json')).read_bytes())
         self.assertEqual(ticket['trace']['equivalents'],self.comparisons)
         self.assertEqual(ticket['inspection']['equivalents'],self.comparisons)
+
+    def enqueue(self,n):
+        for i in range(1,n):
+            key=str(i)
+            row={**self.row,'id':key,'members':[key],'sha':w.sha(key.encode())}
+            self.page['rows'].append(row)
+            self.page['ids'].append(key)
+        w.scan(self.db)
+        return self.db.execute('select * from job order by key').fetchall()
+
+    def test_drain_overlaps_reviews_and_refills_before_slow_sibling(self):
+        jobs=self.enqueue(4)
+        slow,fast=jobs[:2]
+        overlap=threading.Barrier(2,timeout=5)
+        refilled=threading.Event()
+        visited=[]
+        def fake_review(db,job,source,root):
+            visited.append(job['photo'])
+            if job['key'] in (slow['key'],fast['key']):
+                overlap.wait()
+                if job['key']==slow['key']:
+                    self.assertTrue(refilled.wait(5))
+            else:
+                refilled.set()
+            w.advance(db,job['key'],'deferred','done',3600)
+        with patch.object(w,'review',fake_review):
+            w.drain(self.db,threading.Event())
+        self.assertCountEqual(visited,[j['photo'] for j in jobs])
+        self.assertEqual(w.summary(self.db)['counts'],{'deferred':4})
+
+    def test_serial_publication_during_parallel_review(self):
+        jobs=self.enqueue(4)
+        for job in jobs[:2]:
+            w.advance(self.db,job['key'],'ready')
+        together=threading.Barrier(3,timeout=5)
+        publishing=threading.Lock()
+        published=[]
+        def fake_publish(db,job,source,root):
+            self.assertTrue(publishing.acquire(blocking=False))
+            try:
+                if not published:
+                    together.wait()
+                published.append(job['key'])
+                w.advance(db,job['key'],'verified')
+            finally:
+                publishing.release()
+        def fake_review(db,job,source,root):
+            together.wait()
+            w.advance(db,job['key'],'ready')
+        with patch.object(w,'review',fake_review),patch.object(w,'publish',fake_publish):
+            w.drain(self.db,threading.Event())
+        self.assertCountEqual(published,[j['key'] for j in jobs])
+        self.assertEqual(w.summary(self.db)['counts'],{'verified':4})
+        self.assertEqual(self.db.execute('select sum(attempts) from job').fetchone()[0],0)
+
+    def test_private_drain_and_resume_after_cooldown(self):
+        self.enqueue(1)
+        w.tick(self.db)
+        self.answer=dict(decision='approve',reason='verified')
+        (self.state/'review-only').touch()
+        w.drain(self.db,threading.Event())
+        self.assertEqual(w.summary(self.db)['counts'],{'ready':1})
+        self.assertNotIn('stage',self.actions)
+        (self.state/'review-only').unlink()
+        w.write(self.state/'resume.json',dict(after=w.time.time()+3600))
+        self.committed=True
+        w.drain(self.db,threading.Event())
+        self.assertEqual(w.summary(self.db)['counts'],{'verified':1})
+        self.assertEqual(self.actions.count('stage'),1)
+        self.assertEqual(self.actions.count('apply'),0)
+
+    def test_claim_survives_change_of_key(self):
+        old=self.enqueue(1)[0]
+        self.row['revision']+=1
+        self.page['through']+=1
+        w.scan(self.db)
+        self.assertNotEqual(w.select_job(self.db,w.VISUAL)['key'],old['key'])
+        self.assertIsNone(w.select_job(self.db,w.VISUAL,{old['photo']}))
+
+    def test_failure_isolated_and_stop_drains(self):
+        jobs=self.enqueue(4)
+        stop=threading.Event()
+        together=threading.Barrier(2,timeout=5)
+        def fake_review(db,job,source,root):
+            together.wait()
+            stop.set()
+            if job['key']==jobs[0]['key']:
+                raise ValueError('bad source')
+            w.advance(db,job['key'],'review')
+        with patch.object(w,'review',fake_review):
+            w.drain(self.db,stop)
+        self.assertEqual(w.summary(self.db)['counts'],{'pending':3,'review':1})
+        self.assertEqual(self.db.execute('select count(*) from job where attempts=1 and due>unixepoch()').fetchone()[0],1)
 
     def test_no_self_approval(self):
         self.answer=dict(decision='approve',reason='skipped drawing')

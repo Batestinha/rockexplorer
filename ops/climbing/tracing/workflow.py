@@ -1,5 +1,6 @@
 """Resumable RockExplorer enrolment, visual review and verified owner publication."""
 import argparse
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 import base64
 import fcntl
 import contextlib
@@ -7,7 +8,9 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import signal
 import sqlite3
+import threading
 import subprocess
 import time
 import uuid
@@ -24,6 +27,13 @@ RUNNERS={
     'vision':['python','-IB','vision.py'],
     'artwork':['python','-B','artwork.py']
 }
+
+
+# The two disposable model homes fit in the vision runtime together.
+# Bound peak image scratch memory by taking turns only for OpenCV work.
+REVIEWERS=2
+artwork_lock=threading.Lock()
+cooldown_lock=threading.Lock()
 
 
 class Pause(Exception):
@@ -60,7 +70,7 @@ def check():
         raise Pause('pressure')
 
 
-def ensure_runtimes():
+def ensure_runtimes(*,busy=False):
     check()
     proof=RESIDENT/'authority/proof'
     targets={'owner':('rockexplorer-climbing-api-1','owner.image'),'catalog':('rockdb-api-1','api.image')}
@@ -71,6 +81,8 @@ def ensure_runtimes():
         if current[i]!=pin:
             raise Pause('deployment in progress')
         if current[i+len(targets)]!=pin:
+            if busy:
+                raise Pause('draining for runtime update')
             if (ROOT/'review-only').exists():
                 raise Pause('private review waits for release')
             with release_lock():
@@ -79,8 +91,22 @@ def ensure_runtimes():
             raise Pause('following new '+role+' release')
 
 
+def cooling_down():
+    resume=STATE/'resume.json'
+    return resume.exists() and json.loads(resume.read_bytes())['after']>time.time()
+
+
 def invoke(role,**data):
+    if role=='artwork':
+        with artwork_lock:
+            return run_adapter(role,data)
+    return run_adapter(role,data)
+
+
+def run_adapter(role,data):
     check()
+    if role=='vision' and cooling_down():
+        raise Pause('model cooldown')
     if data.get('action') in ('apply','stage','rehearse') and (ROOT/'review-only').exists():
         raise Pause('private review')
     name='vision' if role=='artwork' else role
@@ -90,8 +116,9 @@ def invoke(role,**data):
     if result.returncode:
         reason=result.stderr.decode(errors='replace')[-680:]
         if role=='vision' and 'model unavailable' in reason:
-            write(STATE/'resume.json',dict(after=time.time()+1800,reason=reason.splitlines()[-1]))
-            raise Pause(reason.splitlines()[-1])
+            with cooldown_lock:
+                write(STATE/'resume.json',dict(after=time.time()+1800,reason=reason.splitlines()[-1]))
+            raise Pause('model cooldown')
         raise RuntimeError(role+': '+reason)
     return json.loads(result.stdout)
 
@@ -387,7 +414,7 @@ def publish(db,job,source,root):
     receipt=invoke('owner',action='lookup',**args)
     if not receipt['committed']:
         with release_lock():
-            ensure_runtimes()
+            ensure_runtimes(busy=True)
             preview=invoke('owner',action='preview',**args)
             write(root/'preview.json',preview)
             args['expected']=preview['seal']
@@ -407,39 +434,59 @@ def publish(db,job,source,root):
     advance(db,key,'verified')
 
 
+VISUAL=('pending','review','approved','deferred','waiting-owner')
+PUBLICATION=('committed','ready')
+
+
+def select_job(db,stages,excluded=(),photo=None,early=False):
+    params=[*stages]
+    query='select * from job where live=1 and stage in ('+','.join('?' for _ in stages)+')'
+    if not early:
+        query+=' and due<=unixepoch()'
+    if photo:
+        query+=' and photo=?'
+        params.append(photo)
+    if excluded:
+        query+=' and photo not in ('+','.join('?' for _ in excluded)+')'
+        params.extend(excluded)
+    return db.execute(query+"""
+        order by case stage when 'committed' then 0 when 'ready' then 1 when 'approved' then 2
+          when 'review' then 3 else 4 end,
+          attempts, photo in (select sha from comparison_queue) desc, updated, key limit 1""",params).fetchone()
+
+
 def tick(db,photo=None,private=False):
-    resume=STATE/'resume.json'
-    if resume.exists() and json.loads(resume.read_bytes())['after']>time.time():
-        raise Pause('model cooldown')
     scan(db)
-    job=db.execute("""select * from job where live=1 and (due<=unixepoch() or (?=1 and ? is not null))
-        and stage in ('pending','review','approved','committed','deferred','waiting-owner')
-        and (? is null or photo=?) and (?=0 or stage not in ('approved','committed') or (? is not null and stage='approved'))
-        order by case stage when 'committed' then 0 when 'approved' then 1 when 'review' then 2 else 3 end,
-          attempts, photo in (select sha from comparison_queue) desc, updated, key limit 1""",(int(private),photo,photo,photo,int(private),photo)).fetchone()
-    if not job:
-        return
+    stages=VISUAL if private else PUBLICATION+VISUAL
+    if private and not photo:
+        stages=tuple(stage for stage in stages if stage!='approved')
+    job=select_job(db,stages,photo=photo,early=private and bool(photo))
+    if job:
+        process(db,job,private)
+
+
+def process(db,job,private):
     key=job['key']
-    source=json.loads(job['source'])
-    if digest(source)!=key:
-        raise ValueError('source drift')
     root=STATE/key
-    root.mkdir(exist_ok=True)
-    if not (root/'source.json').exists():
-        write(root/'source.json',source)
     try:
-        if (root/'approved.json').exists():
-            if compare(db,job,source,root) and not private:
-                try:
-                    publish(db,job,source,root)
-                except Pause as pause:
-                    if str(pause)=='release or heavy work active':
-                        # Keep visual work moving during sustained release traffic.
-                        advance(db,key,db.execute('select stage from job where key=?',(key,)).fetchone()[0],str(pause),240)
-                    raise
-        else:
+        source=json.loads(job['source'])
+        if digest(source)!=key:
+            raise ValueError('source drift')
+        root.mkdir(exist_ok=True)
+        if not (root/'source.json').exists():
+            write(root/'source.json',source)
+        if job['stage'] not in PUBLICATION and not (root/'approved.json').exists():
             review(db,job,source,root)
-    except Pause:
+        elif job['stage'] in PUBLICATION or compare(db,job,source,root):
+            if private:
+                advance(db,key,'ready')
+            else:
+                publish(db,job,source,root)
+    except Pause as pause:
+        if str(pause)=='release or heavy work active':
+            # An interrupted verification resumes from its durable commit.
+            stage=db.execute('select stage from job where key=?',(key,)).fetchone()[0]
+            advance(db,key,stage,str(pause),240)
         raise
     except Exception as error:
         with db:
@@ -456,13 +503,68 @@ def tick(db,photo=None,private=False):
     print(key,db.execute('select stage from job where key=?',(key,)).fetchone()[0],flush=True)
 
 
+def worker(job,visual):
+    # Visual tasks stop at 'ready'. Only the publication slot can write
+    # to Catalog and the owner. No SQLite transaction spans inference.
+    with contextlib.closing(sqlite3.connect(STATE/'queue.sqlite',timeout=15)) as db:
+        process(db,job,private=visual)
+
+
+def drain(db,stop):
+    # The outer file lock gives a single dispatcher ownership of all claims.
+    # Exclude the photo itself across lanes, even when a scan changes its key.
+    active={}
+    next_scan=0
+    with ThreadPoolExecutor(max_workers=REVIEWERS+1) as pool:
+        while not stop.is_set():
+            ensure_runtimes(busy=bool(active))
+            if time.monotonic()>=next_scan:
+                scan(db)
+                next_scan=time.monotonic()+120
+            claimed={job['photo'] for job,visual in active.values()}
+            for visual,capacity,stages in ((False,1,PUBLICATION),(True,REVIEWERS,VISUAL)):
+                if (visual and cooling_down()) or (not visual and (ROOT/'review-only').exists()):
+                    continue
+                free=capacity-sum(lane==visual for job,lane in active.values())
+                for _ in range(free):
+                    job=select_job(db,stages,claimed)
+                    if not job or stop.is_set():
+                        break
+                    claimed.add(job['photo'])
+                    print('start','visual' if visual else 'publication',job['key'],job['stage'],flush=True)
+                    active[pool.submit(worker,job,visual)]=(job,visual)
+            if not active:
+                return
+            # Refill each slot on completion. Wake for changes and expired
+            # retries even when both visual decisions are long-running.
+            done,_=wait(active,timeout=max(0,next_scan-time.monotonic()),return_when=FIRST_COMPLETED)
+            for future in done:
+                job,visual=active.pop(future)
+                try:
+                    future.result()
+                except Pause as pause:
+                    if str(pause) not in ('release or heavy work active','model cooldown','private review'):
+                        raise
+                    print('waiting:',pause,flush=True)
+                except Exception as error:
+                    # process() schedules a per-photo retry. Unexpected errors
+                    # outside recovery must reach systemd instead of spinning.
+                    attempts=db.execute('select attempts from job where key=?',(job['key'],)).fetchone()
+                    if not attempts or attempts[0]<=job['attempts']:
+                        raise
+                    print('retry',job['key'],str(error)[:160],flush=True)
+
+
 def main():
     parser=argparse.ArgumentParser()
+    parser.add_argument('--drain',action='store_true')
     parser.add_argument('--photo')
     parser.add_argument('--review-only',action='store_true')
     parser.add_argument('--scan',action='store_true')
     parser.add_argument('--status',action='store_true')
     args=parser.parse_args()
+    if args.drain and (args.photo or args.scan or args.status or args.review_only):
+        parser.error('--drain runs the automatic queue only')
     os.umask(0o077)
     if args.status:
         db=sqlite3.connect(f'file:{STATE}/queue.sqlite?mode=ro',uri=True)
@@ -479,10 +581,15 @@ def main():
             return
         db=connect(STATE/'queue.sqlite')
         try:
-            ensure_runtimes()
-            if args.scan:
+            if args.drain:
+                stop=threading.Event()
+                signal.signal(signal.SIGTERM,lambda *_:stop.set())
+                drain(db,stop)
+            elif args.scan:
+                ensure_runtimes()
                 scan(db)
             else:
+                ensure_runtimes()
                 tick(db,args.photo,args.review_only or (ROOT/'review-only').exists())
             print(encode(summary(db)))
         except Pause as e:
