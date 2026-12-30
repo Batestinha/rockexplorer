@@ -446,7 +446,11 @@ async function signedTree(db,store,url){
   const a=make([[newArea,aliasValue]])
   a.plan.context.revision=2
   sign(new Map([...g,...changes]),a)
-  await signedCartography(db,store,url,[p,a])
+  const retire=make([[other,{mode:'archive',kind:'SECTOR',retirement:sha(other)}]])
+  retire.plan.sectorId=other
+  sign(new Map([...g,...changes]),retire)
+  await signedCartography(db,store,url,[p,a,retire])
+  assert.equal((await db.query('SELECT state FROM climbing.records WHERE id=$1',[other])).rows[0].state.record.stage,'ARCHIVED')
   assert.deepEqual((await db.query('SELECT record_id FROM climbing.aliases WHERE alias=$1',[alias])).rows,[{record_id:newArea}])
   const index=await store.explorer(['PUBLIC'])
   assert.deepEqual(index.item(route).rootIds,[region,newArea,sectorId])

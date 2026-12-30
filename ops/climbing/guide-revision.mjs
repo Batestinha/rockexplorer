@@ -3360,7 +3360,12 @@ async function run(){
     // Refresh actions describe the store's own dependency events. Never
     // manufacture one. The complete result must match the signed projection.
     if(repair)omitRefresh(changes,p)
-    await store.persistGraph(client,{id:actor,decisionId:grant.id},p.request,graph,changes,adopted,reviewing?'ACCEPT_REVIEW':'EDIT',p.request,spatial||tree||formation||fixture)
+    // Alias-only requests use the store's normal identity adoption path.
+    // No geometry or membership decision can accompany one. Reject any
+    // additional grouping, adoption or dependent write in the same transaction.
+    const aliasOnly=adopted.size===1
+    await store.persistGraph(client,{id:actor,decisionId:grant.id},p.request,graph,changes,adopted,reviewing?'ACCEPT_REVIEW':'EDIT',p.request,
+      spatial||(tree&&!aliasOnly)||formation||fixture)
     if(proofs.length){
       const {ApproachEvidenceLedger}=await import('../services/climbing-api/dist/approach-ledger.js')
       await ApproachEvidenceLedger.markReferenced(client,proofs,p.request)
@@ -3376,8 +3381,9 @@ async function run(){
     }
     if(repair||tree||formation){
       const actualAliases=await aliases()
-      if(adopted.size){
-        const [alias]=adopted.keys()
+      if(aliasOnly){
+        const {alias}=p.edits[0].value
+        assert.deepEqual([...adopted],[[alias,ids[0]]],'Unexpected alias adoption')
         assert.deepEqual(actualAliases.filter(a=>a.alias===alias),[{alias,record_id:ids[0]}])
         assert.deepEqual(actualAliases.filter(a=>a.alias!==alias),beforeAliases,'Unexpected alias change')
       }else assert.deepEqual(actualAliases,beforeAliases,'Unexpected alias change')
