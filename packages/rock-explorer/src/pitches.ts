@@ -15,6 +15,11 @@ export function orderedPitches(ids: readonly string[], entries: readonly Entry[]
 
 export function pitchTitle(entry: Entry, printed = entry.printedLabel) {
   if(entry.kind!=='PITCH')return entry.name
+  // The list serializer omits printedLabel but explicitly identifies an
+  // unnamed climb and formats its printed code with this prefix.
+  const prefix='Unnamed climb · '
+  if(!printed && 'details' in entry && (entry as Item).details.nameKnown===false &&
+    entry.name.startsWith(prefix))return entry.name.slice(prefix.length)
   if(printed && (!entry.name || entry.name==='Unnamed climb · '+printed))return printed
   return entry.name
 }

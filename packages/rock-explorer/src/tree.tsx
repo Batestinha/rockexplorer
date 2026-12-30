@@ -1,3 +1,4 @@
+import { usePitchDirectory, matchingPitch } from './use-pitch-directory'
 import { browseFrame } from './cartography'
 import {useBrowsePage} from './LocationScope'
 import { useEffect, useRef, useState } from 'react'
@@ -188,6 +189,7 @@ function Children({props, path, offset=0}: {props:Props; path:string[]; offset?:
 export function TreeRows({items,path=[],nested=false,...props}:Props & {items:Item[]; path?:string[]; nested?:boolean}) {
   const {ctx,choose,locate,state,setState} = props
   const {t} = ctx
+  const pitches=usePitchDirectory(ctx,items)
   const access = items.find(row => ['PARKING','APPROACH'].includes(row.kind))
   return <ul className={nested || path.length ? 'rx-branch' : 'rx-group rx-tree'}>
     {items.map(row => {
@@ -203,7 +205,7 @@ export function TreeRows({items,path=[],nested=false,...props}:Props & {items:It
             onClick={() => setState({...state,expanded:new Map(state.expanded).set(row.id,!expanded)})}>
             <ChevronRight size={17} aria-hidden />
           </button> : <span className="rx-leaf" />}
-          <Row ctx={ctx} entry={row} nested note={note} active={ctx.params.get('selected') === row.id} onChoose={() => choose(row)} />
+          <Row ctx={ctx} entry={row} pitch={matchingPitch(row,pitches.data)} nested note={note} active={ctx.params.get('selected') === row.id} onChoose={() => choose(row)} />
           {(placement(row).pin || browseFrame(row)) && <Button flat aria-label={t('Show on map','Ver no mapa')+' · '+name}
             icon={<MapPinned size={17} />} onClick={() => locate(row)} />}
         </div>

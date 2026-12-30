@@ -71,3 +71,31 @@ test('formation rules follow the confirmed physical parent only',()=>{
     }
   }
 })
+
+import {pitchDirectory,formationPitches} from '../src/pitch-directory.ts'
+test('the list describes only the explicit owner, preserving route order, shared pitches, gaps and missing labels',()=>{
+  const base={parentId:'wall',lifecycle:'ACTIVE'}
+  const route=(id,pitchIds)=>({...base,kind:'ROUTE',name:'Repeats',id,details:{route:{pitchIds,pitchSequenceComplete:false}}})
+  const pitch=(id,routeId)=>({...base,kind:'PITCH',name:'Unnamed climb · L2',id,details:{nameKnown:false,climb:{routeId,rockId:'wall'}}})
+  const a=route('12345678a',['missing','p3','p2']),b=route('12345678b',['p2','p1'])
+  const p1=pitch('p1',b.id),p2=pitch('p2',a.id),p3=pitch('p3',a.id)
+  const blank={...pitch('blank',a.id),name:'Unnamed climb'}
+  const entries=[blank,p2,p1,p3,a,b]
+  const before=JSON.stringify(entries)
+  const links=pitchDirectory('wall',entries)
+  assert.equal(links.get('p2').owner,a)
+  assert.notEqual(links.get('p2').suffix,links.get('p1').suffix)
+  assert.equal(links.get('blank').rank,undefined)
+  assert.equal(pitchTitle(blank),blank.name)
+  assert.equal(pitchTitle(p2),'L2')
+  assert.equal(pitchTitle({...p2,details:{nameKnown:true}}),p2.name)
+  assert.equal(pitchTitle({...p2,details:{}}),p2.name)
+  assert.deepEqual(formationPitches(entries,[a,b],links),[p3,p2,blank,p1])
+  assert.deepEqual(formationPitches(entries,[b,a],links),[p1,p3,p2,blank])
+  assert.equal(JSON.stringify(entries),before)
+  for(const rows of [[p2,b],[p2,{...a,lifecycle:'ARCHIVED'}],[p2,{...a,parentId:'elsewhere'}],
+    [p2,{...a,details:{routeHistory:{status:'DESTROYED'}}}],[{...p2,verification:{unverified:[{field:'climb',key:'routeId'}]}},a]]){
+    assert.equal(pitchDirectory('wall',rows).size,0)
+    assert.equal(formationPitches(rows,[],new Map()).length,1)
+  }
+})

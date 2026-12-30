@@ -1,3 +1,4 @@
+import type {PitchLink} from './pitch-directory'
 import {pitchTitle} from './pitches'
 import { qualityOf } from '@topomare/rockexplorer/climbing/explorer-filters'
 import {ObjectIcon} from '@topomare/rockexplorer/ObjectIcon'
@@ -53,8 +54,8 @@ export function Crumbs({ item, ctx }: { item: Item; ctx: Context }) {
   </nav>
 }
 
-export function Row({ entry, ctx, onChoose, active = false, nested, note }: {
-  entry: Item | Entry; ctx: Context; onChoose: () => void; active?: boolean; nested?: boolean; note?: string | undefined
+export function Row({ entry, ctx, onChoose, active = false, nested, note, pitch }: {
+  entry: Item | Entry; ctx: Context; onChoose: () => void; active?: boolean; nested?: boolean; note?: string | undefined; pitch?:PitchLink | undefined
 }) {
   const { t } = ctx
   const item = 'details' in entry ? entry : null
@@ -62,6 +63,7 @@ export function Row({ entry, ctx, onChoose, active = false, nested, note }: {
   const difficulty = item ? grade(item) : entry.grade
   const path = item ? ancestors(item) : []
   const quality = qualityOf(item?.details)
+  const title=pitch && pitch.pitch.name===entry.name ? pitch.pitch : entry
   const fallback = entry.printedLabel || icon('row')
   return <button type="button" className="rx-row" aria-current={active || undefined} onClick={onChoose}>
     <span className="rx-icon">
@@ -69,8 +71,10 @@ export function Row({ entry, ctx, onChoose, active = false, nested, note }: {
     </span>
     <span className="rx-entry">
       {nested && item?.hasChildren && path.length > 0 && <small className="rx-trail">{path.map(part=>entryName(part,t)).join(' › ')}</small>}
-      <strong><Name entry={entry} t={t} /></strong>
-      <small>{(entry.printedLabel || item) && icon('type')}{label(t,entry.kind)}{!nested && path.map(part => <span key={part.id}> · <Name entry={part} t={t} /></span>)}
+      <strong><Name entry={title} t={t} /></strong>
+      <small>{(entry.printedLabel || item) && icon('type')}{label(t,entry.kind)}
+        {pitch && <> · <Name entry={pitch.owner} t={t} />{pitch.suffix}</>}
+        {!nested && path.map(part => <span key={part.id}> · <Name entry={part} t={t} /></span>)}
         {item && path.length > 0 && marked(entry,'climb','rockId') && <Mark t={t} />}
         {item && placeUnknown(item) && <> · {placeUnknownLabel(t)}</>}
         {(item ? unlocated(item) : entry.located === false) && <> · {t('Unlocated','Por localizar')}</>}
@@ -86,8 +90,8 @@ export function Row({ entry, ctx, onChoose, active = false, nested, note }: {
   </button>
 }
 
-export function Group({ entries, ctx, title, sort, note }: {
-  entries: Entry[]; ctx: Context; title: string; sort?: ReactNode; note?: (entry: Entry) => string | undefined
+export function Group({ entries, ctx, title, sort, note, pitches }: {
+  entries: Entry[]; ctx: Context; title: string; sort?: ReactNode; pitches?: Map<string,PitchLink> | undefined; note?: (entry: Entry) => string | undefined
 }) {
   const [limit, setLimit] = useState(20)
   if (!entries.length) return null
@@ -95,7 +99,7 @@ export function Group({ entries, ctx, title, sort, note }: {
     <div className="rx-heading"><h3>{title} <small>{entries.length.toLocaleString(ctx.lang)}</small></h3>{sort}</div>
     <ul className="rx-group">
       {entries.slice(0,limit).map(entry => <li key={entry.id}>
-        <Row entry={entry} ctx={ctx} note={note?.(entry)} onChoose={() => ctx.navigate('explore', { selected: entry.id })} />
+        <Row entry={entry} ctx={ctx} pitch={pitches?.get(entry.id)} note={note?.(entry)} onChoose={() => ctx.navigate('explore', { selected: entry.id })} />
       </li>)}
     </ul>
     {entries.length > limit && <Button fullWidth onClick={() => setLimit(n => n + 40)}>{ctx.t('Show more','Mostrar mais')}</Button>}

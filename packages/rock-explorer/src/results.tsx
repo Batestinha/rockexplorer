@@ -1,3 +1,4 @@
+import { usePitchDirectory, matchingPitch } from './use-pitch-directory'
 import {useBrowsePage,readUnrecorded} from './LocationScope'
 import {levels} from './location-filter'
 import {useExplorationSettings} from './exploration'
@@ -53,6 +54,7 @@ export function Results({ ctx, query, choose, reset, branches, setBranches, loca
   const path = browsePath('items', request, ctx.access)
   const result = useBrowsePage(ctx,path,{ acrossRefresh: true, load:geographic ? readRoots : undefined })
   const data = result.data
+  const pitches=usePitchDirectory(ctx,tree?[]:data?.items??[])
   const geographicQuery=query.toString()
   const settings=useExplorationSettings()
   const areas=useSearchAreas(ctx,geographic&&settings.focus!=='explore'&&[...query.keys()].every(k=>k==='bounds'||k==='sort'))
@@ -81,7 +83,7 @@ export function Results({ ctx, query, choose, reset, branches, setBranches, loca
   const matching = (n: number) => number(n) + ' ' + (n === 1 ? t('matching climb','escalada corresponde') : t('matching climbs','escaladas correspondem'))
   const rows = (items: Item[]): ReactNode => <ul className={cards ? 'rx-cards' : 'rx-group'}>
     {items.map(entry => <li key={entry.id}>
-      <Row ctx={ctx} entry={entry} onChoose={() => choose(entry)} active={selected === entry.id}
+      <Row ctx={ctx} entry={entry} pitch={matchingPitch(entry,pitches.data)} onChoose={() => choose(entry)} active={selected === entry.id}
         note={sectors && entry.details.matches ? matching(entry.details.matches) : undefined} />
     </li>)}
   </ul>
@@ -94,7 +96,7 @@ export function Results({ ctx, query, choose, reset, branches, setBranches, loca
   const low = query.get('minimumGrade'), high = query.get('maximumGrade')
   const found = !!data && (geographic ? !index.groups||index.pending||index.partial||!!totalRoots||index.showPlaces&&!!data.unplaced :
     data.items.length > 0 || !!data.unplaced)
-  return <section className="rx-results" aria-label={t('Results','Resultados')} aria-busy={result.loading}>
+  return <section className="rx-results" aria-label={t('Results','Resultados')} aria-busy={result.loading||pitches.loading}>
     {!query.has('placeUnknown') && <div className="rx-actions rx-scopes rx-modes">
       <Segmented<'tree'|'sectors'|'climbs'> size="small" aria-label={t('Show matches as','Mostrar resultados por')}
         value={tree ? 'tree' : sectors ? 'sectors' : 'climbs'}

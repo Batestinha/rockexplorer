@@ -108,7 +108,8 @@ type Facts = {
   accessNotices?: Array<{ placeId: string; placeName: string; placeKind?: string; text: string; unverified?: boolean; rule?: Observation; guide?: string }>
   connectorRanges?: unknown[]
   protectionStyle?: string
-  climb?: { locationHint?: { description?: string; evidenceIds?: string[]; inheritedFrom?: {id:string;kind:string} }; rockId?: string; sectorId?:string; drawings?: Array<{ photoSha256: string; points: Array<{ x: number; y: number }> }> }
+  nameKnown?: boolean
+  climb?: { routeId?: string; locationHint?: { description?: string; evidenceIds?: string[]; inheritedFrom?: {id:string;kind:string} }; rockId?: string; sectorId?:string; drawings?: Array<{ photoSha256: string; points: Array<{ x: number; y: number }> }> }
   cliff?: { heightMetres?: number; aspectDegrees?: number; notes?: string }
   roped?: {
     protectionStyle?: string
