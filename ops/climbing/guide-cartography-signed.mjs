@@ -1,0 +1,82 @@
+// Run only in the isolated owner fixture on tmpfs with its disposable database.
+// Bind the synthetic authority to one exact reviewed request at a time.
+import assert from 'node:assert/strict'
+import {createHash,generateKeyPairSync,randomUUID,sign} from 'node:crypto'
+import {createServer} from 'node:http'
+import {writeFileSync} from 'node:fs'
+import {execFile,execFileSync} from 'node:child_process'
+import {promisify} from 'node:util'
+import {canonicalValue} from '../../dist/climbing/record-state.js'
+import {spatialSQL} from './guide-revision.mjs'
+
+const digest=x=>createHash('sha256').update(canonicalValue(x)).digest('hex')
+export async function signedCartography(db,store,url,packets){
+  assert(url.hostname==='127.0.0.1'&&/^\/cartography_[a-f0-9]{32}$/.test(url.pathname))
+  const {publicKey,privateKey}=generateKeyPairSync('ed25519')
+  writeFileSync('/run/secrets/api-database-url',url.href,{flag:'wx'})
+  writeFileSync('/run/secrets/guide-authority.pub',
+    Buffer.from(publicKey.export({format:'jwk'}).x,'base64url').toString('base64'),{flag:'wx'})
+  let grant
+  const server=createServer((req,res)=>{
+    const nonce=/^\/verify\/([a-f0-9]{64})$/.exec(req.url)?.[1]
+    if(!nonce||!grant){res.writeHead(403);res.end();return}
+    const body=Buffer.from(canonicalValue({nonce,grant}))
+    res.setHeader('x-topomare-grant-signature',sign(null,body,privateKey).toString('base64'))
+    res.end(body)
+  })
+  const run=async(mode,seal='')=>JSON.parse((await promisify(execFile)(process.execPath,['ops/guide-revision.mjs'],
+    {timeout:30000,env:{GUIDE_ACTION:mode,GUIDE_REHEARSAL_SHA256:seal}})).stdout)
+  const snapshot=async()=>(await db.query('SELECT state FROM climbing.records ORDER BY id')).rows.map(x=>x.state)
+  await new Promise(resolve=>server.listen('/authority/verify.sock',resolve))
+  try{
+    for(const p of packets){
+      const {scope,request,operation,importer,original,plan}=p
+      const {recordId:id,revision}=plan.actions[0]
+      const before=await snapshot(),history=(await db.query(spatialSQL,[[id]])).rows
+      const projection=JSON.parse(execFileSync(process.execPath,['/proof/project.mjs'],{
+        input:canonicalValue([[p],before,false,[],{[id]:history}])}))
+      const [row]=projection.rows
+      assert.equal(row.id,id)
+      assert.equal(row.revision,revision+1)
+      writeFileSync('/review/revision.json',canonicalValue(p))
+      grant={contract:'platform.guide-revision.v1',destination:'rockdb',kind:'SERVICE',actor:randomUUID(),
+        id:randomUUID(),sector:randomUUID(),scope,request,operation,importer,original,actions:1,
+        expires:Math.floor(Date.now()/1000)+180,manifest:digest(p)}
+      await assert.rejects(run('rehearse-machine'))
+      grant.sector=plan.sectorId
+      const preview=await run('rehearse-machine')
+      assert.deepEqual(await snapshot(),before)
+      await assert.rejects(run('publish-machine','0'.repeat(64)))
+      assert.deepEqual(await snapshot(),before)
+      await run('publish-machine',preview.after)
+      grant=undefined
+      assert.deepEqual((await run('lookup')).actions,plan.actions)
+      const after=await snapshot()
+      const rest=states=>states.filter(s=>s.record.id!==id)
+      assert.deepEqual(rest(after),rest(before))
+      const stored=after.find(s=>s.record.id===id)
+      assert.equal(digest(stored),row.after)
+      assert.deepEqual(stored.record.spatial,row.geography.spatial)
+      assert.deepEqual(stored.record.spatial.evidenceIds,
+        ['rockingest:cartography:v1','basis:'+p.edits[0].value.basis,p.edits[0].assessment,original])
+      const index=await store.explorer(['PUBLIC']),item=index.item(id)
+      const {point,footprint,horizontalUncertaintyMetres}=stored.record.spatial
+      assert.deepEqual(item.extent,footprint)
+      if(point||!footprint)assert.deepEqual(item.geometry,point)
+      else assert.equal(item.geometry?.type,'Point')
+      assert.equal(item.details.horizontalUncertaintyMetres,horizontalUncertaintyMetres)
+      assert.equal(item.details.parkingBounds,undefined)
+      assert(index.page({q:item.name,kind:item.kind}).items.some(r=>r.id===id))
+      assert(index.page({mode:'TREE',parent:item.parentId}).items.some(r=>r.id===id))
+      const offline=index.snapshot({kind:item.kind}).items.find(r=>r.id===id)
+      assert.deepEqual(offline.geometry,item.geometry)
+      assert.deepEqual(offline.extent,item.extent)
+      if(footprint?.type==='MultiPolygon'){
+        const hits=bounds=>index.page({bounds}).items.some(r=>r.id===id)
+        assert(hits('1.7,1.1,1.8,1.2'))
+        assert(hits('10.5,19.1,10.6,19.2'))
+        assert(!hits('4,5,5,6'))
+      }
+    }
+  }finally{server.close()}
+}

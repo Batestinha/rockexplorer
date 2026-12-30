@@ -2144,17 +2144,28 @@ export function checkTrace(value,sourceId,row){
 
 function geographyAmendment(graph,p,core,histories){
   const {subject,actions,sectorId}=p.plan,walk=subject==='walkingNetwork'
-  const sector=available(graph.get(sectorId)),parent=sector.parentId&&available(graph.get(sector.parentId))
-  assert(p.operation==='AMEND'&&sector.kind==='SECTOR','Expected a sector amendment')
+  const anchorRecord=available(graph.get(sectorId)),parent=anchorRecord.parentId&&available(graph.get(anchorRecord.parentId))
+  // The v1 grant binds one anchor UUID and the complete manifest. A place
+  // without a sector must never borrow a neighbouring sector's grant.
+  const self=!walk&&p.edits[0].value.anchor==='SELF'
+  assert(p.operation==='AMEND'&&(self||anchorRecord.kind==='SECTOR'),'Expected a sector amendment')
+  if(self){
+    assert(actions.length===1&&actions[0].recordId===sectorId&&['AREA','REGION'].includes(anchorRecord.kind),
+      'Expected one directly scoped area or region')
+    assert(!parent||anchorRecord.kind==='AREA'&&parent.kind==='REGION','Invalid container parent')
+    for(const {record:r} of graph.values())if(r.parentId===sectorId&&r.stage!=='ARCHIVED')
+      assert(!['AREA','SECTOR'].includes(r.kind),'Use an active child branch')
+  }
   const changes=new Map()
   for(const [i,a] of actions.entries()){
     const item=p.edits[i],{assessment,value}=item,id=a.recordId,state=graph.get(id)
     assert.deepEqual(item,{field:subject,assessment,value,finding:a.finding})
     assert(hex(assessment)&&a.finding===sha(JSON.stringify(sorted([assessment,value]))),'Spatial finding mismatch')
     const {sectorRevision,kind,basis,precision,horizontalUncertaintyMetres,point,footprint}=value
-    assert(sector.revision===sectorRevision,'Stale sector')
+    if(!self)assert(anchorRecord.revision===sectorRevision,'Stale sector')
     assert(['documented','inferred','field-verified','unknown'].includes(basis),'Missing evidence basis')
-    const base={sectorRevision,kind,basis,precision,horizontalUncertaintyMetres}
+    const anchor=self?{anchor:'SELF',parent:parent?{id:parent.id,revision:parent.revision}:null}:{sectorRevision}
+    const base={...anchor,kind,basis,precision,horizontalUncertaintyMetres}
     const evidenceIds=[walk?'rockingest:walk:v1':'rockingest:cartography:v1','basis:'+basis,assessment,p.original]
     const patch={spatial:{precision,horizontalUncertaintyMetres,evidenceIds,point:null,footprint:null}}
     const spatial=patch.spatial

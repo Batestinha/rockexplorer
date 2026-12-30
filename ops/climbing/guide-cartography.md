@@ -63,3 +63,21 @@ The operator can attest the original public snapshot once using `node ops/climbi
 For one AREA use its UUID and revision in the action and an active child sector's UUID and revision as the anchor. For its SECTOR use the sector in both positions. Use the same signed cartography field for each. Check the original file or authorized web source, the assessment and both current revisions before preview. No change to a route, parking or walking record is implied.
 
 The map uses horizontal uncertainty on approximate or sketch points without outlines to frame the camera. It keeps point-only regions and areas discoverable even with a small cluster of children. Where a label lies outside a partial extent, both the label and the original parts participate in viewport searches. The gap stays empty. Compare the stored spatial value, public point and boundary, and Explorer geometry and extent separately. Opening bounds describe the camera and can include children and parking. They do not establish coverage, a route start or directions. Marker probes sample a zoom just before expansion. Verify actual visibility with unselected browser journeys and check servedBy on redirects.
+
+### Read back area coverage independently
+
+Use the same cartography envelope for an authorized file or archived web capture. Bind the actual original SHA256, guide, source UUID and your independent assessment. Use one packet with no staged assets. Use the current owner revision for the target in plan.actions and the current anchor revision in value.sectorRevision. The old geography / spatial edit does not amend areas or sectors.
+
+Read the target and its ancestry with rock record. Use rock coverage with `{"id":"<target UUID>","geometry":true}` to compare stored.point and stored.footprint against displayPoint and displayBoundary. For a catalogue pass use limit up to 200 and page with after equal to the last UUID. Recheck revisions across reads. Member labels and retained outlines are display evidence only. A label for a footprint-only decision leaves stored.point null. An explicit unknown has basis resident and the unknown evidence marker, even when both display fields are null. PRECISE requires a point and a non-null uncertainty. A source location is never a parking or walking instruction.
+
+For new verified cartography publications records[].cartography reports kind, anchor UUID and SHA256 digests of the previous spatial object (previous), committed spatial object (stored) and committed full owner record (record). Compare with the matching revision, using the same canonical JSON encoding as the plan. Later changes require independent readback. A recovered or historical receipt may lack these fields. Check rock receipt before any further action. A digest does not establish map visibility. Check unselected discovery, search, hierarchy, selection, zoom and readback at both widths and note the serving app.
+
+### A container without a child branch
+
+For an active AREA or REGION without a nonarchived AREA or SECTOR child, use one action, one cartography edit and the container's own UUID in both plan.sectorId (the v1 grant anchor slot) and actions[0].recordId. Use the container revision in actions[0].revision. In the value use anchor SELF and the current parent reference instead of sectorRevision. Use null for a genuinely absent parent. Example with synthetic data follows.
+
+```json
+{"anchor":"SELF","parent":{"id":"11111111-1111-4111-8111-111111111111","revision":4},"kind":"AREA","basis":"inferred","precision":"APPROXIMATE","horizontalUncertaintyMetres":120,"point":{"type":"Point","coordinates":[10,20]},"footprint":null}
+```
+
+This scope cannot change membership, walks or another record. An existing child branch requires the normal sector anchor. Refresh the target, parent, assessment and request on conflict. Never use an unrelated sector.

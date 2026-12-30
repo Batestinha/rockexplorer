@@ -1,0 +1,22 @@
+--- a/authorize.py
++++ b/authorize.py
+@@ -434,2 +434,9 @@
+     if p['plan']['subject'] in ('cartography','walkingNetwork'):
++        if p['plan']['subject']=='cartography' and p['edits'][0]['value'].get('anchor')=='SELF':
++            anchor=p['plan']['sectorId']
++            check(ids=={anchor} and len(p['edits'])==1,'Expected one directly scoped container')
++            # Mirror the locked owner check without exposing hidden child identities.
++            check(not query("SELECT to_json(EXISTS(SELECT 1 FROM climbing.records WHERE state#>>'{record,parentId}'="+
++                literal(anchor)+" AND state#>>'{record,kind}' IN ('AREA','SECTOR') AND state#>>'{record,stage}'<>'ARCHIVED'))"),
++                'Use an active child branch')
+         if p['plan']['subject']=='walkingNetwork':
+@@ -623,2 +630,9 @@
+                          revision=after[rid]['revision'],decision=a['decision']))
++        if packet['plan']['subject']=='cartography':
++            spatial=after[rid]['spatial']
++            check(spatial==projected[rid]['geography']['spatial'] and
++                  spatial['evidenceIds']==['rockingest:cartography:v1','basis:'+e['value']['basis'],
++                                            e['assessment'],packet['original']],'Spatial evidence drift')
++            done[-1]['cartography']=dict(kind=after[rid]['kind'],anchor=packet['plan']['sectorId'],
++                previous=digest(before[rid]['spatial']),stored=digest(spatial),record=digest(after[rid]))
+         if e.get('field')=='ropedFacts' and 'legacy' in e['value']:

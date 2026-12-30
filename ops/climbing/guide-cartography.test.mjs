@@ -40,6 +40,30 @@ const pos={...base,point,footprint:null}
 const unknown={...base,basis:'unknown',precision:'UNKNOWN',horizontalUncertaintyMetres:null,point:null,footprint:null}
 const footprint={type:'MultiPolygon',coordinates:[[[[9,19],[11,19],[11,21],[9,19]]],[[[1,1],[2,1],[2,2],[1,1]]]]}
 const amend=rows=>make('cartography',rows)
+const isolated=uid()
+const self=(value,revision=1,id=isolated,parent={id:region,revision:1})=>{
+  const {sectorRevision,...geometry}=value
+  return make('cartography',[[id,{...geometry,kind:parent?'AREA':'REGION',anchor:'SELF',parent},revision]],id)
+}
+test('a direct scope binds one container without a live child branch and its exact parent',()=>{
+  const entry=state(isolated,'AREA',region,'Island')
+  const g=new Map([...graph,entry])
+  assert.deepEqual([...revise(g,self(pos),core).keys()],[isolated])
+  assert.deepEqual([...revise(new Map([[region,g.get(region)]]),self(unknown,1,region,null),core).keys()],[region])
+  assert.throws(()=>revise(g,self(pos,1,area),core),/active child/)
+  assert.throws(()=>revise(g,self(pos,1,isolated,{id:region,revision:2}),core))
+  assert.throws(()=>revise(g,self(pos,2),core),/Stale/)
+  const v=self(pos).edits[0].value
+  assert.throws(()=>revise(g,make('cartography',[[area,v]],isolated),core))
+  assert.throws(()=>revise(g,make('cartography',[[isolated,v],[area,v]],isolated),core))
+  assert.throws(()=>revise(g,make('cartography',[[isolated,v]],sectorId),core))
+  assert.throws(()=>revise(g,make('cartography',[[isolated,{...pos,kind:'AREA'}]],isolated),core))
+  for(const delta of [{pendingCorrections:{}},{corrections:{spatial:empty}},{reviewHold:{}},{pendingUpdate:{}}])
+    assert.throws(()=>revise(new Map(g).set(isolated,{...entry[1],...delta}),self(pos),core))
+  assert.throws(()=>revise(new Map(g).set(region,{...g.get(region),reviewHold:{}}),self(pos),core))
+  assert.throws(()=>revise(g,self({...pos,precision:'PRECISE',horizontalUncertaintyMetres:null}),core))
+})
+
 test('a region without positioned children, disjoint sector, point-only area, rock and deliberate absence retain the exact decision',async()=>{
   const changes=revise(graph,amend([[region,{...pos,kind:'REGION'}],[area,{...pos,kind:'AREA'}],
     [sectorId,{...pos,kind:'SECTOR',footprint}],[rock,{...pos,kind:'BOULDER'}]]),core)
@@ -215,6 +239,22 @@ test('the owner persists, reconciles and reads back the precise decision and wal
       assert.equal((await visible(walk)).parkingId,lot)
       const index=await store.explorer(['PUBLIC'])
       assert(index)
+      if(process.env.CHECK_SIGNED_CARTOGRAPHY){
+        const {signedCartography}=await import('./guide-cartography-signed.mjs')
+        const plain=uid(),child=uid()
+        for(const [key,s] of [state(isolated,'AREA',region,'Island'),state(plain,'AREA',region,'Plateau'),
+            state(child,'SECTOR',plain,'Headland')]){
+          await db.query('INSERT INTO climbing.records(id,revision,state) VALUES($1,1,$2)',[key,s])
+          await db.query("INSERT INTO climbing.changes(record_id,revision,state,operation,actor,mutation_id,decision_id) VALUES($1,1,$2,'CREATE','service:rockingest',$3,$4)",[key,s,uid(),uid()])
+        }
+        const parent={id:region,revision:(await visible(region)).revision}
+        const packets=[pos,{...pos,point:null,footprint},unknown].map((v,i)=>self(v,i+1,isolated,parent))
+        packets.push(make('cartography',[[plain,{...pos,kind:'AREA'}]],child),
+          make('cartography',[[child,{...pos,kind:'SECTOR',precision:'SKETCH'}]],child))
+        await signedCartography(db,store,url,packets)
+        assert.equal((await reconcileOutlines(db)).bumped,0)
+        assert.equal((await visible(isolated)).spatial.point,null)
+      }
     }finally{
       await db.end()
       await admin.query('DROP DATABASE '+name)
