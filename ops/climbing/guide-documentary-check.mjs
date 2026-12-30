@@ -61,6 +61,48 @@ assert.throws(()=>core.RecordStateSchema.parse({...created,record:{...created.re
 assert.throws(()=>core.RecordStateSchema.parse({...created,record:{...created.record,media:[{...created.record.media[0],problemIds:[id]}]}}))
 assert.deepEqual(mediaForRecord(created.record,rows).map(m=>m.id),[photo.id,plate.id])
 assert.deepEqual(mediaForRecord(parent,rows).map(m=>m.id),[plate.id])
+
+// A later source-note decision must preserve the classified photo, the
+// parent's marked plate, the measured uncertainty and unrelated corrections.
+{
+  const leaf=structuredClone(created)
+  const claim=leaf.contributions[0]
+  claim.key='rocksuite:'+p.sourceId+':'+id
+  claim.fields.spatial={precision:'SKETCH',point:{type:'Point',coordinates:[10,20]},
+    footprint:null,horizontalUncertaintyMetres:900,evidenceIds:[assessment]}
+  leaf.corrections.description='Retained description'
+  leaf.record=core.resolveRecordState(leaf)
+  const current=core.RecordStateSchema.parse(leaf)
+  const revision=current.record.revision
+  const scope=structuredClone(graph).set(id,current)
+  scope.get(subjectId).record.media=[plate]
+  const original=structuredClone(scope)
+  const sealed={field:'hintSource',id,head:revision,source:p.sourceId,digest:p.original,
+    document:randomUUID(),delivery:hash(claim),entry:{id,revision:claim.revision,
+      fields:claim.fields,evidenceIds:claim.claimIds}}
+  const audit=new Map([[id,[sealed]]])
+  const value={role:'CLEAR',subjectId,sectorRevision:1,parentRevision:1}
+  const finding=hash([assessment,value])
+  const plan={...packetFixture.plan,actions:[{recordId:id,revision,decision:'correct',finding}]}
+  const clear=packet(Buffer.from(core.canonicalValue({...packetFixture,request:randomUUID(),scope:randomUUID(),
+    plan,review:hash(plan),edits:[{field:'locationHint',assessment,value,finding}]})))
+  const changes=revise(scope,clear,core,audit)
+  assert.deepEqual([...changes.keys()],[id])
+  const after=core.RecordStateSchema.parse(changes.get(id))
+  const expected=structuredClone(current)
+  delete expected.record.climb.locationHint
+  expected.corrections.climb=expected.record.climb
+  expected.record.revision++
+  assert.deepEqual(after,expected)
+  const view={...after.record,media:after.documentaryPhotos}
+  assert.deepEqual(mediaForRecord(view,new Map(rows).set(id,view)).map(m=>m.id),[photo.id,plate.id])
+  assert.deepEqual(scope,original)
+  const stale=structuredClone(scope)
+  stale.get(id).record.revision++
+  assert.throws(()=>revise(stale,clear,core,audit),/Stale access target/)
+  console.log('PASS in-place clear after classification retains corrected text, source, geometry and both images')
+}
+
 async function seed(query,actor){
   const prior={...request(asset,'sourcePhoto',id,1),request:randomUUID()}
   prior.plan.subject='sourcePhoto'
