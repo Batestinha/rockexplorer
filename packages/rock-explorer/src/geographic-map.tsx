@@ -133,7 +133,7 @@ export function GeographicPins({map,pins,ctx,filtered,browse,location}:{
           map.easeTo({center:containerBoundsCenter([[w,s],[e,n]]),zoom,duration:350})
         }}>
           <GeographicSymbol {...identity} summary={summary}/>
-          <GeographicSymbol {...identity} summary={summary} compact/>
+          {area.name.length>10&&<GeographicSymbol {...identity} summary={summary} compact/>}
         </button>
       </div>
     })}
