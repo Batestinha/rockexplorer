@@ -196,15 +196,13 @@ def advance(db,key,stage,reason='',delay=0):
 
 def scan(db):
     last=db.execute('select seq from cursor').fetchone()
-    refresh=db.execute('pragma user_version').fetchone()[0]<2
+    version=db.execute('pragma user_version').fetchone()[0]
+    refresh=version<2
     page=invoke('owner',action='scan',cursor=last[0] if last and not refresh else None)
     if refresh or not last or last[0]!=page['through']:
         if refresh and last:
             page['ids']=[r[0] for r in db.execute('select distinct id from bindings')]
         sync(db,page)
-        if refresh:
-            with db:
-                db.execute('pragma user_version=2')
         changed=set(page['ids'])
         if changed:
             with db:
@@ -212,6 +210,12 @@ def scan(db):
                     source=json.loads(raw)
                     if source['parent'] in changed or any(c.get('parent') in changed for c in source['climbs']):
                         db.execute('update job set due=0,attempts=0 where key=?',(key,))
+    if version<3:
+        # Only the old fourth-draw pause used exactly an hour in review.
+        # Failures use exponential backoff and owner waits have their own stage.
+        with db:
+            db.execute("update job set due=updated where stage='review' and due-updated=3600 and due>unixepoch()")
+            db.execute('pragma user_version=3')
     # Reconsider retained partial copies as soon as the worker understands
     # their bindings, without re-reading or editing any records.
     for row in db.execute("select source from job where live=1 and stage='binding-review'").fetchall():
@@ -361,8 +365,8 @@ def review(db,job,source,root):
         advance(db,key,'approved',reason)
     elif decision=='draw':
         write(state,dict(plan=answer,round=roundno))
-        # Yield to other images during prolonged or difficult repairs.
-        advance(db,key,'review',reason,0 if roundno%4 else 3600)
+        advance(db,key,'review',reason)
+        return roundno%4==0
     elif decision=='defer':
         write(state,dict(issue=reason,round=roundno))
         advance(db,key,'deferred',reason,min(7*86400,86400*roundno))
@@ -515,6 +519,7 @@ def tick(db,photo=None,private=False):
 def process(db,job,private):
     key=job['key']
     root=STATE/key
+    yield_turn=False
     try:
         source=json.loads(job['source'])
         if digest(source)!=key:
@@ -523,7 +528,7 @@ def process(db,job,private):
         if not (root/'source.json').exists():
             write(root/'source.json',source)
         if job['stage'] not in PUBLICATION and not (root/'approved.json').exists():
-            review(db,job,source,root)
+            yield_turn=review(db,job,source,root)
         elif job['stage'] in PUBLICATION or compare(db,job,source,root):
             if private:
                 advance(db,key,'ready')
@@ -548,19 +553,21 @@ def process(db,job,private):
         advance(db,key,stage,str(error)[:600],delay)
         raise
     print(key,db.execute('select stage from job where key=?',(key,)).fetchone()[0],flush=True)
+    return yield_turn
 
 
 def worker(job,visual):
     # Visual tasks stop at 'ready'. Only the publication slot can write
     # to Catalog and the owner. No SQLite transaction spans inference.
     with contextlib.closing(sqlite3.connect(STATE/'queue.sqlite',timeout=15)) as db:
-        process(db,job,private=visual)
+        return process(db,job,private=visual)
 
 
 def drain(db,stop):
     # The outer file lock gives a single dispatcher ownership of all claims.
     # Exclude the photo itself across lanes, even when a scan changes its key.
     active={}
+    yielded=set()
     next_scan=0
     with ThreadPoolExecutor(max_workers=REVIEWERS+1) as pool:
         while not stop.is_set():
@@ -574,7 +581,13 @@ def drain(db,stop):
                     continue
                 free=capacity-sum(lane==visual for job,lane in active.values())
                 for _ in range(free):
-                    job=select_job(db,stages,claimed)
+                    # Long repairs give another image one turn, never idle a slot.
+                    job=None
+                    if visual and yielded:
+                        job=select_job(db,stages,claimed|yielded)
+                        yielded.clear()
+                    if not job:
+                        job=select_job(db,stages,claimed)
                     if not job or stop.is_set():
                         break
                     claimed.add(job['photo'])
@@ -588,7 +601,8 @@ def drain(db,stop):
             for future in done:
                 job,visual=active.pop(future)
                 try:
-                    future.result()
+                    if future.result():
+                        yielded.add(job['photo'])
                 except Pause as pause:
                     if str(pause) not in ('release or heavy work active','model cooldown','private review'):
                         raise

@@ -216,6 +216,33 @@ class Workflow(unittest.TestCase):
         self.assertEqual(w.summary(self.db)['counts'],{'pending':3,'review':1})
         self.assertEqual(self.db.execute('select count(*) from job where attempts=1 and due>unixepoch()').fetchone()[0],1)
 
+    def test_draw_yields_one_turn_without_sleeping(self):
+        jobs=self.enqueue(2)
+        visits=[]
+        stop=threading.Event()
+        def record(db,job,source,root):
+            visits.append(job['key'])
+            if len(visits)==6:
+                stop.set()
+            w.advance(db,job['key'],'review')
+            return len(visits)==4
+        w.prioritize(self.db,jobs[0]['photo'])
+        with patch.object(w,'REVIEWERS',1),patch.object(w,'review',record):
+            w.drain(self.db,stop)
+        self.assertEqual(visits,[jobs[0]['key']]*4+[jobs[1]['key'],jobs[0]['key']])
+
+    def test_only_old_draw_pauses_are_retired(self):
+        jobs=sorted(self.enqueue(4),key=lambda j:j['photo']!=self.photo)
+        for job,(stage,delay) in zip(jobs,[('review',3600),('review',240),('deferred',86400),('approved',3600)]):
+            w.advance(self.db,job['key'],stage,'reason',delay)
+        self.db.execute('pragma user_version=2')
+        w.scan(self.db)
+        self.assertEqual(w.select_job(self.db,w.VISUAL)['key'],jobs[0]['key'])
+        self.assertIsNone(w.select_job(self.db,w.VISUAL,{jobs[0]['photo']}))
+        for _ in range(5):
+            w.tick(self.db)
+        self.assertEqual(self.actions.count('vision'),5)
+
     def test_no_self_approval(self):
         self.answer=dict(decision='approve',reason='skipped drawing')
         with self.assertRaises(ValueError):w.tick(self.db)
