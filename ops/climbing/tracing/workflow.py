@@ -80,25 +80,58 @@ def check():
         raise Pause('pressure')
 
 
-def ensure_runtimes(*,busy=False):
+def runtime_update():
     check()
     proof=RESIDENT/'authority/proof'
     targets={'owner':('rockexplorer-climbing-api-1','owner.image'),'catalog':('rockdb-api-1','api.image')}
     names=[v[0] for v in targets.values()]+['rockexplorer-trace-'+k for k in targets]
-    current=subprocess.check_output(['docker','inspect','--format','{{.Config.Image}}',*names],text=True).splitlines()
-    for i,(role,(_,file)) in enumerate(targets.items()):
-        pin=(proof/file).read_text().strip()
-        if current[i]!=pin:
+    # systemd starts the docker client before Docker creates the container.
+    # A missing or starting helper is a readiness wait, never a request to
+    # restart it again. Discard all partial inspect output on failure.
+    try:
+        result=subprocess.run(['docker','inspect','--type','container','--format',
+                               '{{.Name}} {{.State.Status}} {{.Config.Image}}',*names],
+                              capture_output=True,text=True,timeout=15)
+    except subprocess.TimeoutExpired:
+        raise Pause('runtime inspection timed out') from None
+    if result.returncode:
+        errors=[line.strip().lower() for line in result.stderr.splitlines() if line.strip()]
+        missing={prefix+name for name in names for prefix in
+                 ('error response from daemon: no such container: ','error: no such object: ')}
+        if errors and all(line in missing for line in errors):
+            raise Pause('waiting for runtime container')
+        result.check_returncode()
+    images={}
+    for line in result.stdout.splitlines():
+        name,status,image=line.split()
+        if status!='running':
+            raise Pause('waiting for runtime container')
+        images[name.removeprefix('/')]=image
+    if set(images)!=set(names):
+        raise Pause('incomplete runtime inspection')
+    pins={role:(proof/file).read_text().strip() for role,(_,file) in targets.items()}
+    for role,(name,_) in targets.items():
+        if images[name]!=pins[role]:
             raise Pause('deployment in progress')
-        if current[i+len(targets)]!=pin:
-            if busy:
-                raise Pause('draining for runtime update')
-            if (ROOT/'review-only').exists():
-                raise Pause('private review waits for release')
-            with runtime_lock():
-                check()
-                subprocess.run(['systemctl','restart','topomare-rockexplorer-digitize@'+role+'.service'],check=True)
-            raise Pause('following new '+role+' release')
+    return next((role for role in targets if images['rockexplorer-trace-'+role]!=pins[role]),None)
+
+
+def ensure_runtimes(*,busy=False):
+    role=runtime_update()
+    if not role:
+        return
+    if busy:
+        raise Pause('draining for runtime update')
+    if (ROOT/'review-only').exists():
+        raise Pause('private review waits for release')
+    with runtime_lock():
+        # A release may have completed between inspection and lock acquisition.
+        if runtime_update()!=role:
+            raise Pause('runtime changed before restart')
+        if (ROOT/'review-only').exists():
+            raise Pause('private review waits for release')
+        subprocess.run(['systemctl','restart','topomare-rockexplorer-digitize@'+role+'.service'],check=True)
+    raise Pause('following new '+role+' release')
 
 
 def cooling_down():
