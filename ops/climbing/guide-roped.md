@@ -33,7 +33,7 @@ For a reviewed mixed formation, use one CLIFF with ROUTE and PROBLEM children. A
 }
 ```
 
-Submit the complete canonical packet with `rock create '{"draft":...,"records":[...]}'`. This is a publishing operation with a signed rehearsal. Track the exact ticket and receipt per /library/TOOLS.md. Reconcile any uncertain outcome before further action. Independently compare the owner records, public detail and exported items by UUID, parent, discipline, description, information, printed label, grade and protection. Check the original and evidence against the journal. UNKNOWN and a null count leave the existence and condition of protection unresolved.
+Submit the complete canonical packet with `rock create '{"draft":...,"records":[...]}'`. This is a publishing operation with a signed rehearsal. Track the exact ticket and receipt per /library/TOOLS.md. Reconcile any uncertain outcome before further action. A warm public index can lag ordinary service writes by up to two minutes. Check the owner receipt first, then refresh the view and compare revisions before interpreting an older snapshot. Independently compare the owner records, public detail and exported items by UUID, parent, discipline, description, information, printed label, grade and protection. Check the original and evidence against the journal. UNKNOWN and a null count leave the existence and condition of protection unresolved.
 
 ### Optional listing fields
 

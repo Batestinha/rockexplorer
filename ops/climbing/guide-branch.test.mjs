@@ -100,6 +100,7 @@ function checkMixed(index,x){
   const within=x.draft.places.at(-1).id
   const ids=query=>index.page({within,...query}).items.map(i=>i.id)
   const [route,problem]=x.draft.climbs
+  assert.deepEqual(index.disciplineMix(within),{BOULDERING:1,UNKNOWN:1,SPORT:0,TRAD:0})
   assert.deepEqual(ids({discipline:'ROPED',protectionStyle:'UNKNOWN'}),[route.id])
   assert.deepEqual(ids({discipline:'BOULDERING'}),[problem.id])
   for(const protectionStyle of ['TRAD','MIXED','SPORT'])assert.deepEqual(ids({discipline:'ROPED',protectionStyle}),[])
@@ -303,6 +304,15 @@ test('signed branch publication and separate first sector', {skip:!process.env.C
     assert.equal((await run('rehearse-machine')).committed,false)
     assert.deepEqual(await snapshot(),prior)
     assert.equal((await run('publish-machine')).count,3)
+    const published=await snapshot()
+    assert.deepEqual(published.filter(r=>prior.some(b=>r.state.record.id===b.state.record.id)),prior)
+    assert.equal((await run('publish-machine')).replayed,true)
+    assert.deepEqual(await snapshot(),published)
+    // Independent post-commit read, then the in-use audience after its normal
+    // quiet period. Ordinary service writes can retain a warm snapshot.
+    checkMixed(await new ClimbingStore(db).explorer(['PUBLIC']),ordinary)
+    await new Promise(resolve=>setTimeout(resolve,ClimbingStore.WARM.quietMs+100))
+    await store.refreshExplorer()
     checkMixed(await store.explorer(['PUBLIC']),ordinary)
     console.log('PASS signed mixed formation, ascent alone, explicit type, unknown protection, public filters and offline export')
     const parents=root.draft.places.slice(0,2).map(({id,kind,name,parent})=>({id,kind,name,parent,rev:1}))
