@@ -223,6 +223,38 @@ test('a new area can be located with the sector, rock and walk in one signed dec
   assert.deepEqual(result.get(edge).record.line,line)
   assert.equal(result.get(walk).record.parkingId,parking)
 })
+test('locating an existing area can retain a withheld partial walk over a new leg',()=>{
+  const edge=uid(),walk=uid(),proofSha256=sha('partial'),graphSha256=sha('comparison')
+  const common={mode:'walk',stage:'SCOUTED',name:'Partial',description:'Partial trace',
+    status:'WITHHELD',sectorRevision:1,basis:'documented',precision:'APPROXIMATE',horizontalUncertaintyMetres:40}
+  const line={type:'LineString',coordinates:[[10,20],[10,21],[10,22]]}
+  const histories=new Map([[proofSha256,{proof_sha256:proofSha256,source_id:sourceId,coverage:'INSIDE',
+    graph_sha256:graphSha256,request:{trace:line.coordinates},trace:{status:'MATCHED'}}]])
+  const journey={scope:'PARTIAL',start:'GAP',end:'GAP',from:line.coordinates[0],to:line.coordinates.at(-1)}
+  const plan=segment=>make([[area,{mode:'locate',kind:'AREA',geometry}],
+    [edge,{...common,kind:'PATH_SEGMENT',line,proofSha256,graphSha256,direction:'FORWARD'},0],
+    [walk,{...common,kind:'APPROACH',parking:null,segments:[segment],journey},0]])
+  const project=p=>projectTree(graph,p,core,histories)
+  assert.throws(()=>project(plan(ref(edge,1))),/Stale walking reference/)
+  assert.throws(()=>project(plan(ref(lot))),/Wrong walking reference/)
+  assert.throws(()=>project(plan({...ref(edge,0),reverse:true})),/bidirectional/)
+  const p=plan(ref(edge,0))
+  assert.throws(()=>projectTree(graph,p,core),/trace proof/)
+  p.plan.context.seal=project(p).tree.seal
+  p.review=digest(p.plan)
+  const result=revise(graph,packet(Buffer.from(JSON.stringify(p))),core,histories)
+  assertClimbingGraph([...new Map([...graph,...result]).values()].map(s=>s.record))
+  assert.deepEqual(new Set(result.keys()),new Set([area,edge,walk]))
+  assert.deepEqual(result.get(area).record.spatial.point,geometry.point)
+  assert.deepEqual(result.get(edge).record.line,line)
+  const leg=result.get(edge).record.spatial.evidenceIds
+  for(const key of ['direction:FORWARD','access:WITHHELD','valhalla:'+proofSha256])assert(leg.includes(key))
+  const approach=result.get(walk).record
+  assert.equal(approach.sectorId,sectorId)
+  assert.equal(approach.parkingId,null)
+  assert.deepEqual(approach.segmentIds,[edge])
+  for(const key of ['access:WITHHELD','scope:PARTIAL','start:GAP','end:GAP'])assert(approach.spatial.evidenceIds.includes(key))
+})
 test('unreviewed or explicit unknown, multipolygon, protected and tampered geometry',()=>{
   const v={mode:'locate',kind:'AREA',geometry}
   const unknown={...empty,basis:'unknown'}
