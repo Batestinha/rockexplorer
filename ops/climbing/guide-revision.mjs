@@ -2730,7 +2730,87 @@ export function mapDocument(state,revision,sourceId,guide,original,documents){
   return {sourceDocumentId:documentKey(original),basis:'INDEX_PDF'}
 }
 
-function originalMaps(graph,p,core,documents){
+// Audit copied corrections, including those created by earlier scope transfers.
+// Only report the affected field categories and unchanged reference identities.
+export const mapRepairSQL=`WITH events AS (
+ SELECT c.*,lag(c.state) OVER w prior,lag(c.revision) OVER w previous,r.revision head,
+        c.state=r.state current_state
+ FROM climbing.records r CROSS JOIN LATERAL (
+   SELECT revision,actor,operation,state,mutation_id,decision_id FROM climbing.changes
+   WHERE record_id=r.id AND revision<=r.revision ORDER BY revision DESC LIMIT 512
+ ) c WHERE r.id=$1 WINDOW w AS (ORDER BY c.revision)
+), transitions AS (
+ SELECT *,ARRAY(SELECT k FROM unnest(ARRAY['media','presentation','suppressedMediaIds','container']) k
+  WHERE CASE k WHEN 'suppressedMediaIds' THEN state->k IS DISTINCT FROM prior->k
+    WHEN 'container' THEN state#>'{corrections,container,guideMaps}' IS DISTINCT FROM prior#>'{corrections,container,guideMaps}'
+    ELSE state->'corrections'->k IS DISTINCT FROM prior->'corrections'->k END) fields FROM events
+)
+SELECT t.head::integer,t.revision::integer,t.fields,
+ coalesce(t.previous=t.revision-1 AND (
+   (t.actor='service:rockexplorer:guide-map-scope' AND
+     (t.operation,m.request->>'operation') IN (('SOURCE_WITHDRAWAL','REPAIR_GUIDE_MAP_SCOPE'),('EDIT','TRANSFER_GUIDE_MAP_SCOPE')))
+   OR (t.actor='service:rockexplorer:guide-access-retirement' AND t.operation='SOURCE_WITHDRAWAL'
+     AND t.fields=ARRAY['container'] AND t.state#>'{record,container,guideMaps}'=t.prior#>'{record,container,guideMaps}')
+   OR (t.actor='service:rockingest' AND t.operation='EDIT' AND m.request#>>'{p,plan,subject}'='sourceMapSpread'
+     AND m.request#>>'{grant,id}'=t.decision_id AND m.request#>>'{grant,kind}'='SERVICE'
+     AND m.request#>>'{grant,manifest}'=m.request_sha256 AND m.request#>>'{p,request}'=t.mutation_id::text)
+ ),false) automated,
+ ARRAY(SELECT a->>'id' FROM jsonb_array_elements(t.state#>'{record,media}') a
+       WHERE a->>'kind'='SOURCE_MAP' AND EXISTS (
+         SELECT FROM jsonb_array_elements(t.prior#>'{record,media}') b WHERE a=b)) retained
+FROM transitions t LEFT JOIN climbing.mutations m ON m.actor=t.actor AND m.mutation_id=t.mutation_id
+WHERE (cardinality(t.fields)>0 OR t.revision=t.head)
+ AND EXISTS(SELECT FROM events WHERE revision=head AND current_state)
+ AND (SELECT count(*)=max(head)-min(revision)+1 FROM events) ORDER BY t.revision`
+
+function replacementPage(state,p,documents,events){
+  const {record:r}=state,{replacePage:ref,mapId,adjoin=[],views}=p.edits[0].value
+  assert(p.plan.actions[0].decision==='correct'&&uuid(mapId)&&ref&&uuid(ref.id)&&
+    !state.beforeArchiveStage&&!state.corrections.sources&&!state.corrections.presentation&&
+    !state.confirmations?.some(c=>['media','presentation','container','sources'].includes(c.field))&&
+    (!r.container||r.container.guideMaps.status==='PRESENT'),'Protected map repair')
+  const value=p.edits[0].value
+  assert(Object.keys(value).every(k=>['areaId','areaRevision','sectorRevision','replacePage','adjoin','views','mapId'].includes(k)),
+    'Unexpected map replacement field')
+  const prior=r.media.filter(m=>m.kind==='SOURCE_MAP'&&m.source.mapId===ref.source.mapId)
+  const page=prior[0]
+  assert(prior.length===1&&page.provider==='CATALOG'&&page.source.role==='PAGE'&&page.status==='READY'&&
+    (!page.visibility||page.visibility==='PUBLIC')&&page.mimeType==='image/jpeg'&&hex(page.sha256)&&
+    page.source.sourceId===p.sourceId&&!page.imageView&&!page.preparation&&!page.publication,
+    'Expected one active catalog JPEG page')
+  assert.deepEqual(ref,{id:page.id,assetId:page.assetId,revision:page.revision,hash:page.sha256,source:page.source},
+    'Changed legacy page reference')
+  const snapshots=state.providerMedia??[]
+  const holders=snapshots.filter(s=>s.assetIds.includes(page.id))
+  assert(holders.length===1&&holders[0].provider==='CATALOG'&&holders[0].media.some(m=>isDeepStrictEqual(m,page)),
+    'Missing exact provider snapshot')
+  assert(!snapshots.some(s=>s.media.some(m=>m.source?.mapId===mapId))&&
+    !r.media.some(m=>m.source?.mapId===mapId)&&!adjoin.includes(ref.source.mapId),'Use a fresh replacement group')
+  assert(Array.isArray(documents)&&documents.length<=256&&documents.some(d=>d.active===true&&
+    d.document===page.source.sourceDocumentId&&d.digest===p.original)&&
+    !documents.some(d=>(d.document===page.source.sourceDocumentId)!==(d.digest===p.original))&&
+    r.sources.some(s=>s.sourceId===p.sourceId&&s.kind==='file'&&!s.url&&s.guide===p.guide),
+    'Missing or conflicting active map document')
+  const claims=state.contributions.filter(c=>!c.withdrawn&&c.fields.sources?.some(s=>
+    s.sourceId===p.sourceId&&s.kind==='file'&&!s.url&&s.guide===p.guide&&
+    r.sources.some(current=>isDeepStrictEqual(s,current))))
+  assert(claims.length&&claims.every(c=>!c.markedReview&&!c.unverified),'Missing or unresolved active page citation')
+  const selected=[page.id,...adjoin.map(id=>r.media.find(m=>m.kind==='SOURCE_MAP'&&m.source.mapId===id)?.id)]
+  assert(events?.length&&events.at(-1).revision===r.revision&&events.every(e=>e.head===r.revision&&
+    (!e.fields.length||e.automated===true&&selected.every(id=>e.retained.includes(id)))),
+    'Protected or unresolved map correction history')
+  assert(![r.presentation?.photoId,r.presentation?.documentId].some(id=>selected.includes(id)),
+    'Preserve selected presentation media')
+  const used=r.media.concat(snapshots.flatMap(s=>s.media))
+  for(const view of views){
+    assert(!used.some(m=>m.id===view.assetId||m.assetId===view.assetId||m.sha256===view.hash)&&
+      !state.suppressedMediaIds?.includes(view.assetId),'Use distinct staged images or explicitly adjoin an existing page')
+    assert(view.source.order===page.source.order&&view.source.crop===null,'Retain map order and use full images')
+  }
+  return page
+}
+
+function originalMaps(graph,p,core,documents,events){
   assert(p.operation==='AMEND'&&p.edits.length===1)
   const [a]=p.plan.actions,[item]=p.edits
   assert(item.field==='sourceMapSpread'&&hex(item.assessment)&&a.finding===item.finding&&
@@ -2744,10 +2824,11 @@ function originalMaps(graph,p,core,documents){
     ({SECTOR:sector.id,AREA:areaId,REGION:area.parentId})[r.kind]===r.id,'Wrong map owner')
   assert(typeof mapId==='string'&&mapId.trim()&&Array.isArray(views)&&views.length>0&&Array.isArray(adjoin))
   const group=id=>r.media.filter(m=>m.kind==='SOURCE_MAP'&&m.source.mapId===id)
-  const prior=group(mapId),base=prior[0]?.source??views[0].source
+  const replaced=Object.hasOwn(item.value,'replacePage')?replacementPage(state,p,documents,events):null
+  const prior=group(mapId),base=replaced?.source??prior[0]?.source??views[0].source
   assert(base.sourceId===p.sourceId&&uuid(base.sourceDocumentId)&&
     (prior.length||[sector,area,r].some(t=>t.sources.some(s=>s.guide===p.guide&&s.sourceId===p.sourceId))),'Uncited map')
-  if(!prior.length){
+  if(!prior.length&&!replaced){
     const witness=[r,area,sector].find(t=>t.sources.some(s=>s.guide===p.guide&&s.sourceId===p.sourceId))
     const binding=mapDocument(graph.get(witness.id),witness.revision,p.sourceId,p.guide,p.original,documents)
     assert.equal(base.sourceDocumentId,binding.sourceDocumentId,'Inspect the current map document before attaching')
@@ -2766,7 +2847,7 @@ function originalMaps(graph,p,core,documents){
     const ref=managed?'guide-page:'+sha(JSON.stringify([page.id,mapId])):page.id
     moved.set(page.id,{...page,id:ref,source:{...page.source,mapId,order:base.order}})
   }
-  const media=r.media.map(m=>moved.get(m.id)??m)
+  const media=r.media.filter(m=>m.id!==replaced?.id).map(m=>moved.get(m.id)??m)
   for(const {hash,source,crop,receipt,assetId,byteSize} of views){
     assert(hex(hash)&&hex(crop)&&hex(receipt)&&uuid(assetId)&&Number.isSafeInteger(byteSize)&&byteSize>0)
     assert(source.mapId===mapId&&source.sourceId===p.sourceId&&source.sourceDocumentId===base.sourceDocumentId)
@@ -2778,12 +2859,25 @@ function originalMaps(graph,p,core,documents){
   const members=media.filter(m=>m.kind==='SOURCE_MAP'&&m.source.mapId===mapId)
   const pages=members.filter(m=>m.source.role==='PAGE').map(m=>m.source.page).sort((a,b)=>a-b)
   const figure=members.find(m=>m.source.role==='FIGURE')?.source
+  if(replaced){
+    assert(pages.length>=2&&members.length===pages.length+1&&
+      new Set(members.map(m=>m.sha256)).size===members.length&&new Set(views.map(v=>v.crop)).size===views.length,
+      'Bind distinct originals and one joined figure')
+    assert(members.every(m=>m.source.sourceId===base.sourceId&&m.source.sourceDocumentId===base.sourceDocumentId&&
+      m.provider==='CATALOG'&&m.mimeType==='image/jpeg'&&hex(m.sha256)),'Expected catalog pages from one document')
+  }
   if(pages.length>1){
     assert.deepEqual(figure?.joinedPages,pages)
     assert(figure.joins?.length===pages.length-1&&figure.joins.every(j=>j.reason.trim()&&j.evidence.trim()),'Supply seam evidence')
   }
   const patch={media}
-  if(r.container&&(!prior.length||adjoin.length)){
+  if(r.container&&replaced){
+    const retired=new Set([replaced.source.mapId,...adjoin])
+    const mapIds=r.container.guideMaps.mapIds
+    assert(mapIds.some(id=>retired.has(id))&&!mapIds.includes(mapId),'Missing original map association')
+    patch.container={...r.container,guideMaps:{status:'PRESENT',
+      mapIds:[...new Set(mapIds.map(id=>retired.has(id)?mapId:id))]}}
+  }else if(r.container&&(!prior.length||adjoin.length)){
     const mapIds=[...new Set(media.filter(m=>m.kind==='SOURCE_MAP').map(m=>m.source.mapId))]
     patch.container={...r.container,guideMaps:{status:'PRESENT',mapIds}}
   }
@@ -2791,6 +2885,17 @@ function originalMaps(graph,p,core,documents){
   const ordered=list=>[...list].sort((a,b)=>a.id.localeCompare(b.id))
   assert.deepEqual(ordered(next.record.media),ordered(media))
   assert.deepEqual(next.contributions,state.contributions)
+  if(replaced){
+    assert.deepEqual(next.providerMedia,state.providerMedia)
+    assert.deepEqual(new Set(next.suppressedMediaIds),new Set([...state.suppressedMediaIds??[],replaced.id,
+      ...[...moved.keys()].filter(id=>state.providerMedia.some(s=>s.assetIds.includes(id)))]))
+    const stable=({revision,media,presentation,container,...rest})=>rest
+    assert.deepEqual(stable(next.record),stable(r),'Unexpected record change during map repair')
+    const presentation=({mediaOrder,...rest}={})=>rest
+    assert.deepEqual(presentation(next.record.presentation),presentation(r.presentation))
+    const kept=order=>order.filter(id=>id!==replaced.id&&!moved.has(id)&&!members.some(m=>m.id===id))
+    assert.deepEqual(kept(next.record.presentation?.mediaOrder??[]),kept(r.presentation?.mediaOrder??[]))
+  }
   if(patch.container)assert.deepEqual(next.record.container,patch.container)
   return new Map([[r.id,next]])
 }
@@ -3021,7 +3126,7 @@ export function revise(graph,p,core,histories=new Map()){
   if(p.plan.subject==='fixtureRetirement')return retireFixtures(graph,p,core,histories)
   assert(!p.edits.some(e=>e.field==='archiveFixture'),'Use a dedicated fixture packet')
   if(p.plan.subject==='documentaryPhoto')return documentary(graph,p,core,histories)
-  if(p.plan.subject==='sourceMapSpread')return originalMaps(graph,p,core,histories.get(p.sourceId))
+  if(p.plan.subject==='sourceMapSpread')return originalMaps(graph,p,core,histories.get(p.sourceId),histories.get('mapRepair'))
   assert(!p.edits.some(e=>e.field==='sourceMapSpread'),'Use the dedicated sourceMapSpread subject')
   if(spatialSubject(p.plan.subject))return geographyAmendment(graph,p,core,histories)
   if(p.plan.subject==='webGallery')return webGallery(graph,p,core,histories)
@@ -3424,6 +3529,8 @@ async function run(){
       assert.equal(rows.length,1,'Missing unique signed photo history')
       histories.set(ids[0],rows[0])
     }
+    if(p.plan.subject==='sourceMapSpread'&&p.edits[0].value.replacePage)
+      histories.set('mapRepair',(await query(mapRepairSQL,[ids[0]])).rows)
     if(p.plan.subject==='sourceMapSpread')
       histories.set(p.sourceId,(await query(mapDocumentSQL,[p.sourceId])).rows)
     const fixture=p.plan.subject==='fixtureRetirement'

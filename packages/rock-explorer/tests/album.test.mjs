@@ -663,3 +663,22 @@ test('place reader retains signed full pages alongside figures, spreads and byte
     assert.deepEqual(placeMapViews({...joined,kind:'ROUTE'}),[])
   }
 })
+
+test('replacement spread has one card and each original keeps its public media link online and offline',()=>{
+  const sheet=(page,role,c)=>({...original,id:c,kind:'SOURCE_MAP',sha256:c.repeat(64),
+    source:{mapId:'current',role,page,order:1,crop:null,sourceDocumentId:'chapter',sourceId:'guide',
+      ...(role==='PAGE'?{printedPage:page+7}:{joinedPages:[8,9]})}})
+  const media=[sheet(9,'PAGE','c'),sheet(8,'FIGURE','b'),sheet(8,'PAGE','a')]
+  for(const kind of ['AREA','REGION','SECTOR']){
+    const entry={kind,details:{},media}
+    for(const item of [entry,JSON.parse(JSON.stringify(entry))]){
+      const [figure,...extra]=guideAlbum(item,[])
+      assert.deepEqual(extra,[])
+      assert.deepEqual(figure.pages,[15,16])
+      const views=placeMapViews(item)
+      assert.deepEqual(views.map(m=>[m.source.role,m.source.page,m.sha256]),
+        [['FIGURE',8,output],['PAGE',8,raw],['PAGE',9,published]])
+      assert.deepEqual(guideAlbum(item,[],new Set([output])).map(m=>m.sha256),[raw,published])
+    }
+  }
+})

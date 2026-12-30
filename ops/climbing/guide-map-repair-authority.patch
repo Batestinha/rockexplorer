@@ -1,0 +1,43 @@
+--- a/authorize.py
++++ b/authorize.py
+@@ -303,3 +303,13 @@
+         group=packet['edits'][0]['value']['mapId']
+-        if not any(m['kind']=='SOURCE_MAP' and m['source']['mapId']==group for m in owner['media']):
++        if 'replacePage' in packet['edits'][0]['value']:
++            # Several chapters may share a title. The locked owner independently
++            # matches this exact digest to the catalog page's live delivery.
++            policy=read(root/'library.json')
++            docs=[d for d in policy['documents'] if d['id']==chapter]
++            check((root/'authorized').read_text().splitlines()==[chapter] and chapter not in policy['web']
++                  and chapter not in policy.get('held',[]) and len(docs)==1
++                  and docs[0].get('authorized',True) is True and packet['guide'] in
++                  [(docs[0].get('edition') or {}).get(k) for k in ('file','title')],
++                  'Use the authorized chapter for this delivered map')
++        elif not any(m['kind']=='SOURCE_MAP' and m['source']['mapId']==group for m in owner['media']):
+             map_edition(chapter,packet['guide'])
+@@ -738,2 +748,9 @@
+             done[-1]['mapViews']=views
++            if 'replacePage' in e['value']:
++                old=e['value']['replacePage']
++                check(projected[rid]['replacedPage']==old and
++                      not any(m['id']==old['id'] or (m.get('source') or {}).get('mapId')==old['source']['mapId']
++                              for m in after[rid]['media']) and digest(after[rid])==projected[rid]['afterRecord'],
++                      'Map replacement readback drift')
++                done[-1]['replacedPage']=old
+         if packet['plan']['subject']=='walkingNetwork':
+--- a/project.py
++++ b/project.py
+@@ -184,2 +184,6 @@
+     history[source]=query("SELECT coalesce(json_agg(g),'[]') FROM ("+sql.replace('$1',literal(source))+") g")
++    if not map_inspect and 'replacePage' in p['edits'][0]['value']:
++        target=literal(p['plan']['actions'][0]['recordId'])
++        audit=Path('ops/guide-revision.mjs').read_text().split('export const mapRepairSQL=`',1)[1].split('`',1)[0]
++        history['mapRepair']=query("SELECT coalesce(json_agg(g ORDER BY g.revision),'[]') FROM ("+audit.replace('$1',target)+") g")
+ if grade_inspect or legacy_grades:
+--- a/ops/project.mjs
++++ b/ops/project.mjs
+@@ -66,2 +66,4 @@
++      ...(p.plan.subject==='sourceMapSpread'&&p.edits[i].value.replacePage?
++        {replacedPage:p.edits[i].value.replacePage}:{}),
+       ...(p.plan.subject==='sourceMapSpread'?{mapViews:next.record.media
+         .filter(m=>m.kind==='SOURCE_MAP'&&m.source.mapId===p.edits[i].value.mapId)

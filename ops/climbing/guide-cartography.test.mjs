@@ -677,6 +677,12 @@ test('the owner persists, reconciles and reads back the precise decision and wal
           parking:null,segments:[{id:edge,revision:(await visible(edge)).revision}],
           journey:{...journey,start:'GAP',end:'DESTINATION'},destinations:[{id:rock,revision:(await visible(rock)).revision}]},0]]))
         packets.push(make('sourceMapSpread',[[plain,firstMap(plain,2,2),2]],child))
+        const repair=legacyMap()
+        for(const [key,seed] of [[repair.target,repair.before],[repair.anchor,repair.g.get(repair.anchor)]]){
+          await db.query('INSERT INTO climbing.records(id,revision,state) VALUES($1,1,$2)',[key,seed])
+          await db.query("INSERT INTO climbing.changes(record_id,revision,state,operation,actor,mutation_id,decision_id) VALUES($1,1,$2,'CREATE','service:rockingest',$3,$4)",[key,seed,uid(),uid()])
+        }
+        packets.push(repair.packet())
         const {fixtureTest}=await import('./guide-fixture-test.mjs')
         packets.push(await fixtureTest(db,store,url,region,area))
         await signedCartography(db,store,url,packets)
@@ -752,6 +758,64 @@ test('map witness rejects wrong editions, conflicting document IDs, withdrawn he
   assert.throws(()=>mapDocument(s,1,sourceId,'Different',original,[doc]))
   s.reviewHold={}
   assert.throws(()=>inspect([doc]))
+})
+
+function legacyMap(reuse=false){
+  const target=uid(),anchor=uid(),mapId=uid()
+  const before=citeMap(state(target,'AREA',region,'Atlas')[1])
+  const source={sourceId,sourceDocumentId:exampleDocument(),mapId:uid(),order:0,page:4,role:'PAGE',crop:null}
+  const old={id:uid(),assetId:uid(),kind:'SOURCE_MAP',provider:'CATALOG',revision:3,status:'READY',
+    sha256:sha(uid()),byteSize:120,mimeType:'image/jpeg',problemIds:[],source}
+  const extra=reuse?[4,5].map(page=>({...old,id:uid(),assetId:uid(),revision:1,sha256:sha(uid()),
+    source:{...source,page,mapId:uid(),order:page,printedPage:page+10}})):[]
+  const fields=before.contributions[0].fields
+  fields.media=extra
+  fields.container={schemaVersion:1,neighbourEvidenceIds:[uid()],boundary:{basis:'UNKNOWN',evidenceIds:[]},
+    guideMaps:{status:'PRESENT',mapIds:reuse?extra.map(m=>m.source.mapId):[source.mapId]}}
+  before.providerMedia=[{provider:'CATALOG',placeId:target,revision:'3',media:[old],assetIds:[old.id]}]
+  before.record={...core.resolveRecordState(before),revision:1}
+  const g=new Map([...graph,[target,before],state(anchor,'SECTOR',target,'Anchor')])
+  const events=[{head:1,revision:1,fields:[],automated:false,retained:[]}]
+  const doc={document:source.sourceDocumentId,digest:sha('guide'),active:true}
+  const audit=new Map([[sourceId,[doc]],['mapRepair',events]])
+  const staged=s=>({assetId:uid(),hash:sha(uid()),byteSize:222,crop:sha(uid()),receipt:sha(uid()),source:{...source,mapId,...s}})
+  const value={areaId:target,areaRevision:1,sectorRevision:1,mapId,
+    replacePage:{id:old.id,assetId:old.assetId,revision:old.revision,hash:old.sha256,source:structuredClone(source)},
+    adjoin:extra.map(m=>m.source.mapId),
+    views:[...reuse?[]:[4,5].map(page=>staged({page,printedPage:page+10})),
+      staged({role:'FIGURE',joinedPages:[4,5],joins:[{pages:[4,5],reason:'Shared drawing',evidence:'Continuous grid'}]})]}
+  const packet=()=>make('sourceMapSpread',[[target,value,1]],anchor)
+  const apply=()=>revise(g,packet(),core,audit).get(target)
+  return {target,anchor,g,packet,apply,before,value,events,doc,extra}
+}
+for(const reuse of [false,true])test('replace one provider card and keep original links, reuse '+reuse,()=>{
+  const {before,apply,extra,value}=legacyMap(reuse)
+  const frozen=structuredClone(before),next=apply()
+  assert.deepEqual(before,frozen)
+  assert.deepEqual(next.record.container.guideMaps.mapIds,[value.mapId])
+  assert.deepEqual(next.record.media.map(m=>m.assetId),[...extra,...value.views].map(m=>m.assetId))
+  assert.deepEqual(next.providerMedia,before.providerMedia)
+  assert.deepEqual(next.record.media.map(m=>m.source.page),[4,5,4])
+  assert.deepEqual(core.resolveRecordState(next).media,next.record.media)
+})
+test('a provider replacement rejects drift, mixed source, unproved corrections, holds and incomplete views',()=>{
+  for(const change of [
+    x=>x.value.replacePage.revision++,x=>x.value.replacePage.hash=sha('wrong'),x=>x.value.replacePage.id=uid(),
+    x=>x.value.replacePage.source.page++,x=>x.value.mapId=x.value.replacePage.source.mapId,
+    x=>x.value.areaRevision++,x=>x.value.sectorRevision++,x=>x.doc.active=false,x=>x.doc.digest=sha('other'),
+    x=>x.before.contributions[0].withdrawn=true,x=>x.before.contributions[0].unverified=true,
+    x=>x.value.deleteMedia=true,x=>x.before.providerMedia=[],x=>x.before.reviewHold={},x=>x.before.pendingCorrections={},
+    x=>x.events[0].fields=['media'],x=>x.events.splice(0),x=>x.events[0].head++,
+    x=>x.value.views[0].source.order++,x=>x.value.views[1].source.sourceDocumentId=uid(),
+    x=>x.value.views[1].hash=x.value.views[0].hash,x=>x.value.views[0].hash=x.value.replacePage.hash,
+    x=>x.value.views.pop(),x=>x.value.views.shift(),x=>delete x.value.views[2].source.joins
+  ]){
+    const x=legacyMap()
+    change(x)
+    const prior=structuredClone(x.g)
+    assert.throws(x.apply)
+    assert.deepEqual(x.g,prior)
+  }
 })
 
 function spread(id){

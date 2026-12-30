@@ -7,7 +7,7 @@ import {writeFileSync} from 'node:fs'
 import {execFile,execFileSync} from 'node:child_process'
 import {promisify} from 'node:util'
 import {canonicalValue} from '../../dist/climbing/record-state.js'
-import {gradeDeliverySQL,mapDocumentSQL,spatialSQL,treeSQL,treePhotoSQL} from './guide-revision.mjs'
+import {gradeDeliverySQL,mapDocumentSQL,mapRepairSQL,spatialSQL,treeSQL,treePhotoSQL} from './guide-revision.mjs'
 
 const digest=x=>createHash('sha256').update(canonicalValue(x)).digest('hex')
 export async function signedCartography(db,store,url,packets){
@@ -38,6 +38,7 @@ export async function signedCartography(db,store,url,packets){
       const proof=fixture?Object.fromEntries(p.edits.map(e=>[e.value.id,e.value])):plan.subject==='sourceMapSpread'
         ? {[p.sourceId]:(await db.query(mapDocumentSQL,[p.sourceId])).rows} : {[id]:history}
       const v=p.edits[0].value
+      if(v.replacePage)proof.mapRepair=(await db.query(mapRepairSQL,[id])).rows
       if(plan.subject==='placeTree'){
         const ids=before.map(s=>s.record.id)
         for(const sql of [treeSQL,treePhotoSQL])for(const event of (await db.query(sql,[ids])).rows)
@@ -105,6 +106,43 @@ export async function signedCartography(db,store,url,packets){
       assert.equal(digest(stored),row.after)
       if(plan.subject==='sourceMapSpread'){
         const views=p.edits[0].value.views
+        if(v.replacePage){
+          const old=before.find(s=>s.record.id===id)
+          assert.deepEqual(row.replacedPage,v.replacePage)
+          assert.deepEqual(stored.providerMedia,old.providerMedia)
+          assert.deepEqual(stored.contributions,old.contributions)
+          assert.deepEqual(stored.suppressedMediaIds,[v.replacePage.id])
+          assert.deepEqual(stored.record.container.guideMaps.mapIds,[v.mapId])
+          // Service epochs may reuse the last complete audience snapshot
+          // until normal warming. Never accept a partially updated card.
+          const warm=await store.explorer(['PUBLIC'])
+          if(warm.item(id).revision===old.record.revision){
+            assert.deepEqual(warm.item(id).media.map(m=>m.sha256),[v.replacePage.hash])
+            for(const view of views)assert.equal(warm.media(view.hash),null)
+            await new Promise(resolve=>setTimeout(resolve,store.constructor.WARM.quietMs+100))
+            await store.refreshExplorer()
+          }
+          const index=await store.explorer(['PUBLIC'])
+          assert.equal(index.item(id).revision,stored.record.revision)
+          const developer=await store.explorer(['PUBLIC'],'live')
+          for(const reader of [index,developer]){
+            assert.equal(reader.media(v.replacePage.hash),null)
+            for(const view of views)assert.deepEqual(reader.media(view.hash),{
+              provider:'CATALOG',assetId:view.assetId,versionId:null,sha256:view.hash,
+              byteSize:view.byteSize,mimeType:'image/jpeg'})
+          }
+          for(const page of [developer.item(id),index.item(id),index.snapshot({within:id}).items.find(s=>s.id===id),
+            index.exportPage({within:id}).items.find(s=>s.id===id)]){
+            assert.deepEqual(page.media.map(m=>[m.sha256,m.source]),views.map(m=>[m.hash,m.source]))
+            assert(!JSON.stringify(page).includes(v.replacePage.hash))
+          }
+          const result=await run('publish-machine',preview.after,env)
+          assert.deepEqual(result.actions,plan.actions)
+          assert.deepEqual(await snapshot(),after)
+          const history=await db.query('SELECT state FROM climbing.changes WHERE record_id=$1 ORDER BY revision',[id])
+          assert.deepEqual(history.rows.map(r=>r.state),[old,stored])
+          console.log('PASS signed provider map replacement, replay, independent journal, online and saved projections')
+        }
         assert.deepEqual(row.mapViews,views.map(({assetId,hash,source})=>({assetId,hash,source})))
         const item=(await store.explorer(['PUBLIC'])).item(id)
         assert.deepEqual(item.media.map(m=>m.source),views.map(m=>m.source))
