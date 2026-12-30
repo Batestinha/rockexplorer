@@ -1,0 +1,68 @@
+--- a/authorize.py
++++ b/authorize.py
+@@ -248,2 +248,10 @@
+ def preflight(packet,chart):
++    if packet['plan']['subject']=='fixtureRetirement':
++        import fixture_proof as fixtures
++        check(len(read(Path('plans.json'))['packets'])==1 and not read(Path('assets.json'))
++              and (root/'authorized').read_text().splitlines()==[packet['original']]
++              and packet['original'] not in read(root/'library.json').get('held',[]),'Isolated fixture receipt required')
++        proof=fixtures.check_packet(Path('ops/guide-revision.mjs'),packet)
++        check((root/'machine-origin.json').read_bytes()==fixtures.encode(proof),'Unverified fixture source')
++        return
+     chapter=packet['original']
+@@ -527,3 +535,3 @@
+         return public_graph(ids)
+-    if p['plan']['subject']=='editorialReview':
++    if p['plan']['subject'] in ('editorialReview','fixtureRetirement'):
+         return review_graph(ids)
+@@ -545,2 +553,3 @@
+     if not n:return original
++    check(original['plan']['subject']!='fixtureRetirement','Reconcile fixture outcome before a fresh inspection')
+     check(not any(e.get('field') in ('boulderGrades','ropedFacts') and 'legacy' in e['value'] for e in original['edits']),
+@@ -601,2 +610,5 @@
+         manifest=digest(packet),issued=issued,expires=issued+720,identity='resolved',findings=[])
++    if packet['plan']['subject']=='fixtureRetirement':
++        check(len(validate())==1,'One fixture retirement per grant')
++        attestation['permission']='rockingest.fixture-retirement.v1'
+     if packet['plan']['subject']=='editorialReview':
+@@ -655,2 +667,6 @@
+                          revision=after[rid]['revision'],decision=a['decision']))
++        if packet['plan']['subject']=='fixtureRetirement':
++            check(after[rid]['stage']=='ARCHIVED' and after[rid]['media']==before[rid]['media']
++                  and after[rid]['parentId']==before[rid]['parentId'],'Fixture readback drift')
++            done[-1]['retirement']=projected[rid]['retirement']
+         if packet['plan']['subject']=='sourceMapSpread':
+--- a/project.py
++++ b/project.py
+@@ -234,2 +234,4 @@
+     preflight(packet,chart)
++    if packet['plan']['subject']=='fixtureRetirement':
++        history={e['value']['id']:e['value'] for e in packet['edits']}
+     if packet['plan']['subject']=='walkingNetwork':
+--- a/ops/project.mjs
++++ b/ops/project.mjs
+@@ -63,2 +63,4 @@
+     rows.push({id:a.recordId,manifest:createHash('sha256').update(bytes).digest('hex'),decision:a.decision,
++      ...(p.plan.subject==='fixtureRetirement'?{retirement:{previous:graph.get(a.recordId).record.stage,
++        stage:next.record.stage,parent:next.record.parentId,origin:p.original,head:p.edits[i].value.head}}:{}),
+       ...(p.plan.subject==='sourceMapSpread'?{mapViews:next.record.media
+--- a/ops/guide-revision-authority.mjs
++++ b/ops/guide-revision-authority.mjs
+@@ -16,2 +16,16 @@
+   const {plan,edits,operation,sourceId}=packet
++  if(plan.subject==='fixtureRetirement'){
++    const permission='rockingest.fixture-retirement.v1'
++    assert(operation==='AMEND'&&packet.guide===permission&&uuid(sourceId)&&!plan.context&&
++      plan.actions.length>=1&&plan.actions.length<=32&&edits.length===plan.actions.length)
++    for(const [i,a] of plan.actions.entries()){
++      const e=edits[i]
++      assert(uuid(a.recordId)&&a.decision==='correct'&&a.revision>0&&hex(a.finding)&&
++        e.field==='archiveFixture'&&e.finding===a.finding&&hex(e.assessment)&&
++        e.value.id===a.recordId&&e.value.revision===a.revision&&hex(e.value.legacy)&&
++        hex(e.value.head)&&hex(e.value.journal))
++    }
++    return {permission}
++  }
++  assert(!edits?.some(e=>e.field==='archiveFixture'),'Missing fixture grant')
+   if(plan.subject!=='editorialReview'){

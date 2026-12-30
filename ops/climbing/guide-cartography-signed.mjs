@@ -16,11 +16,11 @@ export async function signedCartography(db,store,url,packets){
   writeFileSync('/run/secrets/api-database-url',url.href,{flag:'wx'})
   writeFileSync('/run/secrets/guide-authority.pub',
     Buffer.from(publicKey.export({format:'jwk'}).x,'base64url').toString('base64'),{flag:'wx'})
-  let grant
+  let grant,fixtureManifest
   const server=createServer((req,res)=>{
     const nonce=/^\/verify\/([a-f0-9]{64})$/.exec(req.url)?.[1]
     if(!nonce||!grant){res.writeHead(403);res.end();return}
-    const body=Buffer.from(canonicalValue({nonce,grant}))
+    const body=Buffer.from(canonicalValue({nonce,grant,...(grant.manifest===fixtureManifest?{permission:'rockingest.fixture-retirement.v1'}:{})}))
     res.setHeader('x-topomare-grant-signature',sign(null,body,privateKey).toString('base64'))
     res.end(body)
   })
@@ -34,7 +34,8 @@ export async function signedCartography(db,store,url,packets){
       const {scope,request,operation,importer,original,plan}=p
       const {recordId:id,revision}=plan.actions[0]
       const before=await snapshot(),history=(await db.query(spatialSQL,[[id]])).rows
-      const proof=plan.subject==='sourceMapSpread'
+      const fixture=plan.subject==='fixtureRetirement'
+      const proof=fixture?Object.fromEntries(p.edits.map(e=>[e.value.id,e.value])):plan.subject==='sourceMapSpread'
         ? {[p.sourceId]:(await db.query(mapDocumentSQL,[p.sourceId])).rows} : {[id]:history}
       const named=!!p.edits[0].value.destinations,env=named?testGate:{}
       const project=env=>JSON.parse(execFileSync(process.execPath,['/proof/project.mjs'],{env,
@@ -46,10 +47,14 @@ export async function signedCartography(db,store,url,packets){
       assert.equal(row.revision,revision+1)
       writeFileSync('/review/revision.json',canonicalValue(p))
       grant={contract:'platform.guide-revision.v1',destination:'rockdb',kind:'SERVICE',actor:randomUUID(),
-        id:randomUUID(),sector:randomUUID(),scope,request,operation,importer,original,actions:1,
+        id:randomUUID(),sector:randomUUID(),scope,request,operation,importer,original,actions:plan.actions.length,
         expires:Math.floor(Date.now()/1000)+180,manifest:digest(p)}
       await assert.rejects(run('rehearse-machine'))
       grant.sector=plan.sectorId
+      if(fixture){
+        await assert.rejects(run('rehearse-machine'))
+        fixtureManifest=grant.manifest
+      }
       if(named)await assert.rejects(run('rehearse-machine'),/Formation destination reader gate is off/)
       const preview=await run('rehearse-machine','',env)
       assert.deepEqual(await snapshot(),before)
@@ -59,6 +64,21 @@ export async function signedCartography(db,store,url,packets){
       grant=undefined
       assert.deepEqual((await run('lookup')).actions,plan.actions)
       const after=await snapshot()
+      if(fixture){
+        const ids=plan.actions.map(a=>a.recordId)
+        const rest=states=>states.filter(s=>!ids.includes(s.record.id))
+        assert.deepEqual(rest(after),rest(before))
+        for(const target of projection.rows){
+          const stored=after.find(s=>s.record.id===target.id)
+          assert.equal(digest(stored),target.after)
+          assert.equal(stored.record.stage,'ARCHIVED')
+          assert.equal(stored.beforeArchiveStage,'DEVELOPMENT_STARTED')
+          assert.equal(target.retirement.origin,p.original)
+        }
+        assert.equal((await db.query('SELECT count(*)::int n FROM climbing.changes WHERE record_id=ANY($1) AND mutation_id=$2',[ids,p.request])).rows[0].n,ids.length)
+        console.log('PASS isolated signed fixture retirement, protected sibling and rollback')
+        continue
+      }
       const rest=states=>states.filter(s=>s.record.id!==id)
       assert.deepEqual(rest(after),rest(before))
       const stored=after.find(s=>s.record.id===id)

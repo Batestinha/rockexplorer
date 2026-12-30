@@ -441,6 +441,8 @@ test('the owner persists, reconciles and reads back the precise decision and wal
           parking:null,segments:[{id:edge,revision:(await visible(edge)).revision}],
           journey:{...journey,start:'GAP',end:'DESTINATION'},destinations:[{id:rock,revision:(await visible(rock)).revision}]},0]]))
         packets.push(make('sourceMapSpread',[[plain,firstMap(plain,2,2),2]],child))
+        const {fixtureTest}=await import('./guide-fixture-test.mjs')
+        packets.push(await fixtureTest(db,store,url,region,area))
         await signedCartography(db,store,url,packets)
         assert.equal((await reconcileOutlines(db)).bumped,0)
         assert.equal((await visible(isolated)).spatial.point,null)

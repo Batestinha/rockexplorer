@@ -58,7 +58,7 @@ export function authenticate(p,hash,nonce,bytes,signature,pin){
     assert.deepEqual(result.destination,{...result.grant,id:result.destination.id,
       request:d.request,scope:d.scope,sector:d.sectorId},'Wrong destination authority')
   }
-  const permission=p.plan.subject==='editorialReview'?{permission:reviewPermission}:{}
+  const permission=p.plan.subject==='fixtureRetirement'?{permission:fixturePermission}:p.plan.subject==='editorialReview'?{permission:reviewPermission}:{}
   assert.deepEqual(result,{nonce,...permission,...(d?{destination:result.destination}:{}),grant:{contract:'platform.guide-revision.v1',destination:'rockdb',kind:'SERVICE',
     actor,id,expires,operation:p.operation,request:p.request,sector:p.plan.sectorId,original:p.original,
     scope:p.scope,manifest:hash,importer,actions:p.plan.actions.length}})
@@ -2716,7 +2716,99 @@ function documentary(graph,p,core,history){
   return new Map([[r.id,next]])
 }
 
+// The broker checks creator fingerprints against Platform lease intervals.
+// Keep those fingerprints and exact timestamps inside the privileged check.
+// Bind the same immutable originals and complete owner journal under the write lock.
+export const fixtureSQL=`WITH wanted AS (
+ SELECT id,revision,state, state->'record' r FROM climbing.records
+ WHERE id=ANY($1::text[]) AND state#>>'{record,visibility}'='PUBLIC'
+), originals AS (
+ SELECT w.*,i.payload->'data' d,i.payload_sha256,i.snapshot_id,b.snapshot_sha256
+ FROM wanted w JOIN climbing.imported_records i ON i.record_id=w.id
+ JOIN climbing.backfills b USING(snapshot_id)
+ WHERE i.origin='rockdev' AND i.payload->>'type'=CASE w.r->>'kind'
+   WHEN 'BOULDER' THEN 'boulders' WHEN 'PROBLEM' THEN 'topoLines' END
+)
+SELECT o.id,o.revision::integer,o.r->>'kind' kind,o.r->>'parentId' parent,
+ o.snapshot_id snapshot,o.payload_sha256 legacy,
+ encode(sha256(convert_to(o.state::text,'UTF8')),'hex') head,
+ encode(sha256(convert_to(o.d->>'created_by','UTF8')),'hex') creator,
+ o.d->>'created_at' born,
+ (o.d->>'id'=o.id AND o.d->>'archived_at' IS NULL AND CASE o.r->>'kind'
+  WHEN 'BOULDER' THEN o.d->>'source_kind'='DIRECT' AND o.d->>'creation_origin'='DIRECT'
+   AND o.d->>'tombstoned_at' IS NULL AND o.d->>'parent_place_id'=o.r->>'parentId'
+   AND o.d->>'last_human_editor_id'=o.d->>'created_by' AND o.d->>'last_human_edit_at'=o.d->>'created_at'
+  ELSE o.d->>'state'='ACTIVE' AND o.d->>'metadata_revision'='1' AND o.d->>'lifecycle_revision'='1'
+   AND o.d->>'withdrawn_at' IS NULL AND o.d->>'archived_by_topo'='false' END) pristine,
+ audit.ok, audit.journal,
+ NOT EXISTS(SELECT FROM climbing.read_dependencies dep WHERE dep.target_id=o.id AND NOT dep.record_id=ANY($1::text[])) closed,
+ NOT EXISTS(SELECT FROM climbing.community_vote_events WHERE climb_id=o.id) unvoted
+FROM originals o CROSS JOIN LATERAL (
+ SELECT count(*)=max(c.revision)-min(c.revision)+1 AND max(c.revision)=o.revision
+   AND bool_or(c.revision=o.revision AND c.state=o.state)
+   AND count(*) FILTER(WHERE c.operation='CREATE')=1
+   AND min(c.revision) FILTER(WHERE c.operation='CREATE')=min(c.revision)
+   AND bool_and(CASE c.operation
+     WHEN 'CREATE' THEN c.actor='migration:climbing-core' AND c.mutation_id=o.snapshot_id
+       AND c.decision_id=o.snapshot_sha256 AND c.state#>>'{record,visibility}'='PRIVATE'
+     WHEN 'MEDIA' THEN c.actor='service:media:ROCKDEV'
+     WHEN 'EDIT' THEN c.actor IN ('service:contract-v2','service:rockexplorer:public-records')
+     ELSE false END IS TRUE AND c.state#>>'{record,stage}' IS NOT DISTINCT FROM o.r->>'stage'
+     AND c.state#>>'{corrections,stage}' IS NOT DISTINCT FROM o.r->>'stage'
+     AND c.state#>>'{record,parentId}' IS NOT DISTINCT FROM o.r->>'parentId'
+     AND NOT c.state ?| ARRAY['confirmations','pendingCorrections','reviewHold','pendingCompletion','pendingUpdate','beforeArchiveStage'])
+   AS ok,encode(sha256(convert_to(string_agg(c.mutation_id::text||':'||c.revision,',' ORDER BY c.revision),'UTF8')),'hex') journal
+ FROM climbing.changes c WHERE c.record_id=o.id
+) audit ORDER BY o.id`
+
+const fixturePermission='rockingest.fixture-retirement.v1'
+export function fixtureScope(p){
+  assert(p.operation==='AMEND'&&p.guide===fixturePermission&&p.edits.length<=32)
+  const targets=p.edits.map(({field,value,assessment,finding},i)=>{
+    const a=p.plan.actions[i]
+    assert.deepEqual(p.edits[i],{field,value,assessment,finding})
+    assert(field==='archiveFixture'&&a.decision==='correct'&&hex(assessment)&&
+      finding===a.finding&&finding===digestValue([assessment,value]),'Unbound fixture finding')
+    const {id,revision,parent,kind,head,journal,legacy,sectorRevision}=value
+    assert.deepEqual(value,{id,revision,parent,kind,head,journal,legacy,sectorRevision})
+    assert(id===a.recordId&&revision===a.revision&&uuid(parent)&&[head,journal,legacy].every(hex))
+    assert(Number.isSafeInteger(sectorRevision)&&sectorRevision>0&&['BOULDER','PROBLEM'].includes(kind))
+    return value
+  })
+  assert.equal(p.original,digestValue({contract:fixturePermission,sectorId:p.plan.sectorId,snapshot:p.sourceId,targets}))
+  return targets
+}
+
+function retireFixtures(graph,p,core,history){
+  const targets=fixtureScope(p),sector=graph.get(p.plan.sectorId),out=new Map()
+  const clear=s=>s&&!s.confirmations&&!s.pendingCorrections&&!s.reviewHold&&!s.pendingUpdate&&
+    !s.pendingCompletion&&!s.record.review&&s.record.visibility==='PUBLIC'
+  assert(clear(sector)&&sector.record.kind==='SECTOR','Protected fixture scope')
+  for(const t of targets){
+    const s=graph.get(t.id),r=s?.record
+    assert(clear(s)&&s.createdByHuman&&!s.contributions.length&&!s.priorEditions&&!s.producerMarks&&
+      !s.beforeArchiveStage&&!s.routeHistory&&!s.documentaryPhotos&&!s.suppressedMediaIds&&
+      !s.ratingAuthority?.gradeEverEstablished&&!s.ratingAuthority?.qualityEverEstablished&&
+      !r.generated&&!r.sources.length&&r.stage!=='ARCHIVED'&&s.corrections.stage===r.stage&&
+      r.kind===t.kind&&r.parentId===t.parent&&r.revision===t.revision&&
+      sector.record.revision===t.sectorRevision,'Protected or stale fixture')
+    if(t.kind==='BOULDER')assert.equal(t.parent,sector.record.id)
+    else assert(targets.some(b=>b.id===t.parent&&b.kind==='BOULDER')&&
+      r.climb?.sectorId===sector.record.id&&r.climb.rockId===t.parent,'Include the exact fixture formation')
+    assert.deepEqual(history.get(t.id),t,'Missing fixture evidence')
+    // Archive changes only lifecycle. Keep provider receipts, lines, aliases,
+    // correction fields and the entire previous stage in immutable history.
+    const next=core.RecordStateSchema.parse({...s,beforeArchiveStage:r.stage,
+      corrections:{...s.corrections,stage:'ARCHIVED'},record:{...r,stage:'ARCHIVED',revision:r.revision+1}})
+    assert.deepEqual({...next.record,revision:r.revision,stage:r.stage},r)
+    out.set(t.id,next)
+  }
+  return out
+}
+
 export function revise(graph,p,core,histories=new Map()){
+  if(p.plan.subject==='fixtureRetirement')return retireFixtures(graph,p,core,histories)
+  assert(!p.edits.some(e=>e.field==='archiveFixture'),'Use a dedicated fixture packet')
   if(p.plan.subject==='documentaryPhoto')return documentary(graph,p,core,histories)
   if(p.plan.subject==='sourceMapSpread')return originalMaps(graph,p,core,histories.get(p.sourceId))
   assert(!p.edits.some(e=>e.field==='sourceMapSpread'),'Use the dedicated sourceMapSpread subject')
@@ -3070,6 +3162,20 @@ async function run(){
     }
     if(p.plan.subject==='sourceMapSpread')
       histories.set(p.sourceId,(await query(mapDocumentSQL,[p.sourceId])).rows)
+    const fixture=p.plan.subject==='fixtureRetirement'
+    if(fixture){
+      assert.equal(grant.permission,fixturePermission)
+      const targets=fixtureScope(p)
+      const rows=(await query(fixtureSQL,[ids])).rows
+      assert.equal(rows.length,ids.length,'Missing or ambiguous RockDev original')
+      const sectorRevision=graph.get(p.plan.sectorId)?.record.revision
+      for(const {creator,born,pristine,ok,closed,unvoted,snapshot,...ref} of rows){
+        assert(pristine&&ok&&closed&&unvoted&&snapshot===p.sourceId&&hex(creator)&&born,'Protected fixture history or dependency')
+        assert(!histories.has(ref.id),'Duplicate fixture origin')
+        histories.set(ref.id,{...ref,sectorRevision})
+      }
+      assert.deepEqual(targets,targets.map(t=>histories.get(t.id)),'Fixture proof drift')
+    }
     const reviewing=p.plan.subject==='editorialReview'
     if(p.plan.subject==='topoRevision'||(p.edits[0].field==='guideGallery'&&p.edits[0].value.direct)){
       const owner=graph.get(p.plan.actions[0].recordId)?.record
@@ -3104,7 +3210,7 @@ async function run(){
     // Refresh actions describe the store's own dependency events. Never
     // manufacture one. The complete result must match the signed projection.
     if(repair)omitRefresh(changes,p)
-    await store.persistGraph(client,{id:actor,decisionId:grant.id},p.request,graph,changes,new Map(),reviewing?'ACCEPT_REVIEW':'EDIT',p.request,spatial||tree||formation)
+    await store.persistGraph(client,{id:actor,decisionId:grant.id},p.request,graph,changes,new Map(),reviewing?'ACCEPT_REVIEW':'EDIT',p.request,spatial||tree||formation||fixture)
     if(proofs.length){
       const {ApproachEvidenceLedger}=await import('../services/climbing-api/dist/approach-ledger.js')
       await ApproachEvidenceLedger.markReferenced(client,proofs,p.request)
@@ -3121,6 +3227,10 @@ async function run(){
     if(repair||tree||formation){
       assert.deepEqual(await aliases(),beforeAliases,'Unexpected alias change')
       assert.deepEqual([...changes.keys()].sort(),ids,'Unexpected dependent write, include the full closure')
+    }
+    if(fixture){
+      assert.deepEqual([...changes.keys()].sort(),ids,'Unexpected fixture dependent write')
+      assert.equal((await query("SELECT 1 FROM climbing.records WHERE id=ANY($1::text[]) AND (state#>>'{record,stage}'<>'ARCHIVED' OR cardinality(climbing.record_audiences(id))<>0)",[ids])).rowCount,0)
     }
     const actual=(await query('SELECT record_id,state,actor,decision_id FROM climbing.changes WHERE mutation_id=$1 ORDER BY record_id',[p.request])).rows
     assert.deepEqual(actual,ids.map((record_id,i)=>({record_id,state:expected[i],actor,decision_id:grant.id})))
