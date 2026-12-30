@@ -1022,7 +1022,7 @@ export const accessSQL=`WITH wanted AS (
  SELECT w.id,w.revision AS head,c.revision,c.actor,c.operation,c.decision_id,c.mutation_id,
  c.state->'corrections' AS fields
  FROM wanted w JOIN climbing.changes c ON c.record_id=w.id
- WHERE w.corrections ?| ARRAY['description','information'] AND c.revision>w.revision-512
+ WHERE w.corrections ?| ARRAY['description','information','climb'] AND c.revision>w.revision-512
 ), transitions AS (
  SELECT *,lag(fields) OVER (PARTITION BY id ORDER BY revision) AS prior,
  min(revision) OVER (PARTITION BY id) AS first,
@@ -1039,8 +1039,13 @@ SELECT t.id AS record_id,t.head::integer AS head,t.revision,k.field,coalesce((t.
    OR (t.actor='service:rockexplorer:guide-photos' AND m.request->>'operation'='PUBLISH_VERIFIED_GUIDE_PHOTOS'))
   AND m.request->>'planDigest' ~ '^[0-9a-f]{64}$'
   AND t.decision_id=split_part(t.actor,':',3)||':'||(m.request->>'planDigest'))
-),false) AS machine
-FROM transitions t CROSS JOIN (VALUES ('description'),('information')) k(field)
+),false) AS machine,
+ CASE WHEN k.field='climb' AND m.request#>>'{p,plan,subject}'='placeAccess' AND EXISTS (
+   SELECT 1 FROM jsonb_array_elements(m.request#>'{p,plan,actions}') WITH ORDINALITY a(action,n)
+   WHERE action->>'recordId'=t.id AND action->>'revision'=(t.revision-1)::text
+   AND m.request#>>ARRAY['p','edits',(n-1)::text,'field']='locationHint'
+ ) THEN m.request#>>'{p,sourceId}'||':'||(m.request#>>'{p,original}') END AS binding
+FROM transitions t CROSS JOIN (VALUES ('description'),('information'),('climb')) k(field)
 LEFT JOIN climbing.mutations m ON m.actor=t.actor AND m.mutation_id=t.mutation_id
 WHERE t.total=t.head-t.first+1 AND t.fields ? k.field AND t.fields->k.field IS DISTINCT FROM t.prior->k.field`
 
@@ -1111,32 +1116,78 @@ function accessInformation(r,value,p,assessment,rock){
   }
 }
 
+// The original contribution and its seal stay immutable. The role is an
+// evidence reference to this signed decision, never parsed from source prose.
+function hintPatch(graph,state,p,value,assessment,sector,rows){
+  const r=state.record,{role,text,subjectId,sectorRevision,parentRevision}=value
+  assert(['PROBLEM','ROUTE','PITCH'].includes(r.kind)&&!r.generated&&!state.routeHistory&&
+    !state.createdByHuman&&!r.verification&&!r.sourceResolution?.unresolved.length&&
+    !state.corrections.sources&&!state.corrections.parentId,'Protected climb')
+  const parent=available(graph.get(r.parentId))
+  assert(parent.revision===parentRevision&&r.climb?.sectorId===sector.id&&
+    (parent.id===sector.id&&!r.climb.rockId||
+    ['CLIFF','BOULDER'].includes(parent.kind)&&parent.id===r.climb.rockId&&parent.parentId===sector.id),
+    'Stale or mismatched physical parent')
+  const active=state.contributions.filter(c=>!c.withdrawn),claim=active[0]
+  assert(active.length===1&&claim.key==='rocksuite:'+p.sourceId+':'+r.id&&!claim.unverified&&
+    !claim.markedReview&&!claim.assertedFields&&claim.fields.climb?.locationHint&&
+    !claim.fields.climb.locationHint.inheritedFrom,'Expected one original climb note')
+  const source=claim.fields.sources[0]
+  assert(uuid(subjectId)&&claim.fields.sources.length===1&&source.kind==='file'&&source.subjectId===subjectId&&
+    source.guide===p.guide&&source.sourceId===p.sourceId&&digestValue(r.sources)===digestValue(claim.fields.sources),
+    'Wrong hint source or subject')
+  const witnesses=rows.filter(x=>x.field==='hintSource'),w=witnesses[0],x=w?.entry
+  assert(witnesses.length===1&&w.id===r.id&&w.head===r.revision&&w.source===p.sourceId&&
+    hex(w.delivery)&&uuid(w.document)&&w.digest===p.original&&x?.id===r.id&&x.revision===claim.revision&&
+    !x.unverified&&!x.assertedFields&&x.evidenceIds?.length&&digestValue(x.evidenceIds)===digestValue(claim.claimIds)&&
+    digestValue(x.fields)===digestValue(claim.fields),'No matching current sealed climb delivery')
+  assert.deepEqual(r.climb,state.corrections.climb??claim.fields.climb,'Unresolved location testimony')
+  assert(rows.filter(x=>x.field==='climb').every(x=>x.binding===p.sourceId+':'+p.original),'Protected climb correction')
+  assert(['HISTORICAL_APPROACH','APPROXIMATE_LOCATION','VERIFIED_NAVIGATION','CLEAR'].includes(role),'Unknown hint role')
+  assert.deepEqual(value,{sectorRevision,parentRevision,subjectId,role,...(role==='CLEAR'?{}:{text})})
+  const climb={...r.climb}
+  if(role==='CLEAR'){
+    assert(climb.locationHint,'Already cleared')
+    delete climb.locationHint
+  }else{
+    assert(typeof text==='string'&&text.trim()===text&&text.length>0&&text.length<=4000,'Expected trimmed hint text')
+    climb.locationHint={description:text,evidenceIds:[assessment,p.original,
+      ['rockingest','hint','v1',role,p.sourceId,subjectId,p.request].join(':')]}
+  }
+  return {climb}
+}
+
 function placeAccess(graph,p,core,histories){
   const changed=new Map(),sector=available(graph.get(p.plan.sectorId))
   assert(p.operation==='AMEND'&&sector.kind==='SECTOR'&&p.plan.actions.length<=2,'Expected one or two targets in one sector scope')
   for(const [i,a] of p.plan.actions.entries()){
     const state=graph.get(a.recordId),r=available(state)
     const {value,assessment}=p.edits[i]
-    assert.deepEqual(p.edits[i],{field:'placeAccess',finding:a.finding,assessment,value})
+    const hint=p.edits[0].field==='locationHint'
+    assert.deepEqual(p.edits[i],{field:hint?'locationHint':'placeAccess',finding:a.finding,assessment,value})
     assert(hex(assessment)&&a.decision==='correct'&&a.finding===sha(JSON.stringify(sorted([assessment,value]))),'Access finding mismatch')
     assert(r.id===a.recordId&&r.revision===a.revision&&sector.revision===value.sectorRevision,'Stale access target or anchor')
-    const rock=['BOULDER','CLIFF'].includes(r.kind)
-    if(rock){
-      assert(r.parentId===sector.id&&!r.generated&&r.stage!=='BUSTED','Expected a physical formation in the signed sector')
-      const matches=s=>s.kind==='file'&&s.sourceId===p.sourceId&&s.guide===p.guide&&s.subjectId===value.subjectId
-      assert(uuid(value.subjectId)&&r.sources.filter(matches).length===1&&
-        state.contributions.some(c=>!c.withdrawn&&c.fields.sources?.some(matches)),'Missing active formation source subject')
-    }else assert(r.id===sector.id||(r.kind==='AREA'&&r.id===sector.parentId),'Outside the verified sector and area')
-    const allowed=rock?['sectorRevision','subjectId','environment','accessRules']:['sectorRevision','description','navigation','accessRules']
-    assert(Object.keys(value).every(k=>allowed.includes(k)),'Unexpected access field')
-    const patch={}
-    if(Object.hasOwn(value,'description')){
-      assert(typeof value.description==='string'&&value.description===value.description.trim(),'Send complete trimmed description')
-      if(value.description!==r.description)patch.description=value.description
+    let patch
+    if(hint)patch=hintPatch(graph,state,p,value,assessment,sector,histories.get(r.id)??[])
+    else{
+      const rock=['BOULDER','CLIFF'].includes(r.kind)
+      if(rock){
+        assert(r.parentId===sector.id&&!r.generated&&r.stage!=='BUSTED','Expected a physical formation in the signed sector')
+        const matches=s=>s.kind==='file'&&s.sourceId===p.sourceId&&s.guide===p.guide&&s.subjectId===value.subjectId
+        assert(uuid(value.subjectId)&&r.sources.filter(matches).length===1&&
+          state.contributions.some(c=>!c.withdrawn&&c.fields.sources?.some(matches)),'Missing active formation source subject')
+      }else assert(r.id===sector.id||(r.kind==='AREA'&&r.id===sector.parentId),'Outside the verified sector and area')
+      const allowed=rock?['sectorRevision','subjectId','environment','accessRules']:['sectorRevision','description','navigation','accessRules']
+      assert(Object.keys(value).every(k=>allowed.includes(k)),'Unexpected access field')
+      patch={}
+      if(Object.hasOwn(value,'description')){
+        assert(typeof value.description==='string'&&value.description===value.description.trim(),'Send complete trimmed description')
+        if(value.description!==r.description)patch.description=value.description
+      }
+      const information=accessInformation(r,value,p,assessment,rock)
+      if(information)patch.information=information
+      assert(Object.keys(patch).length,'No access change')
     }
-    const information=accessInformation(r,value,p,assessment,rock)
-    if(information)patch.information=information
-    assert(Object.keys(patch).length,'No access change')
     for(const field of Object.keys(patch)){
       assert(!state.confirmations?.some(c=>c.field===field),'Human confirmation')
       if(!Object.hasOwn(state.corrections,field))continue
@@ -2595,6 +2646,12 @@ async function run(){
       if(proofs.length)for(const row of (await query(`SELECT proof_sha256,source_id,request,coverage,graph_sha256,trace
         FROM climbing.approach_evidence_receipts WHERE proof_sha256=ANY($1::text[]) FOR UPDATE`,[proofs])).rows)
         histories.set(row.proof_sha256,row)
+    }
+    if(p.plan.subject==='placeAccess'&&p.edits[0]?.field==='locationHint'){
+      for(const row of (await query(gradeDeliverySQL,[p.sourceId,ids])).rows){
+        assert(!histories.has(row.id),'Ambiguous hint delivery')
+        histories.set(row.id,[{...row,field:'hintSource'}])
+      }
     }
     if(spatial||tree||['placeAccess','routeHistory'].includes(p.plan.subject)){
       for(const row of (await query(spatial||tree?spatialSQL:p.plan.subject==='routeHistory'?stageSQL:accessSQL,[ids])).rows){

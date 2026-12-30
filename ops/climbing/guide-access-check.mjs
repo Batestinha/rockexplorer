@@ -3,7 +3,7 @@ import {createHash,randomUUID} from 'node:crypto'
 import {readFileSync} from 'node:fs'
 import assert from 'node:assert/strict'
 import * as core from '/workspace/dist/climbing/record-state.js'
-import {packet,revise} from './guide-revision.mjs'
+import {packet,revise,accessSQL,gradeDeliverySQL} from './guide-revision.mjs'
 
 const sorted=v=>Array.isArray(v)?v.map(sorted):v&&typeof v==='object'?
   Object.fromEntries(Object.keys(v).sort().map(k=>[k,sorted(v[k])])):v
@@ -30,7 +30,7 @@ const sector={sectorRevision:1,navigation:{status:'withheld',text:'Fixture'},acc
   {id:'c',kind:'CLOSURE',sourceId,evidenceIds:rule.evidenceIds,text:'Fixture',recurrence:{start:'12-01',end:'02-29'}},
   {id:'d',kind:'PERMISSION',mandatory:true,sourceId,evidenceIds:rule.evidenceIds,text:'Fixture'}]}
 function request(values=[area,sector],ids=[areaId,sectorId],revision=1){
-  const edits=values.map(value=>({field:'placeAccess',value,assessment,finding:hash(encode([assessment,value]))}))
+  const edits=values.map(value=>({field:value.role?'locationHint':'placeAccess',value,assessment,finding:hash(encode([assessment,value]))}))
   const actions=edits.map(({finding},i)=>({recordId:ids[i],decision:'correct',finding,revision}))
   const plan={job:assessment,comparison:assessment,subject:'placeAccess',sectorId,actions}
   return packet(Buffer.from(encode({contract:'rockingest.guide-revision.v1',request:mutation,scope:decision,original,plan,
@@ -126,3 +126,109 @@ console.log('PASS physical access scope, file subject, typed conditions, preserv
 const grant={contract:'platform.guide-revision.v1',kind:'SERVICE',actor:randomUUID(),id:randomUUID(),
   destination:'rockdb',request:accessPacket.request,scope:accessPacket.scope,original,importer,operation:'AMEND',sector:sectorId,actions:1}
 export {graph,child,sectorId,id,grant,accessPacket as p,revised as created}
+
+// Same prose, three explicitly reviewed roles. Only the sealed current
+// delivery may establish the source, never the caller's supplied label.
+{
+const notes=structuredClone(graph),leaf=notes.get(child)
+leaf.record.revision=1
+const delivery=leaf.contributions[0]
+delivery.key='rocksuite:'+sourceId+':'+child
+const entry={id:child,revision:delivery.revision,fields:delivery.fields,evidenceIds:delivery.claimIds}
+const witness={id:child,source:sourceId,head:1,field:'hintSource',document:randomUUID(),digest:original,delivery:hash(encode(entry)),entry}
+const note={role:'HISTORICAL_APPROACH',parentRevision:1,sectorRevision:1,subjectId,text:'Fixture'}
+const clear={role:'CLEAR',parentRevision:1,sectorRevision:1,subjectId}
+const historyOf=(w=witness)=>new Map([[child,[w]]])
+const run=(value=note,g=notes,w=witness)=>revise(g,request([value],[child]),core,historyOf(w)).get(child)
+for(const role of ['HISTORICAL_APPROACH','APPROXIMATE_LOCATION','VERIFIED_NAVIGATION']){
+  const edited=run({...note,role})
+  assert.deepEqual(edited.record.climb.locationHint,{description:note.text,evidenceIds:[assessment,original,
+    ['rockingest','hint','v1',role,sourceId,subjectId,mutation].join(':')]})
+  assert.deepEqual(edited.contributions,leaf.contributions)
+}
+assert(!Object.hasOwn(run(clear).record.climb,'locationHint'))
+for(const delta of [{parentRevision:2},{sectorRevision:2},{subjectId:randomUUID()},{role:'CLEAR'},{role:'OTHER'},
+  {media:[]},{text:''},{text:' '+note.text}])assert.throws(()=>run({...note,...delta}))
+for(const delta of [{source:id},{digest:assessment},{head:3},{entry:{...entry,revision:5}},{entry:{...entry,evidenceIds:[]}}])
+  assert.throws(()=>run(note,notes,{...witness,...delta}),/sealed/)
+for(const target of [child,id,sectorId])for(const field of ['reviewHold','pendingCorrections','pendingUpdate','pendingCompletion']){
+  const held=structuredClone(notes)
+  held.get(target)[field]={}
+  assert.throws(()=>run(note,held),/hold/)
+}
+for(const patch of [{corrections:{climb}},{confirmations:[{field:'climb'}]},{contributions:[]},{routeHistory:{}}]){
+  const held=structuredClone(notes)
+  Object.assign(held.get(child),patch)
+  assert.throws(()=>run(note,held))
+}
+console.log('PASS sealed location roles, clear, stale parent, scope, human corrections and holds')
+
+if(process.env.CLIMBING_TEST_DATABASE_URL){
+  const url=new URL(process.env.CLIMBING_TEST_DATABASE_URL)
+  assert(url.hostname==='127.0.0.1'&&url.pathname==='/climbing_test')
+  const {default:pg}=await import('pg')
+  const {ClimbingStore}=await import('../../services/climbing-api/dist/store.js')
+  const {readdirSync}=await import('node:fs')
+  const db=new pg.Pool({connectionString:url.href}),store=new ClimbingStore(db)
+  const client=await db.connect()
+  try{
+    await client.query('CREATE EXTENSION postgis')
+    const dir=new URL('../../db/climbing/',import.meta.url)
+    for(const file of readdirSync(dir).filter(x=>/^\d+_.*\.sql$/.test(x)).sort())
+      await client.query(readFileSync(new URL(file,dir),'utf8'))
+    await client.query('UPDATE climbing.contract_activation SET active=true WHERE version=2')
+    const actor='service:rockingest'
+    for(const [key,state] of notes)
+      await client.query('INSERT INTO climbing.records(id,revision,state) VALUES($1,1,$2)',[key,state])
+    await client.query(`INSERT INTO climbing.changes(record_id,revision,state,operation,actor,mutation_id,decision_id)
+      VALUES($1,1,$2,'CLIMB_DELIVERY',$3,$4,$5)`,[child,leaf,actor,randomUUID(),decision])
+    const revisionId=randomUUID(),idempotencyKey=randomUUID(),assembly={id:randomUUID(),dependencySha256:assessment}
+    const payload={contract:'rocksuite.source-contribution.v2',schemaVersion:2,operation:'UPSERT',sourceId,
+      climbId:child,revision:1,revisionId,idempotencyKey,assembly,sourceDocumentId:witness.document,sourceSha256:original,
+      sources:[{sourceDocumentId:witness.document,sha256:original}],records:[entry]}
+    const payloadSha256=hash(encode(payload))
+    const receipt={contract:'rocksuite.climb-receipt.v1',idempotencyKey,revisionId,payloadSha256}
+    const proof={contract:'rocksuite.climb-seal.v1',idempotencyKey,payloadSha256,assemblyId:assembly.id,
+      evidenceSha256:assessment,dependencySha256:assessment}
+    await client.query(`INSERT INTO climbing.climb_deliveries(id,idempotency_key,source_id,climb_id,revision,revision_id,
+      payload_sha256,payload,proof,receipt) VALUES($1,$2,$3,$4,1,$5,$6,$7,$8,$9)`,
+      [randomUUID(),idempotencyKey,sourceId,child,revisionId,payloadSha256,payload,proof,receipt])
+    await client.query("INSERT INTO climbing.climb_heads VALUES($1,$2,1,$3,'UPSERT','{}')",[sourceId,child,revisionId])
+    let revision=1
+    for(const value of [note,clear,{...note,role:'VERIFIED_NAVIGATION'}]){
+      await client.query('BEGIN')
+      await client.query("SELECT pg_advisory_xact_lock(hashtextextended('climbing:write',0))")
+      const before=await store.loadGraph(client),p=request([value],[child],revision)
+      p.request=randomUUID()
+      const rows=(await client.query(gradeDeliverySQL,[sourceId,[child]])).rows
+      assert.equal(rows.length,1)
+      const changes=(await client.query(accessSQL,[[child]])).rows
+      const audit=new Map([[child,[{...rows[0],field:'hintSource'},...changes]]])
+      assert.throws(()=>revise(before,request([value],[child],revision+1),core,audit),/Stale/)
+      const after=revise(before,p,core,audit)
+      if(process.env.CHECK_RESIDENT_PROJECTOR==='1'){
+        const {execFileSync}=await import('node:child_process')
+        const input=JSON.stringify([[p],[...before.values()],false,null,Object.fromEntries(audit)])
+        const {rows:[row]}=JSON.parse(execFileSync(process.execPath,['/proof/project.mjs'],{input}))
+        assert.equal(row.after,hash(encode(after.get(child))))
+        assert.equal(row.access.role,value.role)
+        assert.deepEqual(row.access.previousHint,before.get(child).record.climb.locationHint??null)
+        assert.deepEqual(row.access.locationHint,after.get(child).record.climb.locationHint??null)
+      }
+      const g={...grant,id:randomUUID(),request:p.request,manifest:hash(encode(p))}
+      await store.persistGraph(client,{id:actor,decisionId:g.id},p.request,before,after,new Map(),'EDIT',p.request,false)
+      assert.deepEqual([...after.keys()],[child])
+      await client.query("INSERT INTO climbing.mutations(actor,mutation_id,request_sha256,response,request) VALUES($1,$2,$3,'{}',$4)",
+        [actor,p.request,g.manifest,{grant:g,p}])
+      await client.query('COMMIT')
+      revision++
+      const actual=await store.record(child,['PUBLIC'])
+      assert.deepEqual(actual.climb,after.get(child).record.climb)
+      assert.equal(actual.revision,revision)
+      assert.equal((await store.record(id,['PUBLIC'])).revision,1)
+      assert.deepEqual((await client.query('SELECT state FROM climbing.changes WHERE revision=1 AND record_id=$1',[child])).rows[0].state,leaf)
+    }
+    console.log('PASS locked hint edit, clear, repeat, immutable contribution and public readback')
+  }finally{await client.query('ROLLBACK');client.release();await db.end()}
+}
+}

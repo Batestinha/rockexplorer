@@ -63,3 +63,22 @@ For the edit value use
 Replace the example revision. The discriminant is LOW_TIDE_ONLY, TIDE_DEPENDENT or OTHER. The optional sourceDate describes the source. There is no tide calculation, current open status or routing instruction. The text is displayed as supplied. The owner stores one condition per source and type as a SITE_PRACTICE with reserved ID `rockingest:environment:<sourceId>:<condition>`, sourceId and evidenceIds [assessment,original]. The projection and owner readback expose these under accessRules. A subsequent edit of the same type replaces that statement. To withdraw it use `"environment":{"condition":"LOW_TIDE_ONLY","remove":true}` with the same original, refreshed evidence and revisions.
 
 A formation also accepts the existing accessRules list for ordinary rules. Omit the list to preserve it. Exclude all reserved environment and navigation entries from the list, as the owner retains them separately. Keep every other source's rules unchanged. Description and navigation remain outside the formation operation. Only the addressed records advance. Verify both the formation and a direct child in Explorer. A confirmed rock, matching sector and published parent are required for inheritance. Retained offline packs require an up-to-date authorized snapshot containing those ancestors.
+
+## Climb location notes
+
+Use the same signed AMEND packet, plan subject `placeAccess`, current sector anchor and `correct` action. Send one or two distinct climbs under that sector with the same original, without mixing place edits. Use the climb UUID and current revision in each action. Each edit uses field `locationHint`, its own assessment SHA256 and the usual finding over `[assessment,value]`. Recompute the plan review. Example value with placeholder revisions and subject
+
+```json
+{"sectorRevision":1,"parentRevision":1,"subjectId":"<file source subject UUID>","role":"HISTORICAL_APPROACH","text":"<reviewed wording>"}
+```
+
+Use the current immediate physical parent revision, or the sector revision again for direct sector ownership. Choose the exact role independently of the text.
+
+* `HISTORICAL_APPROACH` records a source observation.
+* `APPROXIMATE_LOCATION` records an approximate location reference.
+* `VERIFIED_NAVIGATION` supplies verified written directions. Explorer requires a resolved public access chain and suppresses these directions under closure or withholding. This creates no geometry, inferred route start or parking link.
+* `CLEAR` omits text entirely. For example, use `{"sectorRevision":1,"parentRevision":1,"subjectId":"<file source subject UUID>","role":"CLEAR"}`.
+
+For non-clear roles send 1–4000 trimmed characters. The original must match the current sealed RockSuite delivery, its sole active file contribution and the exact sourceId, guide and subjectId. Only a direct original note on a current public PROBLEM, ROUTE or PITCH with matching sector or physical parent is eligible. Inherited notes, unresolved claims, human climb corrections or confirmations, drafts and holds are protected. A prior signed note decision on the same source can be revised with fresh revisions and evidence, including after clearing.
+
+Check `projection.rows[].access` for `previousHint`, `role` and `locationHint` (null when cleared), and the before and after hashes. Use the standard identical-packet publication and receipt workflow above. Read back `climb.locationHint` on the same identity. The field is absent after clearing. Otherwise its evidenceIds are assessment, original and `rockingest:hint:v1:<role>:<sourceId>:<subjectId>:<request>`. The original contribution and signed journal retain the evidence. The owner records a climb correction and leaves parent, spatial data, media and access rules unchanged. Unknown legacy roles remain unverified source notes. Refresh offline snapshots before comparing the rendered state.
