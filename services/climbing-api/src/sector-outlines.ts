@@ -68,16 +68,18 @@ type OutlineMembers=boolean|'pending';
 function outlineMembers(includeArchived:OutlineMembers){
   return includeArchived==='pending'?'editor_outline_ids':includeArchived?'editor_readable_ids':'readable_ids';
 }
-/** Resolve only editorial geometry. An unreviewed branch can keep its pre-cutover
- * display while the same public positions remain visible. Never feed an inferred
- * polygon back into the owner. A new branch may borrow a member's point for
- * browsing, but receives no area of land. Explicit absence defeats both fallbacks. */
+/** The frozen all-audience snapshot alone is insufficient proof of public
+ * display. Keep a separately attested public outline through member changes.
+ * A decision on the container itself always wins, including explicit absence.
+ * Never promote unreviewed record geometry or generate a new polygon. */
+export const publicOutlineScope='legacy:published-public-v1';
 export const legacyOutlineScope='legacy:before-editorial-geometry-v1';
 export const branchInputs=(readable:ReturnType<typeof outlineMembers>)=>`WITH RECURSIVE visible AS MATERIALIZED (
   SELECT id,state->'record' r,state#>'{corrections,spatial}' correction
   FROM climbing.records WHERE state#>>'{record,kind}' IN ('REGION','AREA','SECTOR','BOULDER','CLIFF')
     AND id IN (SELECT id FROM climbing.${readable}($1::text[]))
-), places AS (
+), ${branchMembership}`;
+export const branchMembership=`places AS (
   SELECT id,r,r->>'parentId' parent,
     (correction#>>'{measurement,method}'='MANUAL'
       OR correction->'evidenceIds' ? 'rockingest:cartography:v1') IS TRUE decided
@@ -103,7 +105,11 @@ async function computeOutlineRows(db:Pick<PoolClient,'query'>,visibilities:reado
       SELECT p.id,CASE WHEN p.decided THEN p.r#>'{spatial,point}' ELSE coalesce(s.point,b.anchor) END point,
         CASE WHEN p.decided THEN p.r#>'{spatial,footprint}' ELSE s.footprint END footprint
       FROM places p LEFT JOIN branches b ON b.parent=p.id
-      LEFT JOIN climbing.outline_shapes s ON s.scope=$2 AND s.record_id=p.id AND s.shape_sha256=b.fingerprint
+      LEFT JOIN climbing.outline_shapes published ON published.scope='${publicOutlineScope}'
+        AND published.record_id=p.id AND p.r->>'visibility'='PUBLIC' AND p.r->>'stage'<>'ARCHIVED'
+      LEFT JOIN climbing.outline_shapes s ON s.scope=$2 AND s.record_id=p.id
+        AND (s.shape_sha256=b.fingerprint OR (s.shape_sha256=published.shape_sha256
+          AND s.footprint=published.footprint AND s.point IS NOT DISTINCT FROM published.point))
     )
     SELECT id,coalesce(nullif(point,'null'), ST_AsGeoJSON(ST_PointOnSurface(
       ST_GeomFromGeoJSON(nullif(footprint,'null'))),17)::jsonb) point,nullif(footprint,'null') footprint

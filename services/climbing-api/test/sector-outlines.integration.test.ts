@@ -1,10 +1,11 @@
 import {currentTestSchema} from './test-migrations.js';
 import {beforeAll,afterAll,describe,it,expect} from 'vitest';
+import {execFileSync} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import pg from 'pg';
 import {ClimbingStore} from '../src/store.js';
-import {legacyOutlineScope,branchInputs} from '../src/sector-outlines.js';
+import {legacyOutlineScope,publicOutlineScope,branchInputs} from '../src/sector-outlines.js';
 import {reconcileOutlines,containerProjectionScopeKey} from '../src/outline-reconciler.js';
 import {ClimbingRecordSchema,type ClimbingRecord} from '../../../src/climbing/model.js';
 
@@ -106,7 +107,7 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
     expect((await store.record(rock.id,scopes)).spatial).toEqual(
       (await pool.query("SELECT state#>'{record,spatial}' spatial FROM climbing.records WHERE id=$1",[rock.id])).rows[0].spatial);
   });
-  it('keeps only an unchanged legacy branch, drops it when a member moves and never rebuilds it',async()=>{
+  it('does not expose an unproven all-audience shape after a member changes',async()=>{
     const s=await create(record('SECTOR',area)),rock=await create(boulder(s,-8));
     await pool.query(`${branchInputs('readable_ids')}
       INSERT INTO climbing.outline_shapes(scope,record_id,shape_sha256,point,footprint)
@@ -116,6 +117,33 @@ const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
     await store.edit(actor,rock,{mutationId:randomUUID(),expectedRevision:1,reset:[],patch:{spatial}});
     expect((await store.record(s,scopes)).spatial).toMatchObject({point:point(-7),footprint:null});
     expect((await store.record(rock,scopes)).spatial).toEqual(spatial);
+  });
+  it('preserves public display across a rock edit until the resident decides the container',async()=>{
+    const s=await create(record('SECTOR',area)),rock=await create(boulder(s,-8));
+    await pool.query(`${branchInputs('readable_ids')}
+      INSERT INTO climbing.outline_shapes(scope,record_id,shape_sha256,point,footprint)
+      SELECT $2,parent,fingerprint,anchor,$4 FROM branches WHERE parent=$3`,
+      [scopes,legacyOutlineScope,s,polygon]);
+    const attest=execFileSync(process.execPath,['ops/climbing/guide-public-outlines.mjs','--apply'],{encoding:'utf8'})
+      .replaceAll(":'frozen_at'",'statement_timestamp()');
+    await pool.query(attest);
+    await pool.query(attest);
+    expect((await pool.query('SELECT record_id FROM climbing.outline_shapes WHERE scope=$1 AND record_id=$2',[publicOutlineScope,s])).rowCount).toBe(1);
+    await reconcileOutlines(pool,{force:true});
+    const old=(await store.record(s,['PUBLIC'])).spatial;
+    expect(old.footprint).toEqual(polygon);
+    await store.edit(actor,rock,{mutationId:randomUUID(),expectedRevision:1,reset:[],patch:{spatial:boulder(s,-7).spatial}});
+    await reconcileOutlines(pool,{force:true});
+    expect((await store.record(s,['PUBLIC'])).spatial).toEqual(old);
+    expect((await store.record(s,scopes)).spatial).toEqual(old);
+    const replica=await store.replica('rockdev-cache','0',250);
+    expect(replica.entries.find(e=>e.id===s)).toMatchObject({record:{spatial:old}});
+    const spatial={point:point(-7),footprint:null,precision:'SKETCH',horizontalUncertaintyMetres:120,
+      evidenceIds:['rockingest:cartography:v1','basis:inferred']};
+    await pool.query(`UPDATE climbing.records SET state=jsonb_set(jsonb_set(state,'{record,spatial}',$2),'{corrections,spatial}',$2)
+      WHERE id=$1`,[s,spatial]);
+    await reconcileOutlines(pool,{force:true});
+    expect((await store.record(s,['PUBLIC'])).spatial).toEqual(spatial);
   });
   it('keeps overlapping and disjoint authored outlines on the map and replica, even without positioned rocks',async()=>{
     const root=await create(record('REGION',null)),parent=await create(record('AREA',root));
