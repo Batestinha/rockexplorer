@@ -157,6 +157,11 @@ async function run({source,edition,expected}){
     }
     const patch={media:previous?rock.media.map(m=>m===previous?media:m):[...rock.media,media]}
     const next=editRecord(holder,{expectedRevision:rock.revision,mutationId:mutation,patch,reset:[]},[media])
+    // Resolving old source contributions can materialize automatic
+    // grouping during an unrelated media edit. A trace has no authority
+    // over the holder's grouping, including its absence on legacy records.
+    if(Object.hasOwn(rock,'grouping'))next.record.grouping=rock.grouping
+    else delete next.record.grouping
     // The owner groups contributed media before managed provider media.
     // Prove the existing order and every unrelated field are unchanged.
     const withoutFrame=r=>({...r,media:r.media.filter(m=>m.id!==id),revision:rock.revision,
