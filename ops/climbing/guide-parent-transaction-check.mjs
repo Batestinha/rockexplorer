@@ -10,7 +10,8 @@ import pg from 'pg'
 import * as core from '../dist/climbing/record-state.js'
 const access=process.argv[2]==='access'
 const doc=process.argv[2]==='documentary'
-const {graph,id,p,grant,created,seed}=doc?await import('./guide-documentary-check.mjs'):access
+const panel=process.argv[2]==='panel'
+const {graph,id,p,grant,created,seed,changes}=panel?await import('./guide-panel-check.mjs'):doc?await import('./guide-documentary-check.mjs'):access
   ? await import('./guide-access-check.mjs')
   : await import('./guide-parent-check.mjs')
 const connectionString='postgresql://postgres@127.0.0.1/review_fixture'
@@ -56,11 +57,22 @@ try{
   await assert.rejects(run('publish-machine','0'.repeat(64)))
   assert.deepEqual(await snapshot(),before)
   assert.equal((await query('SELECT 1 FROM climbing.review_receipts')).length,0)
+  if(panel){
+    assert.equal((await query('SELECT 1 FROM climbing.changes WHERE mutation_id=$1',[p.request])).length,0)
+    assert.equal((await query('SELECT 1 FROM climbing.mutations WHERE mutation_id=$1',[p.request])).length,0)
+  }
   assert.equal((await run('publish-machine',preview.after)).after,preview.after)
   const result=await run('lookup')
   assert.deepEqual(result.actions,p.plan.actions)
   const after=await snapshot()
-  assert.deepEqual(after.filter(x=>x.id!==id),before.filter(x=>x.id!==id))
+  if(panel){
+    assert.deepEqual(after,before.map(row=>changes.has(row.id)?
+      {id:row.id,state:changes.get(row.id),revision:row.revision+1}:row))
+    const events=await query('SELECT record_id,state FROM climbing.changes WHERE mutation_id=$1 ORDER BY record_id',[p.request])
+    assert.deepEqual(events,after.filter(row=>changes.has(row.id)).map(row=>({record_id:row.id,state:row.state})))
+    assert.equal((await query('SELECT 1 FROM climbing.mutations WHERE mutation_id=$1',[p.request])).length,1)
+    console.log('PASS exact holder and child history, unchanged sibling and presentation')
+  }else assert.deepEqual(after.filter(x=>x.id!==id),before.filter(x=>x.id!==id))
   const actual=after.find(x=>x.id===id).state
   assert.deepEqual(actual,created)
   if(doc){
@@ -83,7 +95,7 @@ try{
       }
     }finally{await pool.end()}
   }
-  assert.equal((await query('SELECT 1 FROM climbing.changes WHERE record_id=$1',[id])).length,doc?3:access?2:1)
+  assert.equal((await query('SELECT 1 FROM climbing.changes WHERE record_id=$1',[id])).length,doc?3:access||panel?2:1)
   assert.equal((await query('SELECT 1 FROM climbing.aliases')).length,0)
-  console.log('PASS locked',p.plan.subject,'rehearsal, late rollback, isolated signed commit, immutable children, no aliases and receipt')
+  console.log('PASS locked',p.plan.subject,'rehearsal, late rollback, isolated signed commit, untouched dependencies, no aliases and receipt')
 }finally{server?.close();await db.end()}

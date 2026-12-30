@@ -2998,6 +2998,25 @@ function retireFixtures(graph,p,core,history){
   return out
 }
 
+// A source that omits grouping can shadow the owner's empty derivation
+// with undefined precisely when the previous projection contains that key.
+// Prove both sides on the untouched inputs before preserving the stored key.
+function preservePanelGrouping(state,next,core,patch){
+  const r=state.record,automatic={membership:'AUTOMATIC',nameComponents:[]}
+  if(next.record.grouping!==undefined||!isDeepStrictEqual(r.grouping,automatic)||
+    !isDeepStrictEqual(state.derivations?.grouping,automatic)||
+    state.createdByHuman||state.reviewHold||state.pendingUpdate||state.pendingCorrections||state.pendingCompletion||
+    Object.hasOwn(state.corrections,'grouping')||state.confirmations?.some(c=>c.field==='grouping')||
+    !state.contributions.some(c=>!c.withdrawn)||
+    state.contributions.some(c=>!c.withdrawn&&(Object.hasOwn(c.fields,'grouping')||c.assertedFields?.includes('grouping'))))return
+  const {grouping,...without}=r
+  if(core.resolveRecordState(state).grouping!==undefined||
+    !isDeepStrictEqual(core.resolveRecordState({...state,record:without}).grouping,automatic))return
+  assert.deepEqual(next.derivations,state.derivations)
+  assert.deepEqual(next.corrections,{...state.corrections,media:patch.media},'Unexpected formation correction drift')
+  next.record={...next.record,grouping}
+}
+
 export function revise(graph,p,core,histories=new Map()){
   if(p.plan.subject==='fixtureRetirement')return retireFixtures(graph,p,core,histories)
   assert(!p.edits.some(e=>e.field==='archiveFixture'),'Use a dedicated fixture packet')
@@ -3097,8 +3116,8 @@ export function revise(graph,p,core,histories=new Map()){
         assert(Array.isArray(panels)&&panels.length>0&&panels.length<=32)
         const photos=new Set()
         const additions=panels.map(panel=>{
-          const {hash,members,original}=panel
-          assert.deepEqual(panel,{hash,members,...(original?{original}:{})})
+          const {hash,members,original,witness}=panel
+          assert.deepEqual(panel,{hash,members,...(original?{original}:{}),...(witness?{witness}:{})})
           assert(hex(hash)&&!photos.has(hash)&&members.length>0&&members.length<=64)
           photos.add(hash)
           const children=new Set()
@@ -3118,6 +3137,22 @@ export function revise(graph,p,core,histories=new Map()){
               revision:1,problemIds:members.map(m=>m.id),sha256:hash,byteSize,mimeType:'image/jpeg',
               attribution:p.guide+' · PDF p. '+page}
           }
+          // An existing marked plate can gain a member without replacing the
+          // holder photograph or adopting the sibling's presentation.
+          if(witness){
+            assert.deepEqual(witness,{id:witness.id,revision:witness.revision})
+            available(state)
+            assert(!original&&!remove.length&&!estimate&&uuid(witness.id)&&
+              members.some(m=>m.id===witness.id&&m.revision===witness.revision))
+            const from=available(graph.get(witness.id))
+            assert.equal(from.revision,witness.revision)
+            const copies=from.media.filter(m=>m.sha256===hash)
+            assert.equal(copies.length,1)
+            const m=copies[0]
+            assert(m.kind==='PHOTO'&&m.provider==='CATALOG'&&m.status==='READY'&&
+              m.id==='guide-photo:'+hash&&!m.presentation&&!m.publication&&!m.documentaryPhoto&&!m.imageView&&!m.preparation)
+            image={...m,problemIds:members.map(x=>x.id)}
+          }
           for(const member of members){
             const {id,revision,number}=member
             assert.deepEqual(member,{id,revision,number})
@@ -3129,7 +3164,8 @@ export function revise(graph,p,core,histories=new Map()){
               c.stage!=='ARCHIVED'&&c.id===id)
             assert(c.sources.some(s=>s.guide===p.guide&&s.sourceId===p.sourceId))
             const matches=c.media.filter(m=>m.sha256===hash)
-            if(original){
+            if(original||(witness&&!matches.length)){
+              if(witness)available(line)
               assert(!matches.length&&!c.obsolete&&targets.has(id))
               if(!pendingPhotos.has(id))pendingPhotos.set(id,[])
               pendingPhotos.get(id).push(image)
@@ -3139,6 +3175,10 @@ export function revise(graph,p,core,histories=new Map()){
             const [m]=matches
             assert(m.kind==='PHOTO'&&m.provider==='CATALOG'&&m.status==='READY'&&m.sha256===hash&&
               m.id==='guide-photo:'+hash&&!m.presentation&&!m.publication&&!m.documentaryPhoto&&!m.imageView&&!m.preparation)
+            if(witness){
+              assert(m.assetId===image.assetId&&m.byteSize===image.byteSize)
+              continue
+            }
             assert.deepEqual(m.problemIds,members.map(x=>x.id))
             if(image)assert.deepEqual(image,m)
             image=m
@@ -3155,8 +3195,22 @@ export function revise(graph,p,core,histories=new Map()){
         }
         assert(!remove.length||a.decision==='correct')
         const keep=r.media.filter(m=>m.kind!=='PHOTO'||!remove.includes(m.sha256))
-        assert(!keep.some(m=>photos.has(m.sha256)||additions.some(n=>n.id===m.id)))
-        patch={media:[...additions,...keep]}
+        const fresh=[]
+        for(const [i,image] of additions.entries()){
+          const matches=keep.filter(m=>m.sha256===image.sha256||m.id===image.id)
+          if(!panels[i].witness){
+            assert(!matches.length)
+            fresh.push(image)
+            continue
+          }
+          assert.equal(matches.length,1)
+          const old=matches[0]
+          assert(old.id===image.id&&old.sha256===image.sha256&&old.assetId===image.assetId&&old.byteSize===image.byteSize&&
+            old.kind==='PHOTO'&&old.provider==='CATALOG'&&old.status==='READY'&&
+            !old.publication&&!old.documentaryPhoto&&!old.imageView&&!old.preparation)
+          keep[keep.indexOf(old)]={...old,problemIds:image.problemIds}
+        }
+        patch={media:[...fresh,...keep]}
         if(estimate){
           const {point,uncertaintyMetres}=estimate
           assert.deepEqual(estimate,{point,uncertaintyMetres})
@@ -3196,6 +3250,8 @@ export function revise(graph,p,core,histories=new Map()){
       if(pendingCorrections)next={...next,pendingCorrections}
     }
     const expected={...r,...patch,revision:r.revision+1}
+    if(item.field==='formation'&&r.kind==='BOULDER'&&patch.media&&!patch.spatial&&!item.value.remove?.length)
+      preservePanelGrouping(state,next,core,patch)
     // Projection populates the canonical default on pre-grouping records
     // and reconciles the provider's order with any added or removed views.
     if(!r.grouping&&next.record.grouping)expected.grouping={membership:'AUTOMATIC',nameComponents:[]}
@@ -3217,6 +3273,14 @@ export function revise(graph,p,core,histories=new Map()){
         r.media.every((m,i)=>presentation.mediaOrder[i]===m.id)
       const first=next.record.presentation?.mediaOrder?.[0]
       expected.presentation={...presentation,mediaOrder:automatic&&first===ids[0]?ids:retained}
+    }
+    if(['formation','markedPanel'].includes(item.field)){
+      assert.deepEqual(next.corrections?.presentation,state.corrections?.presentation,'Unexpected panel presentation correction drift')
+    }
+    if(['formation','markedPanel'].includes(item.field)&&!isDeepStrictEqual(next.record,expected)){
+      const fields=[...new Set([...Object.keys(expected),...Object.keys(next.record)])].filter(k=>
+        Object.hasOwn(next.record,k)!==Object.hasOwn(expected,k)||!isDeepStrictEqual(next.record[k],expected[k]))
+      throw Error('Unexpected '+item.field+' projection for '+r.id+' r'+r.revision+': '+fields.sort().join(', '))
     }
     assert.deepEqual(next.record,expected)
     assert.deepEqual(next.contributions,state.contributions)
