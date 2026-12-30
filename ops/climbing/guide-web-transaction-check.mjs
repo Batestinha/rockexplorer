@@ -8,9 +8,11 @@ import {promisify} from 'node:util'
 import assert from 'node:assert/strict'
 import pg from 'pg'
 import * as core from '../dist/climbing/record-state.js'
+import {ClimbingExplorerIndex} from '../dist/climbing/explorer.js'
 import {webPhotoSQL} from './guide-revision.mjs'
-import {webStandalone,webBinding} from './guide-roped-check.mjs'
+import {webStandalone,webBinding,webHistory} from './guide-roped-check.mjs'
 const {graph}=webStandalone
+for(const id of webHistory.projected.keys())graph.set(id,webHistory.graph.get(id))
 const connectionString='postgresql://postgres@127.0.0.1/gallery_fixture'
 const hash=v=>createHash('sha256').update(core.canonicalValue(v)).digest('hex')
 const db=new pg.Client({connectionString})
@@ -51,12 +53,22 @@ try{
   await new Promise(resolve=>server.listen('/authority/verify.sock',resolve))
   const run=async(mode,seal='')=>JSON.parse((await promisify(execFile)(process.execPath,['ops/guide-revision.mjs'],
     {timeout:30000,env:{GUIDE_ACTION:mode,GUIDE_REHEARSAL_SHA256:seal}})).stdout)
-  for(const {p:packet,projected} of [webStandalone,webBinding]){
+  for(const {p:packet,projected} of [webStandalone,webBinding,webHistory]){
     const {plan}=packet
     const grant={contract:'platform.guide-revision.v1',destination:'rockdb',kind:'SERVICE',actor:randomUUID(),id:randomUUID(),
       operation:packet.operation,request:packet.request,sector:plan.sectorId,original:packet.original,
       scope:packet.scope,importer:packet.importer,actions:plan.actions.length}
     const before=await snapshot()
+    if(packet===webHistory.p&&process.env.CHECK_RESIDENT_PROJECTOR){
+      const {rows}=JSON.parse(execFileSync(process.execPath,['/proof/project.mjs'],{
+        input:core.canonicalValue([[packet],before.map(r=>r.state),false,[],{}])}))
+      assert.equal(rows.length,2)
+      for(const row of rows){
+        assert.equal(row.after,hash(projected.get(row.id)))
+        assert.deepEqual(row.webGallery.photo,projected.get(row.id).record.media[0])
+        assert.deepEqual(row.webGallery.members,packet.edits[0].value.members)
+      }
+    }
     if(packet===webBinding.p){
       const {recordId}=webStandalone.p.plan.actions[0]
       const proof=await query(webPhotoSQL,[[recordId],[webStandalone.p.request]])
@@ -100,5 +112,25 @@ try{
     assert.equal((await query('SELECT 1 FROM climbing.changes WHERE mutation_id=$1',[packet.request])).length,plan.actions.length)
   }
   assert.equal((await query('SELECT 1 FROM climbing.changes WHERE record_id=$1',[webStandalone.p.plan.actions[0].recordId])).length,3)
+  const entries=(await snapshot()).map(({state})=>({...state,updatedAt:'2026-01-01T00:00:00Z'}))
+  const index=new ClimbingExplorerIndex(entries,new Map(),'1')
+  const sector=webHistory.p.plan.sectorId
+  const active=index.page({kind:'ROUTE',mode:'FLAT',sort:'QUALITY'}).items
+  assert.equal(active.length,2)
+  assert.equal(index.item(sector).view.counts.routes,2)
+  const historical=[...webHistory.projected.keys()]
+  for(const uid of historical){
+    const item=index.item(uid)
+    assert.equal(item.details.routeHistory.status,webHistory.graph.get(uid).routeHistory.status)
+    assert.deepEqual(item.view.access,[])
+    assert.deepEqual(item.view.media[0].problemIds,historical)
+    assert.equal(item.media[0].attribution,webHistory.projected.get(uid).record.media[0].attribution)
+    assert(!active.some(r=>r.id===uid))
+    assert.equal(index.page({mode:'FLAT',q:item.name}).items.some(r=>r.id===uid),false)
+    assert(index.item(sector).details.historicalRoutes.some(r=>r.id===uid))
+    assert(index.snapshot({within:sector}).items.some(r=>r.id===uid))
+  }
+  console.log('PASS historical plate projector, sealed two-member commit, history and independent lookup')
+  console.log('PASS post-commit detail, scoped media, offline retention, search and active counts')
   console.log('PASS signed standalone and linked gallery rehearsals, bad seal rollback, three atomic revisions, immutable history and lookup')
 }finally{server?.close();await db.end()}

@@ -190,7 +190,7 @@ console.log('PASS synthetic index, graph, source resolution, revisions, sequence
 
 // A typed cliff and a route can be created in the same constrained CREATE.
 // Supplying a revised child as evidence never puts that child in the write set.
-export let webFixture,webStandalone,webBinding
+export let webFixture,webStandalone,webBinding,webHistory
 const cliff=randomUUID()
 const {climb,information:info,route:structure,roped:equipment,printedLabel,...place}=records[0].contribution.fields
 const rockFields={...place,kind:'CLIFF',name:'Fixture cliff',sources:[{...place.sources[0],subjectId:cliff}]}
@@ -349,6 +349,51 @@ const source={key:'climbing_ingest:'+sourceId,revision:1,withdrawn:false,fields:
       assert.throws(()=>attach(undefined,true,copy))
     }
     assert.equal(webRoutes.get(id).record.media.length,0)
+    // Two direct sector routes, no printedLabel and no inferred rock. Their
+    // historical source subjects differ from the current route identities.
+    const retired=new Map(webRoutes),members=[]
+    for(const status of ['DESTROYED','HISTORICAL']){
+      const uid=randomUUID(),subjectId=randomUUID(),number='F'+members.length
+      const fields=structuredClone(records[0].contribution.fields)
+      delete fields.printedLabel
+      fields.route=emptyRouteStructure()
+      fields.name='Fixture '+status
+      Object.assign(fields.sources[0],{url,subjectId,kind:'web'})
+      const state=core.newSourceRecord(uid,{key:'climbing_ingest:'+uid,revision:1,withdrawn:false,fields,claimIds:[assessment]})
+      state.routeHistory={status,reason:'Fixture history',guide:book,original,sourceId,subjectId,assessment,request:randomUUID()}
+      retired.set(uid,state)
+      members.push({id:uid,subjectId,number,revision:1})
+    }
+    const historical=(mutate=()=>{})=>{
+      const graph=structuredClone(retired)
+      const values=structuredClone([{asset,caption:'Historical fixture',sectorRevision:1,parent:{id:sectorId,revision:1},members},
+        {parent:sectorId,hash:h,id:members[1].id}])
+      mutate(graph.get(members[1].id),values[0],graph)
+      const edits=values.map((value,i)=>({field:i?'webLink':'webHistoryPanel',value,assessment,finding:hash(encode([assessment,value]))}))
+      const actions=edits.map(({finding},i)=>({recordId:members[i].id,revision:1,decision:'enrich',finding}))
+      const plan={subject:'webGallery',sectorId,comparison:assessment,job:assessment,actions}
+      const p={...webStandalone.p,request:randomUUID(),scope:randomUUID(),plan,review:hash(encode(plan)),edits}
+      return {graph,p,projected:revise(graph,packet(Buffer.from(encode(p))),core)}
+    }
+    webHistory=historical()
+    assert.equal(webHistory.projected.size,2)
+    for(const {id,number} of members){
+      const old=retired.get(id),next=webHistory.projected.get(id),[image]=next.record.media
+      assert.deepEqual(next.routeHistory,old.routeHistory)
+      assert.deepEqual(next.contributions,old.contributions)
+      assert.deepEqual(next.record,{...old.record,revision:2,media:[image]})
+      assert.equal(image.id,'guide-plate:'+h)
+      assert.deepEqual(image.problemIds,members.map(m=>m.id))
+      assert.ok(image.attribution.includes('Mark '+number+' · ')&&!image.attribution.includes('PDF'))
+    }
+    for(const reject of [s=>delete s.routeHistory,s=>s.routeHistory.original=assessment,s=>s.routeHistory.subjectId=id,
+      s=>s.reviewHold=true,s=>s.pendingCorrections={},s=>s.pendingUpdate={},s=>s.createdByHuman=true,
+      s=>s.corrections.sources=[],s=>s.corrections.printedLabel='X',s=>s.record.printedLabel='X',
+      s=>s.suppressedMediaIds=['guide-plate:'+h],s=>s.contributions[0].withdrawn=true,s=>s.record.revision++,
+      (_,v)=>v.members.reverse(),(_,v)=>v.members[1].number=v.members[0].number,(_,v)=>v.asset.web.url+='x',
+      (_,v)=>v.asset.receipt=assessment,(_,v)=>v.parent.revision++,(_,v,g)=>g.get(sectorId).reviewHold=true])
+      assert.throws(()=>historical(reject))
+    console.log('PASS historical panel, exact prior source, protected targets and read-only sector')
     console.log('PASS indexed web panels, standalone photos, attribution, retained media, provenance, guards')
   }
   const current=routes.get(id)

@@ -41,6 +41,25 @@ The owner checks the committed service decision, page, index, gallery, entry, va
 
 The current standalone guide-photo reference becomes a guide-plate reference to the same asset. Its previous revision stays in history. Verify one identical plate on the cliff and each route, the reviewed ordered problemIds, original URL attribution, and the unchanged separate digital publication and legend. Explorer reads each printed mark from the linked route. Digital ordinals do not establish a match.
 
+## Historical routes
+
+Use `webHistoryPanel` for one indexed marked panel on 1–64 public ROUTEs already recorded as HISTORICAL or DESTROYED. Follow steps 1–3 and use the exact capture, source, guide and route source subject of each historical decision. Inspect current records for revisions and ownership. All members must have the same direct parent, either the sector itself or a cliff in that sector. Keep the sector and any cliff out of the action list.
+
+Use the webGallery AMEND structure above with one enrich action per member in the reviewed order. Supply a separate assessment per decision and bind each finding as above. For direct sector ownership use the sector ID and revision for both parent and sector. The first **route** edit supplies the whole panel. Every following route edit binds its own ID to the same parent and hash.
+
+```js
+members = [{id:routeId,revision:routeRevision,number:mark,subjectId}]
+firstValue = {asset,caption,sectorRevision,parent:{id:parentId,revision:parentRevision},members}
+firstField = "webHistoryPanel"
+// For each additional member already included in members
+nextField = "webLink"
+nextValue = {parent:parentId,hash:asset.sha256,id:nextRouteId}
+```
+
+Use the actual mark string from this image. A missing record label stays missing. A conflicting, corrected or unverified label stops the operation. Each selected route gains the shared guide-plate digest and ordered member IDs with its own mark in the attribution. No parent changes, restoration, new label, inferred association or digital renumbering occurs. Existing or suppressed copies, active members, holds and stale revisions stop the entire request.
+
+Check the receipt's webGallery members and each photo attribution. Read back the unchanged parent and the individual routes by ID. On mobile and desktop check the marked illustration, historical notice and absence of log and navigation actions. An unlinked reference stays available through the guide or parent without supplying a route topo.
+
 ## Verification
 
 Use a trimmed public caption. Attribution includes it, the guide, the captured URL, gallery, entry and variant. The complete binding also retains the source and index digests and both media digests. PDF sourcePhoto and PDF panel inputs cannot substitute for a web capture.

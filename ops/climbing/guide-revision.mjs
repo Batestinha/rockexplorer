@@ -1698,37 +1698,52 @@ function standalonePhoto(p,state,member,link,witness){
 function webGallery(graph,p,core,histories){
   const {actions,sectorId}=p.plan
   const {field,value}=p.edits[0],panel=field==='webPanel'
-  assert(p.operation==='AMEND'&&(panel||field==='webPhoto'),'Expected webPanel or webPhoto')
+  const past=field==='webHistoryPanel'
+  assert(p.operation==='AMEND'&&(panel||past||field==='webPhoto'),'Expected webPanel, webHistoryPanel or webPhoto')
   const {asset,caption,sectorRevision,parent,members}=value
   assert.deepEqual(value,{asset,caption,sectorRevision,parent,members})
-  const sector=available(graph.get(sectorId)),cliff=referenced(graph,parent)
-  assert(sector.kind==='SECTOR'&&sector.revision===sectorRevision&&available(graph.get(parent.id))===cliff&&
-    cliff.kind==='CLIFF'&&cliff.parentId===sectorId,'Stale cliff or sector')
+  const sector=available(graph.get(sectorId)),holder=referenced(graph,parent)
+  assert(sector.kind==='SECTOR'&&sector.revision===sectorRevision&&available(graph.get(parent.id))===holder&&
+    ((past&&holder===sector)||(holder.kind==='CLIFF'&&holder.parentId===sectorId)),'Stale cliff or sector')
   assert(Array.isArray(members)&&members.length>=1&&members.length<=64&&
-    (panel?actions.length===members.length+1:members.length===1&&actions.length===1),'Missing gallery actions')
-  const image=webImage(p,asset,caption,panel?members.map(m=>m.id):[])
+    (panel?actions.length===members.length+1:past?actions.length===members.length:members.length===1&&actions.length===1),'Missing gallery actions')
+  const ids=panel||past?members.map(m=>m.id):[]
+  const shared=webImage(p,asset,caption,ids)
   const marks=new Set(),changes=new Map()
   for(const [i,a] of actions.entries()){
     const state=graph.get(a.recordId),r=available(state)
-    assert(r.id===a.recordId&&r.revision===a.revision&&!state.routeHistory&&!state.beforeArchiveStage&&!state.createdByHuman,
+    assert(r.id===a.recordId&&r.revision===a.revision&&Boolean(state.routeHistory)===past&&!state.beforeArchiveStage&&!state.createdByHuman,
       'Stale or protected gallery target')
     const {assessment,value:link}=p.edits[i]
-    const bind=i>0&&p.edits[i].field==='webBind'
-    const input=i?{parent:cliff.id,hash:image.sha256,id:r.id,
+    const bind=panel&&i>0&&p.edits[i].field==='webBind'
+    const input=i?{parent:holder.id,hash:shared.sha256,id:r.id,
       ...(bind?{request:link.request,mediaRevision:link.mediaRevision}:{})}:value
     assert.deepEqual(p.edits[i],{field:i?(bind?'webBind':'webLink'):field,assessment,value:input,finding:a.finding})
     assert(a.decision==='enrich'&&hex(assessment)&&a.finding===digestValue([assessment,input]),'Wrong gallery finding')
-    if(panel&&!i)assert.equal(r.id,cliff.id,'First action must bind the cliff')
+    let image=shared
+    if(panel&&!i)assert.equal(r.id,holder.id,'First action must bind the cliff')
     else{
       const member=members[panel?i-1:i],{number,subjectId}=member
       assert.deepEqual(member,{id:r.id,revision:r.revision,number,subjectId})
-      assert(r.kind==='ROUTE'&&r.climb?.ownership==='ROCK'&&r.climb.rockId===cliff.id&&
-        r.parentId===cliff.id&&r.climb.sectorId===sectorId,'Wrong route placement')
+      assert(r.kind==='ROUTE'&&r.parentId===holder.id&&r.climb?.sectorId===sectorId&&
+        (holder===sector?r.climb.ownership==='SECTOR'&&r.climb.rockId===null:
+          r.climb.ownership==='ROCK'&&r.climb.rockId===holder.id),'Wrong route placement')
       const matches=s=>s.guide===p.guide&&s.sourceId===p.sourceId&&s.subjectId===subjectId&&s.url===asset.web.url
       assert(subjectId&&!state.corrections.sources&&r.sources.filter(matches).length===1&&
         state.contributions.some(c=>!c.withdrawn&&!c.unverified&&!c.markedReview&&c.fields.sources.some(matches)),
         'Expected matching active route source, subject and captured URL')
-      assert(number&&r.printedLabel===number&&!marks.has(normalize(number))&&
+      if(past){
+        // A historical reference changes only the named routes. Its marks belong
+        // to this capture, never to the digital numbering or a new rock.
+        const h=core.RouteHistorySchema.parse(state.routeHistory)
+        assert(!r.generated&&h.original===p.original&&h.guide===p.guide&&h.sourceId===p.sourceId&&
+          h.subjectId===subjectId,'Historical source or subject changed')
+        assert(typeof number==='string'&&number.trim()===number&&number.length<=80&&!/\p{Cc}/u.test(number)&&
+          !Object.hasOwn(state.corrections,'printedLabel')&&!state.suppressedMediaIds?.includes(shared.sha256),
+          'Invalid or protected historical mark')
+        image=webImage(p,asset,caption+' · Mark '+number,ids)
+      }
+      assert(number&&(r.printedLabel===number||past&&r.printedLabel==null)&&!marks.has(normalize(number))&&
         !r.verification?.unverified.some(m=>['printedLabel','sources'].includes(m.field)),'Missing, duplicate or unverified mark')
       marks.add(normalize(number))
     }
@@ -1746,6 +1761,10 @@ function webGallery(graph,p,core,histories){
     if(append&&!state.corrections.presentation)
       patch.presentation={...r.presentation,mediaOrder:[...r.presentation.mediaOrder,image.id]}
     const next=core.editRecord(state,{expectedRevision:r.revision,mutationId:p.request,patch,reset:[]})
+    if(past){
+      assert.deepEqual(next.routeHistory,state.routeHistory)
+      core.RecordStateSchema.parse(next)
+    }
     // Provider views can be projected after local ones. Keep their relative
     // order, visibility, content and every explicit presentation choice.
     const expected={...r,revision:r.revision+1}
