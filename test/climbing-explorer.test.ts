@@ -69,7 +69,7 @@ describe('shared climbing explorer',()=>{
   });
   it('includes offscreen ancestry and serving access in an offline selection',()=>{
     const {index}=fixture(),snapshot=index.snapshot({within:'boulder'});
-    expect(snapshot.items.map(i=>i.id)).toEqual(['approach','boulder','parking','problem','region','sector']);
+    expect(snapshot.items.map(i=>i.id)).toEqual(['approach','boulder','parking','problem','region','sector','segment']);
     expect(snapshot.items.some(i=>i.id==='other')).toBe(false);
   });
   it('exports more than 5000 problems in complete, stable, bounded pages',()=>{
@@ -79,7 +79,8 @@ describe('shared climbing explorer',()=>{
     expect(()=>index.snapshot({within:'old-sector'})).toThrow(/bound/u);
     const first=index.exportPage({within:'old-sector',limit:5000}),second=index.exportPage({within:'old-sector',offset:first.next!,limit:5000});
     const items=[...first.items,...second.items];
-    expect(first.total).toBe(6007);expect(items).toHaveLength(first.total);expect(new Set(items.map(item=>item.id)).size).toBe(first.total);
+    expect(first.total).toBe(6008);expect(items).toHaveLength(first.total);expect(new Set(items.map(item=>item.id)).size).toBe(first.total);
+    expect(items.filter(item=>item.kind==='PATH_SEGMENT').map(item=>item.id)).toEqual(['segment']);
     expect(items.filter(item=>item.kind==='PROBLEM')).toHaveLength(6002);
     expect(items.some(item=>item.id==='parking')).toBe(true);expect(items.some(item=>item.id==='other')).toBe(false);
     expect(second).toMatchObject({next:null,revision:'stable-export'});
