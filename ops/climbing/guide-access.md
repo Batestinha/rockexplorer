@@ -56,6 +56,12 @@ Check projection.rows for both revisions, hashes and the proposed access values.
 
 You can also target a current public BOULDER or CLIFF immediately under the anchor sector. Use one or two distinct actions in that sector per transaction. Use separate transactions across sectors. Use the same signed placeAccess envelope and correct decision. Supply the actual before revision for each formation. Bind the exact authorized file by original digest, unique edition file or title, sourceId, guide and the formation source subjectId. The target must still carry this active source.
 
+Read both the sector and the targets with `rock record`. For each target, match its own `sources[]` entry with `kind: "file"` to the packet's `guide` and `sourceId`. Use the public formation ID in the action and the file entry's `subjectId` in the corresponding edit. Two actions can share an original and sourceId while having different subjects. Never derive a subject from the public ID or another target.
+
+The broker must authorize the exact PDF digest. For legacy editions missing the catalogue authorization flag, the signer additionally requires one unambiguous edition match and one active, verified matching contribution per formation. An explicit denial, held original, ambiguous edition or withdrawn witness cannot supply that proof. A chapter with different bytes cannot substitute for the authorized original.
+
+On a failed preview, inspect `rock receipt DELIVERY_SHA256` and check for a later successful projection or publication before preparing anything new. After a release refresh the importer hash, both revisions and the source bindings. Never replay a pending or uncertain publication. Verify each projected record ID, revision, access rules and evidence IDs separately.
+
 For the edit value use
 
 ```json

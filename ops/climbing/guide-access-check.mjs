@@ -92,6 +92,40 @@ assert.deepEqual(revised.record.media,graph.get(id).record.media)
 assert.deepEqual(revised.contributions,graph.get(id).contributions)
 assert.equal(revised.record.revision,2)
 assert.equal(revise(graph,request([rock],[cliffId]),core).size,1)
+// One file can identify two formations by independent source subjects.
+// Neither subject needs to equal its public record ID.
+{
+  const pair=structuredClone(graph)
+  const targets=[id,cliffId]
+  const values=targets.map(uid=>{
+    const state=pair.get(uid),subjectId=randomUUID()
+    state.record.sources[0].subjectId=subjectId
+    state.contributions[0].fields.sources[0].subjectId=subjectId
+    return {...rock,subjectId}
+  })
+  const initial=encode([...pair])
+  const amendment=request(values,targets)
+  const both=revise(pair,amendment,core)
+  assert.deepEqual([...both.keys()],targets)
+  for(const uid of targets){
+    assert.equal(both.get(uid).record.revision,2)
+    assert.deepEqual(both.get(uid).contributions,pair.get(uid).contributions)
+    assert.deepEqual(both.get(uid).record.sources,pair.get(uid).record.sources)
+  }
+  assert.throws(()=>revise(pair,request([...values].reverse(),targets),core),/active formation source/)
+  for(const change of [
+    state=>{state.contributions[0].withdrawn=true},
+    state=>{state.reviewHold={}},
+    state=>{state.record.revision++},
+  ]){
+    const invalid=structuredClone(pair)
+    change(invalid.get(cliffId))
+    const before=encode([...invalid])
+    assert.throws(()=>revise(invalid,amendment,core))
+    assert.equal(encode([...invalid]),before)
+  }
+  assert.equal(encode([...pair]),initial)
+}
 for(const delta of [{sectorRevision:2},{subjectId:randomUUID()},{environment:{...environment,condition:'OPEN'}},
   {environment:{...environment,open:true}},{environment:{...environment,text:' '}},{navigation:{status:'clear'}},
   {accessRules:[entry]},{accessRules:[{...entry,id:'new',sourceId:randomUUID()}]}]){
