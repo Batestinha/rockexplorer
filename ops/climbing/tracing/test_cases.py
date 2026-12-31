@@ -246,3 +246,52 @@ class Cases(unittest.TestCase):
         w.tick(self.db)
         self.assertEqual(self.job()['stage'],'needs-evidence')
         self.assertEqual(self.actions.count('vision'),2)
+
+    def test_scoped_extension_allows_correction_and_matched_check_but_never_renews(self):
+        w.tick(self.db)
+        root=self.state/self.job()['key']
+        first=copy.deepcopy(self.answer)
+        w.write(root/'review.json',dict(plan=first,round=1,supervisor=3))
+        self.answer.update(extraTurns=2,recoveryPlan='inspect lower edge then verify erased dot',
+                           views=[dict(source='both',box=[0,0,9,6])])
+        self.answer['lines'][0]['points'][-1]=[6,8]
+        w.tick(self.db)
+        self.assertEqual(self.job()['stage'],'review')
+        def invoke(role,**data):
+            if 'inspect' in data:return dict(view=data['image'],rgb=[])
+            return self.invoke(role,**data)
+        with patch.object(w,'invoke',side_effect=invoke):
+            self.answer.update(extraTurns=6,recoveryPlan='repeat')
+            w.tick(self.db)
+            entry=casebook.decision(root,3)
+            self.assertEqual(entry['context']['extraImages'],[[5,'original crop'],[6,'clean crop']])
+            self.assertEqual(entry['context']['extension']['turns'],2)
+            self.assertNotIn('extraTurns',entry['proposal'])
+            w.tick(self.db)
+        self.assertEqual(self.job()['stage'],'needs-evidence')
+        self.assertEqual(json.loads((root/'review.json').read_bytes())['extension']['turns'],2)
+        self.assertFalse((root/'approved.json').exists())
+
+    def test_extension_requires_specific_supervisory_action(self):
+        answer=dict(decision='inspect',extraTurns=2,recoveryPlan='check crop')
+        self.assertEqual(casebook.extension({},answer,False),{})
+        for change in (dict(extraTurns=True),dict(extraTurns=7),dict(recoveryPlan=' '),dict(decision='defer')):
+            self.assertEqual(casebook.extension({},{**answer,**change},True),{})
+
+    def test_existing_paired_review_gets_one_opportunity_for_new_strategy(self):
+        w.tick(self.db)
+        root=self.state/self.job()['key']
+        w.write(root/'review.json',dict(round=1,plan=self.answer,supervisor=4,pairedTools=True,issue='residual ink'))
+        w.write(root/'clean.jpg',b'a')
+        w.advance(self.db,self.job()['key'],'needs-evidence','residual ink')
+        self.db.execute('pragma user_version=8')
+        self.answer=dict(decision='inspect',reason='need matched view',extraTurns=2,
+                         recoveryPlan='verify and mask the isolated remaining dot')
+        w.tick(self.db)
+        memo=json.loads((root/'review.json').read_bytes())
+        self.assertEqual(memo['supervisor'],4)
+        self.assertEqual(memo['extension']['turns'],2)
+        self.assertEqual(self.job()['stage'],'review')
+        self.answer=dict(decision='approve',reason='no remaining ink')
+        w.tick(self.db)
+        self.assertEqual(self.job()['stage'],'approved')

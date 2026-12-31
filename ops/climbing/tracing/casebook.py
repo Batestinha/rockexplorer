@@ -5,6 +5,7 @@ import json
 # Budgets limit repeated calls, never select a path or approve an image.
 REVIEW_TURNS=6
 SUPERVISOR_TURNS=4
+MAX_EXTENSION=6
 RETRY_LIMIT=3
 
 
@@ -55,7 +56,7 @@ def oversight(root,memo,job):
     # An inspection carries the current drawing unchanged. It is not a
     # proposal to return to that drawing. The overall turn budget still
     # handles repeated inspection requests, including malformed ones.
-    if mark and n>=2 and 'inspect' not in memo:
+    if mark and n>=2 and decision(root,n).get('answer',{}).get('decision')!='inspect':
         for i in range(1,n):
             old=decision(root,i)
             if old.get('answer',{}).get('decision')=='inspect':
@@ -77,21 +78,45 @@ def pages(root,n,start):
     return records
 
 
+def extension(memo,answer,supervisor):
+    # A supervisor can allocate one bounded follow-up for concrete work.
+    # An extension survives every intermediate tool response and restart.
+    if 'extension' in memo:
+        return memo['extension']
+    count=answer.get('extraTurns')
+    plan=answer.get('recoveryPlan')
+    if (supervisor and answer.get('decision') in ('draw','revise','restore','inspect')
+            and type(count) is int and 1<=count<=MAX_EXTENSION and isinstance(plan,str) and plan.strip()):
+        return dict(turns=count,plan=plan)
+    return {}
+
+
 def instructions(n,supervisor,used,context):
     role="""You own this visual case. Choose any useful inspection, comparison or correction.
 Each response is one action with a reason. A separate reviewer checks every proposed rendering.
 You may request independent adjudication with decision consult and a specific question in reason."""
     if supervisor:
+        grant=context.get('extension',{})
         role=f"""You are the independent supervisory reviewer for this case. Earlier reviewers may be
 oscillating or blocked. Adjudicate using the original pixels and competing rendered proposals.
-You have {SUPERVISOR_TURNS-used} supervisory decisions left including this one. Do not vote by repetition.
+You have {SUPERVISOR_TURNS+grant.get('turns',0)-used} supervisory decisions left including this one. Do not vote by repetition.
 You may approve a faithful current rendering, restore a stronger alternative for fresh review,
 try a materially different correction, request evidence or defer with the exact missing evidence.
 A marginal difference unsupported by the image is not a reason to oscillate. Never guess a route.
-On your last turn approve only a faithful current preview or preserve progress and defer."""
+If you cannot get the missing evidence, preserve progress and defer. Never approve without review."""
+        if not grant:
+            role+=f"""
+If a specific problem can be solved with the available tools and needs more time, you may add
+"extraTurns":1 through {MAX_EXTENSION} and "recoveryPlan":"specific new tactic, evidence and stopping condition"
+to one inspect, draw, revise or restore action, including on the last turn. Proceed with that action.
+This is available once. Use it for concrete progress, never to repeat a failed strategy.
+Do not defer solely to request operations you can perform now."""
+        else:
+            role+="\nFollow the recovery plan in context. No further extension. On the last turn approve or document the remaining gap."
     return role+"""
 You can use these tools through your JSON response. No shell, external services or publication tools.
 * {"decision":"inspect","reason":"...","views":[{"box":[left,top,width,height],"zoom":3,"rotate":0,"pixels":[[x,y]]}]} requests up to three native regions. Set "source":"both" inside a view to compare matching original and clean crops, or "source":"clean" for the current cleanup alone. Default is original. Clean crops require a visible current drawing. Use native coordinates, clockwise 0/90/180/270 and zoom up to 16. Optional pixels return exact original RGB. Add histogram:true inside a view to obtain the 16-bin RGB channel counts for that native rectangle. Large images are overviews. Use native crops to check detail.
+* You can attach views directly to draw, revise or restore. The next review will receive those regions of the new rendering. Combine cleanup edits and matching original/clean detail checks this way.
 * In inspect, optional historyFrom (one-based) retrieves four saved decisions, revisions lists up to two round numbers to render, related lists up to two authorized comparison indices (one-based). Choose decoder auto, opencv or pillow. Inspect can combine these. Every original decision remains accessible. Use small requests.
 * {"decision":"restore","round":2,"reason":"..."} reopens the exact saved proposal for another visual check. Approval always applies only to the current four images, never a comparison or a new drawing.
 * {"decision":"partial","lines":[...],"erase":[...],"reason":"...","next":"..."} preserves the exact subset you can support, keyed by climbId. Do not invent missing lines or erase unsupported markings. An incomplete shared image cannot replace the original. Specify needed views or evidence. Defer also accepts next.

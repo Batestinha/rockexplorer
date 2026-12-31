@@ -291,15 +291,15 @@ def scan(db,stalled=()):
                        and reason like 'artwork:%'""")
             db.execute("update job set due=0 where live=1 and stage='waiting-owner' and attempts>=3")
             db.execute('pragma user_version=7')
-    if version<8:
-        # Offer paired native crops once to earlier visual deferrals.
+    if version<9:
+        # Offer paired native crops and a single scoped recovery decision.
         # This does not reopen a panel comparison or any publication.
         with db:
             for key, in db.execute("select key from job where live=1 and stage='needs-evidence'").fetchall():
                 root=STATE/key
                 if (root/'clean.jpg').exists() and (root/'review.json').exists() and not (root/'approved.json').exists():
                     db.execute("update job set stage='reinspect',due=0 where key=?",(key,))
-            db.execute('pragma user_version=8')
+            db.execute('pragma user_version=9')
     # Reconsider retained partial copies as soon as the worker understands
     # their bindings, without re-reading or editing any records.
     for row in db.execute("select source from job where live=1 and stage='binding-review'").fetchall():
@@ -486,7 +486,10 @@ def review(db,job,source,root):
     supervisor=casebook.oversight(root,memo,job) or job['stage'] in ('deferred','reinspect')
     paired=job['stage']=='reinspect' and not memo.get('pairedTools')
     used=0 if paired else memo.get('supervisor',0)
-    if used>=casebook.SUPERVISOR_TURNS:
+    upgrade=job['stage']=='reinspect' and not memo.get('recoveryTools')
+    if upgrade and not paired:
+        used=casebook.SUPERVISOR_TURNS-1
+    if used>=casebook.SUPERVISOR_TURNS+memo.get('extension',{}).get('turns',0):
         # A previous process may have stopped between the checkpoint and SQLite.
         advance(db,key,'partial' if (root/f'partial-{n}.json').exists() else 'needs-evidence',
                 str(issue or 'Independent review exhausted')+' '+str(memo.get('next','')))
@@ -524,6 +527,11 @@ def review(db,job,source,root):
     if paired:
         context['newEvidence']='Matched original and clean native crops are now available. If still insufficient, defer with specifics.'
         context['previousNeed']=memo.get('next')
+    if upgrade and not paired:
+        context['newEvidence']='You may now combine edits and matched inspections and allocate one scoped extension.'
+        context['previousNeed']=memo.get('next')
+    if memo.get('extension'):
+        context['extension']=memo['extension']
     if 'inspect' in memo:
         context['inspectionRequest']=casebook.decision(root,n).get('answer',{}).get('reason')
     if not n:
@@ -629,7 +637,10 @@ def review(db,job,source,root):
         raise ValueError('missing review evidence')
     decision=answer['decision']
     turns=used+int(supervisor)
-    save=dict(round=roundno,plan=plan,supervisor=turns,pairedTools=True)
+    save=dict(round=roundno,plan=plan,supervisor=turns,pairedTools=True,recoveryTools=True)
+    extension=casebook.extension(memo,answer,supervisor)
+    if extension:
+        save['extension']=extension
     if decision=='approve' and art:
         ticket=edition(source,display,art,answer,renders)
         entry['proposal']=plan
@@ -639,7 +650,8 @@ def review(db,job,source,root):
         advance(db,key,'approved',reason)
         return
     if decision in ('draw','revise'):
-        save['plan']=revise(plan,answer) if decision=='revise' else answer
+        save['plan']=revise(plan,answer) if decision=='revise' else {
+            k:v for k,v in answer.items() if k not in ('views','extraTurns','recoveryPlan')}
     elif decision=='restore':
         i=answer['round']
         if type(i) is not int or not 1<=i<=n:
@@ -661,12 +673,14 @@ def review(db,job,source,root):
         write(root/f'partial-{roundno}.json',dict(answer=answer,unresolved=sorted(members-set(ids)),source=digest(source)))
     elif decision!='defer':
         raise ValueError('expected a case action or approval of a visible drawing')
+    if decision in ('draw','revise','restore') and answer.get('views'):
+        save['inspect']=dict(views=answer['views'])
     if 'decoder' not in save and decoder!='auto' and not context.get('toolError') and not issue:
         save['decoder']=decoder
     entry['proposal']=save['plan']
     write(root/f'decision-{roundno}.json',entry)
     attempt.unlink()
-    if decision in ('defer','partial') or turns>=casebook.SUPERVISOR_TURNS:
+    if decision in ('defer','partial') or turns>=casebook.SUPERVISOR_TURNS+extension.get('turns',0):
         next_step=answer.get('next') or 'Obtain independent source evidence before another visual attempt.'
         save.update(issue=reason,next=next_step)
         write(state,save)
