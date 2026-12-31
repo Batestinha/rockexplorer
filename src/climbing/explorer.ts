@@ -319,8 +319,8 @@ export class ClimbingExplorerIndex{
       // Detail and offline snapshots may be read without their parent records.
       // Preserve each applicable rule independently, even when its wording matches another.
       for(const rule of place.information?.accessRules??[]){
-        const sector=passageTarget(rule,place.id);
-        if(sector&&r.id!==place.id&&places.get(sector)?.parentId!==place.id)continue;
+        const target=passageTarget(rule,place.id);
+        if(target&&r.id!==place.id&&(target===place.id||places.get(target)?.parentId!==place.id))continue;
         seen.add(rule.text);
         if(rule.kind==='SITE_PRACTICE'&&(rule.id==='rockingest:directions'||rule.id==='rockingest:withheld'))continue;
         const unverified=Boolean(fieldVerification(place,'information','accessRules'));
@@ -336,7 +336,7 @@ export class ClimbingExplorerIndex{
       }
       // Preserve the full published record, but don't re-export a selected
       // passage as a current, untyped restriction on linked detail pages.
-      const area=place.kind==='SECTOR'&&place.parentId?places.get(place.parentId):undefined;
+      const area=place.kind==='AREA'?place:place.kind==='SECTOR'&&place.parentId?places.get(place.parentId):undefined;
       const selection=area?.kind==='AREA'?projectPassages(area.id,place.id,place.description,
         area.information?.accessRules??[],sha256Hex):undefined;
       for(const text of accessText(selection?.current??place.description).notices){

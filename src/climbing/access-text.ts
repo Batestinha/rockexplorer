@@ -28,7 +28,8 @@ export function separateDescription(text:string){
 type PassageRule={kind?:string;id?:string;sourceId?:string|undefined;evidenceIds?:string[]|undefined}
 const prefix='rockingest:passages:v1:'
 
-/** This is an area decision on one exact published sector description.
+/** This is an area decision on one exact published description. Equal owner
+ * and target IDs select only the area itself, never a subtree.
  * Neither advisory prose nor the order of car parks defines its scope. */
 export function passageTarget(rule:PassageRule,area:string){
   if(rule.kind!=='SITE_PRACTICE'||!rule.sourceId||rule.evidenceIds?.length!==2||
@@ -36,14 +37,15 @@ export function passageTarget(rule:PassageRule,area:string){
   return rule.id.split(':')[4]
 }
 
-export function projectPassages(area:string,sector:string,description:string,rules:PassageRule[],
+export function projectPassages(area:string,target:string,description:string,rules:PassageRule[],
   digest:(source:string)=>string){
-  const matches=rules.filter(r=>passageTarget(r,area)===sector)
+  const matches=rules.filter(r=>passageTarget(r,area)===target)
   const [first]=matches
   if(!first)return
   // An unrelated revision does not change a selector. A changed description
   // cannot safely be re-indexed until reviewed, even if its length matches.
-  const stale={sector,conflict:true,current:''}
+  const scope=target===area?{area}:{sector:target}
+  const stale={...scope,conflict:true,current:''}
   if(matches.some(r=>r.id!==first.id||r.sourceId!==first.sourceId||
     r.evidenceIds?.some((v,i)=>v!==first.evidenceIds?.[i])))return stale
   const fields=first.id!.split(':')
@@ -53,5 +55,5 @@ export function projectPassages(area:string,sector:string,description:string,rul
   const parts=description.split(/\r?\n[ \t\r\n]*\n/u)
   if(indices.some((n,i)=>n>=parts.length||i>0&&n<=indices[i-1]!))return stale
   const hidden=new Set(indices)
-  return {sector,conflict:false,current:parts.filter((_,i)=>!hidden.has(i)).join('\n\n')}
+  return {...scope,conflict:false,current:parts.filter((_,i)=>!hidden.has(i)).join('\n\n')}
 }

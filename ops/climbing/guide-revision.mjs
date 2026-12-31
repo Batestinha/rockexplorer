@@ -1312,12 +1312,13 @@ export const accessScopeSQL=`WITH RECURSIVE target AS (
  SELECT record_id FROM climbing.read_dependencies WHERE target_id=$1
  UNION SELECT d.record_id FROM climbing.read_dependencies d JOIN affected a ON d.target_id=a.id
 ), needed(id) AS (
- SELECT id FROM affected UNION SELECT $2::text UNION SELECT parent FROM target
+ SELECT id FROM target UNION SELECT id FROM affected UNION SELECT $2::text UNION SELECT parent FROM target
  UNION SELECT jsonb_array_elements_text(state#>'{record,sectorIds}') FROM target
-), context AS (
+), places AS (
  SELECT r.id,r.revision,r.state#>>'{record,kind}' kind,r.state#>>'{record,parentId}' parent,
  r.state#>>'{record,stage}' stage,r.state#>>'{record,visibility}' visibility,
- CASE WHEN r.state#>>'{record,kind}'='SECTOR' AND r.state#>>'{record,parentId}'=$1
+ CASE WHEN ((r.id=$1 AND r.state#>>'{record,kind}'='AREA')
+         OR (r.state#>>'{record,kind}'='SECTOR' AND r.state#>>'{record,parentId}'=$1))
    AND r.state#>>'{record,visibility}'='PUBLIC' AND r.state#>>'{record,stage}' NOT IN ('ARCHIVED','BUSTED')
    AND NOT (r.state->'record') ? 'obsolete'
    THEN jsonb_build_object(
@@ -1331,7 +1332,9 @@ export const accessScopeSQL=`WITH RECURSIVE target AS (
  CASE WHEN r.state ?| ARRAY['reviewHold','pendingCompletion'] OR r.state#>>'{record,review}' IN ('PENDING','MARKED_PENDING')
    THEN 'HOLD' WHEN r.state ? 'pendingCorrections' THEN 'PROTECTED_DRAFT'
    WHEN r.state ? 'pendingUpdate' THEN 'PENDING_OVERLAY' ELSE 'UNCHANGED' END status
- FROM needed n JOIN climbing.records r ON r.id=n.id WHERE n.id<>$1
+ FROM needed n JOIN climbing.records r ON r.id=n.id
+), context AS (
+ SELECT * FROM places WHERE id<>$1
 ), origin AS (
  SELECT c.revision,d.payload_sha256 digest,d.source_id source,d.payload->>'sourceSha256' original,
  d.payload#>>'{assembly,id}' assembly
@@ -1381,6 +1384,7 @@ export const accessScopeSQL=`WITH RECURSIVE target AS (
    WHERE e.record_id=t.id AND e.revision BETWEEN c.revision AND t.revision)
 )
 SELECT jsonb_build_object('id',t.id,'revision',t.revision,'kind',t.kind,'parent',t.parent,'anchor',$2::text,
+ 'legacy',(SELECT legacy FROM places WHERE id=t.id),
  'links',t.state#>'{record,sectorIds}','pending',t.state ? 'pendingUpdate',
  'origin',(SELECT CASE WHEN count(*)=1 THEN jsonb_agg(o)->0 END FROM origin o),
  'dependencies',(SELECT jsonb_agg(to_jsonb(c)-'visibility' ORDER BY id) FROM context c)) scope
@@ -1388,20 +1392,27 @@ SELECT jsonb_build_object('id',t.id,'revision',t.revision,'kind',t.kind,'parent'
  AND NOT EXISTS(SELECT FROM context WHERE visibility IS DISTINCT FROM 'PUBLIC')
  AND NOT EXISTS(SELECT FROM needed n LEFT JOIN climbing.records r ON r.id=n.id WHERE r.id IS NULL)`
 
-function passageRules(area,before,refs,p,assessment,decision){
-  const {sectorId,revision,descriptionSha256,paragraphs,text,replaces}=decision
-  assert.deepEqual(decision,{sectorId,revision,descriptionSha256,paragraphs,text,replaces})
-  const target=refs.get(sectorId)
-  assert(uuid(area.id)&&uuid(sectorId)&&target?.kind==='SECTOR'&&target.parent===area.id&&
-    ['UNCHANGED','PROTECTED_DRAFT'].includes(target.status)&&target.legacy?.cited===true,
-    'Expected a current public child sector citing the sealed source, without holds or unresolved overlay')
+function passageRules(area,before,refs,scope,p,assessment,decision){
+  const {areaId,sectorId,revision,descriptionSha256,paragraphs,text,replaces}=decision
+  const own=Object.hasOwn(decision,'areaId')
+  assert.deepEqual(decision,{...(own?{areaId}:{sectorId}),revision,descriptionSha256,paragraphs,text,replaces})
+  const target=own?scope:refs.get(sectorId)
+  if(own){
+    assert(uuid(areaId)&&areaId===area.id&&target.legacy?.cited===true&&
+      area.sources.some(s=>s.sourceId===p.sourceId),'Expected the published AREA itself citing the sealed source')
+    assert(descriptionSha256===sha(area.description),'Refresh the exact published AREA description')
+  }else{
+    assert(uuid(area.id)&&uuid(sectorId)&&target?.kind==='SECTOR'&&target.parent===area.id&&
+      ['UNCHANGED','PROTECTED_DRAFT'].includes(target.status)&&target.legacy?.cited===true,
+      'Expected a current public child sector citing the sealed source, without holds or unresolved overlay')
+  }
   assert(target.legacy.directions===false,'Explicit directions require separate review')
   assert(target.revision===revision&&hex(descriptionSha256)&&descriptionSha256===target.legacy.descriptionSha256,
-    'Refresh sector revision and exact public description digest')
+    'Refresh passage target revision and exact public description digest')
   assert(Array.isArray(paragraphs)&&paragraphs.length&&paragraphs.every((n,i)=>Number.isSafeInteger(n)&&
     n>=0&&n<target.legacy.paragraphs&&(!i||n>paragraphs[i-1])),'Use ascending distinct zero-based paragraph indices')
   assert(typeof text==='string'&&text&&text.trim()===text,'Supply exact scoped notice wording')
-  const prefix=passagePrefix+area.id+':'+sectorId+':'
+  const prefix=passagePrefix+area.id+':'+target.id+':'
   const prior=before.filter(r=>r.id.startsWith(prefix))
   assert(prior.length<=1&&replaces===(prior[0]?.id??null),'Conflict: supply the exact previous passage rule ID or null')
   const id=prefix+revision+':'+descriptionSha256+':'+paragraphs.join(',')
@@ -1439,6 +1450,7 @@ function independentAccess(graph,p,core,histories){
   const parent=refs.get(r.parentId)
   assert(parent&&!['ARCHIVED','BUSTED'].includes(parent.stage)&&parent.status!=='HOLD'&&
     refs.get(sector.id)?.revision===sectorRevision,'Missing or held access context')
+  const protectedFields=[]
   let patch
   if(r.kind==='AREA'){
     assert(pendingUpdate&&scope.pending&&sector.parentId===r.id&&parent.kind==='REGION'&&
@@ -1452,7 +1464,13 @@ function independentAccess(graph,p,core,histories){
       if(withholdPassages.replaces!=null)
         assert(state.corrections.information&&isDeepStrictEqual(state.corrections.information,r.information),
           'Protected or unresolved passage provenance')
-      accessRules=passageRules(r,before,refs,p,assessment,withholdPassages)
+      if(Object.hasOwn(withholdPassages,'areaId')){
+        // Changing the current reading must not override a human description
+        // or use an unresolved citation, even though neither field is written.
+        assert(!Object.hasOwn(state.corrections,'sources'),'Protected AREA source correction')
+        protectedFields.push('description','sources')
+      }
+      accessRules=passageRules(r,before,refs,scope,p,assessment,withholdPassages)
     }else{
       assert.deepEqual(value,{seal,sectorRevision,notice})
       assert(!before.some(rule=>rule.id===notice.id),'Use a new notice identity')
@@ -1476,12 +1494,12 @@ function independentAccess(graph,p,core,histories){
     patch=Object.fromEntries(Object.entries({name,description}).filter(([k,v])=>v!==r[k]))
     assert(Object.keys(patch).length,'No parking text change')
   }
-  for(const field of Object.keys(patch))if(Object.hasOwn(state.corrections,field)){
+  for(const field of [...Object.keys(patch),...protectedFields]){
+    assert(!r.sourceResolution?.unresolved.includes(field),'Unresolved access source field: '+field)
+    if(!Object.hasOwn(state.corrections,field))continue
     const rows=histories.get(r.id)?.filter(x=>x.field===field)
     assert(rows?.length&&rows.every(x=>x.head===r.revision&&x.machine===true),'Protected '+field+' history')
   }
-  for(const field of Object.keys(patch))
-    assert(!r.sourceResolution?.unresolved.includes(field),'Unresolved access source field')
   // Re-resolution of a legacy record can derive unrelated grouping, positions
   // or media. Validate the exact public delta and its correction together.
   const expected={...state,corrections:{...state.corrections,...patch},record:{...r,...patch,revision:r.revision+1}}
@@ -4392,6 +4410,18 @@ async function run(){
     const ancestors=async()=> (await query('SELECT id,revision,state FROM climbing.records WHERE id=ANY($1::text[]) ORDER BY id',
       [[...protectedIds]])).rows
     if(independent){
+      const decision=p.edits[0].value.withholdPassages
+      if(decision?.areaId){
+        // A newly pinned importer must never write through a pre-AREA owner.
+        // Verify the installed reader against the actual candidate in both
+        // rehearsal and publication, before persisting any changes.
+        const {projectPassages}=await import('../dist/climbing/access-text.js')
+        const r=changes.get(ids[0]).record
+        const reading=projectPassages(r.id,r.id,r.description,r.information.accessRules,sha)
+        const hidden=new Set(decision.paragraphs)
+        const current=r.description.split(/\r?\n[ \t\r\n]*\n/u).filter((_,i)=>!hidden.has(i)).join('\n\n')
+        assert.deepEqual(reading,{area:r.id,conflict:false,current},'AREA passage reader release missing or projection mismatch')
+      }
       for(const ref of histories.get('accessScope').dependencies)protectedIds.add(ref.id)
       assert.deepEqual(await store.normalizeAliases(client,changes.get(ids[0])),changes.get(ids[0]),'Alias drift')
     }
