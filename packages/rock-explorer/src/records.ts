@@ -109,6 +109,15 @@ type Facts = {
   matches?: number
   childFacts?: Record<string, ChildFacts>
   accessPlaces?: Array<{ id: string; kind: string; name: string }>
+  journey?: {
+    reviewed: boolean
+    scope: 'PARTIAL' | 'UNKNOWN' | 'COMPLETE'
+    start: 'GAP' | 'UNKNOWN' | 'PARKING' | 'TRAILHEAD'
+    end: 'GAP' | 'UNKNOWN' | 'DESTINATION'
+    status: 'WITHHELD' | 'OPEN' | 'CLOSED' | 'UNKNOWN'
+    blocked: boolean
+    navigation: boolean
+  }
   accessNotices?: Array<{ placeId: string; placeName: string; placeKind?: string; text: string; unverified?: boolean; rule?: Observation; guide?: string }>
   connectorRanges?: unknown[]
   protectionStyle?: string

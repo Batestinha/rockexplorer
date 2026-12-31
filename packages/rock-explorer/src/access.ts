@@ -19,9 +19,10 @@ export function fragment(record: AccessRecord) {
   const tags = record.spatial?.evidenceIds ?? []
   if (!tags.includes('rockingest:walk:v1')) return
   const targets = tags.filter(t => t.startsWith('toward:')).map(t => t.split(':')[1]!)
-  if (!targets.length && !tags.includes('scope:PARTIAL') && !tags.includes('scope:UNKNOWN')) return
+  const startGap = tags.includes('start:GAP'), endGap = tags.includes('end:GAP')
+  if (!targets.length && !startGap && !endGap && !tags.includes('scope:PARTIAL') && !tags.includes('scope:UNKNOWN')) return
   const status = tags.find(t => t.startsWith('access:'))?.slice(7)
-  return { targets, status, gap: tags.includes('end:GAP'), uncertainty: record.spatial?.horizontalUncertaintyMetres }
+  return { targets, status, startGap, endGap, uncertainty: record.spatial?.horizontalUncertaintyMetres }
 }
 export interface Place { id: string; kind: string; name: string }
 export interface Walk { record: AccessRecord; mode: ApproachMode; preferred: boolean; seconds: number | null; metres: number | null }

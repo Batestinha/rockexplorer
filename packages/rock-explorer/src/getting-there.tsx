@@ -12,12 +12,43 @@ import { useRead, ancestors, label, marked, type Item, type Observation, type Tr
 import { Mark, Name, Row } from './entries'
 import { fragment } from './access'
 
+function gapLabel(t: Translate, start: boolean, end: boolean) {
+  if (start && end) return t('Gaps at both ends','Faltam os troços inicial e final')
+  if (start) return t('Gap at the start','Falta o troço inicial')
+  if (end) return t('Gap before destination','Falta o troço final')
+  return t('Incomplete coverage','Cobertura incompleta')
+}
+
+// Older saved guides and the live owner both carry a generated status line.
+// Translate only that exact projection. Never rewrite a rule or guide prose.
+function journeyNotice(item: Item, text: string, t: Translate) {
+  const j = item.details.journey
+  if (item.kind !== 'APPROACH' || !j?.reviewed) return text
+  const prefix = [j.scope, j.start + ' → ' + j.end, j.status].join(' · ')
+  const suffix = j.blocked ? 'Directions withheld' : j.navigation ? '' :
+    text === prefix + ' · Disconnected or unavailable path' ? 'Disconnected or unavailable path' : 'Unverified for navigation'
+  if (text !== [prefix, suffix].filter(Boolean).join(' · ')) return text
+  const scope = j.scope === 'COMPLETE' ? t('Complete coverage','Cobertura completa') :
+    j.scope === 'UNKNOWN' ? t('Coverage unknown','Cobertura desconhecida') : t('Partial coverage','Cobertura parcial')
+  const start = j.start === 'PARKING' ? t('Car park','Estacionamento') :
+    j.start === 'TRAILHEAD' ? t('Trailhead','Início do trilho') : j.start === 'UNKNOWN' ? t('Start unknown','Início desconhecido') : null
+  const end = j.end === 'DESTINATION' ? t('Destination','Destino') :
+    j.end === 'UNKNOWN' ? t('End unknown','Fim desconhecido') : null
+  const access = j.status === 'CLOSED' ? t('Closed','Encerrado') : j.status === 'OPEN' ? t('Open','Aberto') :
+    j.status === 'UNKNOWN' ? t('Access unknown','Acesso desconhecido') : null
+  const warning = j.blocked || j.status === 'WITHHELD' ? t('Directions withheld','Indicações omitidas') :
+    suffix === 'Disconnected or unavailable path' ? t('Disconnected or unavailable path','Trilho descontínuo ou indisponível') :
+    !j.navigation ? t('Unverified for navigation','Não verificado para navegação') : null
+  return [scope, !start || !end ? gapLabel(t, !start, !end) : null,
+    [start, end].filter(Boolean).join(' → '), access, warning].filter(Boolean).join(' · ')
+}
+
 function GapNotice({record,t}:{record:AccessRecord;t:Translate}){
   const info=fragment(record)
   if(!info)return null
   const status=info.status==='WITHHELD'?t('Directions withheld','Indicações omitidas'):
     info.status==='CLOSED'?t('Closed','Encerrado'):info.status==='UNKNOWN'?t('Access unknown','Acesso desconhecido'):null
-  return <small>{[info.gap?t('Gap before destination','Falta o troço final'):t('Incomplete coverage','Cobertura incompleta'),
+  return <small>{[gapLabel(t,info.startGap,info.endGap),
     status, info.uncertainty!=null && t('Position uncertainty','Incerteza da posição')+' ±'+info.uncertainty+' m'
   ].filter(Boolean).join(' · ')}</small>
 }
@@ -202,7 +233,7 @@ export function Restrictions({ ctx, item, scope }: Scoped) {
     </div>}
     {!!(general.length||other.length)&&<Alert tone="warning" title={t('Restrictions','Restrições')} detail={<>
       {general.map(render)}
-      {other.map((notice, i) => <p key={i}>{notice.placeId !== item.id && <strong>{notice.placeName}: </strong>}{notice.text}{notice.unverified && <Mark t={t} />}</p>)}
+      {other.map((notice, i) => <p key={i}>{notice.placeId !== item.id && <strong>{notice.placeName}: </strong>}{notice.placeId === item.id && !notice.rule ? journeyNotice(item, notice.text, t) : notice.text}{notice.unverified && <Mark t={t} />}</p>)}
     </>} />}
     {!!withheld.length&&<Alert tone="warning" title={t('Navigation notice','Aviso de orientação')} detail={withheld.map(render)}/>}
   </>
