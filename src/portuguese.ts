@@ -1,5 +1,7 @@
 /** Common explorer language follows both consumers. */
 export const portuguese:Record<string,string>={
+  "Guide text · Reference only · Do not use for navigation":"Texto do guia · Apenas para consulta · Não usar para navegação",
+  "Reference only · Do not use for navigation":"Apenas para consulta · Não usar para navegação",
   "Gyms":"Ginásios",
   "Matches":"Resultados",
   "Country":"País",

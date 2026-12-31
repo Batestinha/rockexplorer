@@ -39,10 +39,10 @@ export type InformationSection='details'|'approach'|'sources'|'climbing'|'access
 type Source={sourceId:string;title?:string|undefined;url?:string|null|undefined};
 /** Render qualified statements where people need them; no inferred conditions
  * or ratings. The sources section additionally names their evidence origin. */
-export function ClimbingInformation({kind,characteristics,information,section,sources=[],characteristicAction,informationAction,computed,verification,approachElsewhere=false}:{
+export function ClimbingInformation({kind,characteristics,information,section,sources=[],characteristicAction,informationAction,computed,verification,referenceOnly=false,approachElsewhere=false}:{
  kind:string;characteristics?:unknown;information?:unknown;section:InformationSection;sources?:readonly Source[];
  /** With "details": the record shows how it is reached in its own approach section, so those statements stay there. */
- approachElsewhere?:boolean|undefined;
+ approachElsewhere?:boolean|undefined;referenceOnly?:boolean;
  characteristicAction?:((key:CharacteristicKey)=>ReactNode)|undefined;informationAction?:((key:RecordInformationField)=>ReactNode)|undefined;
  /** The keys the owner computed from the walk and the terrain (approachDerived(record).computed). Without it, every DERIVED
   * value is labelled computed. */
@@ -99,7 +99,10 @@ export function ClimbingInformation({kind,characteristics,information,section,so
    if(!entries.length)return null;
    return <section key={field} aria-label={t(headings[field])}><div className="rockexplorer-information-heading"><h5>{t(headings[field])}</h5><UnverifiedTag entry={fieldVerification({verification},'information',field)}/>{action}</div>
     {entries.length?<ul>{entries.map(entry=>{const label='kind' in entry&&entry.kind?kinds[entry.kind]:'component' in entry&&entry.component?kinds[entry.component]:undefined;
-     return <li key={entry.id}>{label?<strong>{t(label)}</strong>:null}<p>{entry.text}</p>
+     return <li key={entry.id}>{label?<strong>{t(label)}</strong>:null}{
+      referenceOnly&&field==='accessRules'&&entry.id==='rockingest:directions'
+        ?<details key={entry.text}><summary>{t('Guide text · Reference only · Do not use for navigation')}</summary><p>{entry.text}</p></details>
+        :<p>{entry.text}</p>}
       {'dateText' in entry&&entry.dateText?<small>{entry.dateText}</small>:'from' in entry&&entry.from?<small>{entry.from}{entry.until?` – ${entry.until}`:''}</small>:null}
       {'people' in entry&&entry.people?.length?<small>{entry.people.join(', ')}</small>:null}
       {qualifications(entry)}

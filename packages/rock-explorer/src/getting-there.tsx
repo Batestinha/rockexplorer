@@ -4,7 +4,7 @@ import { useState } from 'react'
 import { Alert, Button, Tag } from '@topomare/ui'
 import { ChevronRight } from 'lucide-react'
 import type { Context } from '@rock/contract'
-import { accessText } from '@topomare/rockexplorer/climbing/access-text'
+import { accessText, separateDescription } from '@topomare/rockexplorer/climbing/access-text'
 import { approachDerived } from '@topomare/rockexplorer/climbing/approach-display'
 import { shownPreferred } from '@topomare/rockexplorer/climbing/access-presentation'
 import { accessSections, approachMode, type ApproachMode, credibleSeconds, orderWalks, readableLegs, shownMetres, type AccessRecord, type AccessSection, type Leg, type Place, type Walk } from './access'
@@ -104,7 +104,7 @@ function WalkRow({ ctx, walk, blocked }: { ctx: Context; walk: Walk; blocked:boo
       <small className="rx-access-mode">{blocked ? reference(t) : modeLabel(t, walk.mode)}</small>
       <GapNotice record={walk.record} t={t}/>
       {!blocked && facts && <small>{walk.mode !== 'mapped' && t('Guide estimate · ','Estimativa do guia · ')}{facts}</small>}
-      {text.notices.map((notice, i) => <small key={i}><strong>{t('Restrictions','Restrições')}</strong>{notice}</small>)}
+      {!blocked && text.notices.map((notice, i) => <small key={i}><strong>{t('Restrictions','Restrições')}</strong>{notice}</small>)}
       {!blocked && summary && <small className="rx-clamp">{summary}</small>}
     </span>
     <ChevronRight className="rx-next" aria-hidden size={16} />
@@ -224,6 +224,24 @@ function ruleLabel(t:Translate,r:Observation){
     r.sourceDate || r.observedAt?.slice(0,10)].filter(Boolean).join(' · ')
 }
 
+type LegacyNotice = NonNullable<Item['details']['accessNotices']>[number]
+
+function GuideExcerpt({ctx,item,scope,notice}:Scoped & {notice:LegacyNotice}){
+  const {t}=ctx
+  // Shared parking has no single parent. Keep a linked sector's warning
+  // visible only after checking that sector and its own area independently.
+  const id=scope.shared&&!scope.blocked&&notice.placeKind==='SECTOR'&&
+    item.details.accessPlaces?.some(place=>place.id===notice.placeId)?notice.placeId:undefined
+  const check=useDestination(ctx,id)
+  const text=<>{notice.text}{notice.unverified&&<Mark t={t}/>}</>
+  if(id&&!check.loading&&!check.blocked)return <Alert tone="warning" title={t('Restrictions','Restrições')}
+    detail={<p><strong>{notice.placeName}: </strong>{text}</p>}/>
+  return <details className="rx-steps rx-excerpt">
+    <summary>{notice.placeName} · {t('Guide excerpt','Excerto do guia')} · {reference(t)}</summary>
+    <p className="rx-description">{text}</p>
+  </details>
+}
+
 export function Restrictions({ ctx, item, scope }: Scoped) {
   const { t } = ctx
   type Attribution={name:string;kind:string;guide?:string|undefined;unverified?:boolean|undefined}
@@ -249,16 +267,31 @@ export function Restrictions({ ctx, item, scope }: Scoped) {
         unverified:marked(place,'information','accessRules')})
     }
   }
+  const extracted=accessText(item.description).notices
   const notices:NonNullable<Item['details']['accessNotices']> = item.details.accessNotices ??
-    accessText(item.description).notices.map(text => ({ placeId:item.id,placeName:item.name,text,unverified:!!marked(item,'description') }))
+    extracted.map(text => ({ placeId:item.id,placeName:item.name,text,unverified:!!marked(item,'description') }))
+  // A legacy Access paragraph may appear twice, once in the original
+  // description and once in a notice extracted by the owner. Its presence
+  // in the latter list is not evidence that it is an authored rule.
+  const historical:typeof notices=[]
   const other=notices.filter(n=>{
     const place=scope.places.find(p=>p.id===n.placeId)
-    if(n.rule&&n.placeKind){
+    if(n.rule){
       // A loaded scope supersedes its snapshot, including removals and changed wording.
-      if(!place)add(n.rule,{name:n.placeName,kind:n.placeKind,guide:n.guide,unverified:n.unverified})
+      if(!place)add(n.rule,{name:n.placeName,kind:n.placeKind??'PLACE',guide:n.guide,unverified:n.unverified})
       return false
     }
-    return !place||!rules(place).some(rule=>rule.text===n.text)
+    if(place&&rules(place).some(rule=>rule.text===n.text))return false
+    if(scope.blocked||scope.shared){
+      // Keep local journey status and independent warnings. A stale or
+      // inherited excerpt can lack its source record on a partial save.
+      if(n.placeId===item.id&&extracted.includes(n.text))return false
+      if(n.placeId!==item.id||!['APPROACH','PARKING','PATH_SEGMENT'].includes(item.kind)){
+        historical.push(n)
+        return false
+      }
+    }
+    return true
   })
   // The guide identifies the catalogue record. It may predate the notice.
   const catalogue=(name:string)=>t('Catalogue reference','Referência do catálogo')+' · '+name
@@ -275,9 +308,11 @@ export function Restrictions({ ctx, item, scope }: Scoped) {
     </div>}
     {!!(general.length||other.length)&&<Alert tone="warning" title={t('Restrictions','Restrições')} detail={<>
       {general.map(render)}
-      {other.map((notice, i) => <p key={i}>{scope.blocked&&notice.placeId!==item.id&&<small>{reference(t)} · </small>}{notice.placeId !== item.id && <strong>{notice.placeName}: </strong>}{notice.placeId === item.id && !notice.rule ? journeyNotice(item, notice.text, t) : notice.text}{notice.unverified && <Mark t={t} />}</p>)}
+      {other.map((notice, i) => <p key={i}>{notice.placeId !== item.id && <strong>{notice.placeName}: </strong>}{notice.placeId === item.id && !notice.rule ? journeyNotice(item, notice.text, t) : notice.text}{notice.unverified && <Mark t={t} />}</p>)}
     </>} />}
     {!!withheld.length&&<Alert tone="warning" title={t('Navigation notice','Aviso de orientação')} detail={withheld.map(render)}/>}
+    {!scope.loading&&historical.map((notice,i)=><GuideExcerpt key={JSON.stringify([item.id,notice.placeId,notice.text,i])}
+      ctx={ctx} item={item} scope={scope} notice={notice}/>)}
   </>
 }
 
@@ -398,10 +433,16 @@ export function FromParking({ctx,item,scope}:Scoped){
 export function GuideDescription({ctx:{t},item,scope,description}:Scoped & {description:string}){
   if(scope.loading)return null
   const historical=scope.blocked||scope.shared
-  if(historical&&item.description)return <details key={item.id} className="rx-steps rx-reference">
-    <summary>{t('Guide text','Texto do guia')} · {reference(t)}</summary>
-    <p className="rx-description">{item.description}{marked(item,'description')&&<Mark t={t}/>}</p>
-  </details>
+  if(historical&&item.description){
+    const separate=separateDescription(item.description)
+    return <>
+      {separate&&<p className="rx-description">{separate}{marked(item,'description')&&<Mark t={t}/>}</p>}
+      <details key={item.id} className="rx-steps rx-reference">
+        <summary>{t('Guide text','Texto do guia')} · {reference(t)}</summary>
+        <p className="rx-description">{item.description}{marked(item,'description')&&<Mark t={t}/>}</p>
+      </details>
+    </>
+  }
   if(!description||item.kind==='APPROACH')return null
   return <p className="rx-description">{description}{marked(item,'description')&&<Mark t={t}/>}</p>
 }
