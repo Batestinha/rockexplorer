@@ -2,6 +2,8 @@ import type { Entry, Observation } from './records'
 
 /** A parking or approach as its owner sends it in a record's access list. */
 export interface AccessRecord extends Entry {
+  stage?: string
+  obsolete?: unknown
   information?: {accessRules?:Observation[]}
   spatial?: { evidenceIds?: string[]; horizontalUncertaintyMetres?: number | null }
   parkingId?: string | null
@@ -13,6 +15,19 @@ export interface AccessRecord extends Entry {
   segmentIds?: string[]
   approachTerminal?: { outcome: string } | null
   sourceAccess?: { minutes: number | null; metres: number | null }
+}
+// Saved views contain both owner records (stage) and Explorer entries (lifecycle).
+export function currentAccess(record: AccessRecord) {
+  return !record.obsolete && ![record.lifecycle, record.stage].some(stage => stage === 'ARCHIVED' || stage === 'BUSTED')
+}
+
+export function linkedParking(record: AccessRecord, entries: AccessRecord[]) {
+  if (!record.parkingId || !currentAccess(record)) return
+  return entries.find(e => e.kind === 'PARKING' && e.id === record.parkingId && currentAccess(e))
+}
+
+export function parkingWalks(entries: AccessRecord[], parkingId: string, sectorId: string) {
+  return entries.filter(e => e.kind === 'APPROACH' && currentAccess(e) && e.parkingId === parkingId && e.sectorId === sectorId)
 }
 // A target beyond a gap is never an arrival. Saved records carry the same
 // source evidence even when the owner cannot supply directions or a map.
@@ -53,7 +68,8 @@ function parkFirst(entries: AccessRecord[], measure: Measure, serves: (parking: 
 
 /** Access for one sector, or for every sector of a wider place. A shared parking appears under each sector it serves,
  * with only the walks to that sector. */
-export function accessSections(entries: AccessRecord[], places: Place[], split: boolean, measure: Measure): AccessSection[] {
+export function accessSections(records: AccessRecord[], places: Place[], split: boolean, measure: Measure, sectorId?: string): AccessSection[] {
+  const entries = records.filter(e => currentAccess(e) && (!sectorId || e.kind !== 'APPROACH' || e.sectorId === sectorId))
   if (!entries.length) return []
   if (!split) return [{ place: null, ...parkFirst(entries, measure, () => true) }]
   const names = new Map(places.map(place => [place.id, place]))
@@ -92,10 +108,36 @@ export function readableLegs(legs: Leg[], shortest = 25): Leg[] {
   return merged
 }
 
-export type ApproachMode = 'mapped' | 'partial' | 'written' | 'unmapped'
+type Journey = import('./records').Item['details']['journey']
+export type ApproachMode = 'mapped' | 'partial' | 'written' | 'unmapped' | 'unknown' | 'unverified'
+
+// A cached leg list cannot override newer or contradictory endpoint evidence.
+function evidence(record: AccessRecord) {
+  const tags = record.spatial?.evidenceIds ?? []
+  const value = (key: string) => {
+    const matches = tags.filter(tag => tag.startsWith(key + ':'))
+    return matches.length === 1 ? matches[0]!.slice(key.length + 1) : undefined
+  }
+  const reviewed = tags.includes('rockingest:walk:v1')
+  const open = value('access') === 'OPEN'
+  return {
+    reviewed, unknown: !open && (reviewed || tags.some(tag => tag.startsWith('access:'))),
+    verified: reviewed && open && value('basis') === 'field-verified',
+    complete: value('scope') === 'COMPLETE' && value('end') === 'DESTINATION' &&
+      value('start') === (record.parkingId ? 'PARKING' : 'TRAILHEAD')
+  }
+}
 /** Only the owner's assembled walk is navigable. A source line or a parking pin is insufficient. */
-export function approachMode(record: AccessRecord, walk?: { legs: Leg[] }): ApproachMode {
-  if (fragment(record)) return 'partial'
+export function approachMode(record: AccessRecord, walk?: { legs: Leg[] }, parking?: AccessRecord, journey?: Journey): ApproachMode {
+  if (fragment(record) || journey?.scope === 'PARTIAL') return 'partial'
+  const path = evidence(record), start = parking && evidence(parking)
+  if (path.unknown || start?.unknown || journey?.status === 'UNKNOWN') return 'unknown'
+  if (!currentAccess(record) || !record.sectorId) return 'unverified'
+  if (record.parkingId && (parking?.kind !== 'PARKING' || parking.id !== record.parkingId || !currentAccess(parking))) return 'unverified'
+  if (start?.reviewed && !start.verified) return 'unverified'
+  if (path.reviewed && (!path.complete || !path.verified || (record.parkingId && !start?.verified))) return 'unverified'
+  if (journey && (!journey.navigation || journey.blocked || journey.status !== 'OPEN' || journey.scope !== 'COMPLETE' ||
+      journey.end !== 'DESTINATION' || journey.start !== (record.parkingId ? 'PARKING' : 'TRAILHEAD'))) return 'unverified'
   if (!record.segmentIds?.length || !walk?.legs.length)
     return record.description?.trim() ? 'written' : 'unmapped'
   return record.approachTerminal?.outcome === 'UNREACHED' || record.approachTerminal?.outcome === 'STARTS_INSIDE' ||

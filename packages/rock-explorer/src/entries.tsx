@@ -15,12 +15,12 @@ export function Mark({ t }: { t: Translate }) {
   return <span className="rx-mark" title={hint}><HelpCircle size={15} role="img" aria-label={hint} /></span>
 }
 
-/** Most guides leave a walk unnamed. It is then called by where it leads, or where it starts. */
+/** A place can identify an unnamed approach even when its endpoints are unverified. */
 export function entryName(entry: Entry, t: Translate) {
   if (entry.kind === 'APPROACH' && !givenApproachName(entry.name)) {
     const { sectorName, parkingName } = 'details' in entry ? (entry as Item).details : entry as { sectorName?: string; parkingName?: string }
-    if (sectorName) return t('Approach to ','Aproximação a ') + sectorName
-    if (parkingName) return t('Approach from ','Aproximação desde ') + parkingName
+    if (sectorName) return t('Approach · ','Aproximação · ') + sectorName
+    if (parkingName) return t('Approach · Parking · ','Aproximação · Estacionamento · ') + parkingName
   }
   return pitchTitle(entry,('view' in entry ? (entry as Item).view?.record?.printedLabel : undefined) ?? entry.printedLabel) || label(t, entry.kind)
 }
