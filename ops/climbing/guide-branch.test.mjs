@@ -218,6 +218,8 @@ test('signed branch publication and separate first sector', {skip:!process.env.C
         climbs:draft.climbs.length,records:records.length}
     }
     const root=branch()
+    root.draft.climbs[0].bindOriginal=true
+    root.records.at(-1).contribution.claimIds.push(original)
     for(const change of [
       x=>x.records[0].contribution.fields.sources[0].sourceId=uid(),
       x=>x.draft.places[1].sha256=sha('other'),
@@ -324,6 +326,89 @@ test('signed branch publication and separate first sector', {skip:!process.env.C
     await publish(mixed)
     checkMixed(await store.explorer(['PUBLIC']),mixed)
     await publish(root)
+    {
+      const places=root.draft.places.map(({id,name,parent,kind})=>({id,name,parent,kind,rev:1}))
+      const base=root.draft.climbs[0]
+      const alternate=branch(places)
+      delete alternate.draft.branch
+      alternate.draft.places.push({kind:'ROUTE',name:base.name,id:base.id,parent:base.rock,rev:1})
+      const [x]=alternate.draft.climbs,[input]=alternate.records
+      x.label='A.2'
+      x.variant={base:{id:base.id,revision:1,subjectId:base.id},parent:{id:base.rock,revision:1},
+        subjectId:x.id,sourceId,original,capture:null,faceEvidence:sha('same face'),status:'PROJECT'}
+      input.contribution.claimIds.push(original)
+      Object.assign(input.contribution.fields,{printedLabel:x.label,
+        route:{schemaVersion:1,pitchIds:[],pitchSequenceComplete:false,statedPitchCount:null,
+          variantOfId:base.id,variantStatus:'PROJECT',belays:[],startDirections:'',startSegmentIds:[],descents:[]},
+        information:{schemaVersion:1,gradeReadings:[{kind:'TABLE',id:'table',text:'7?',sourceId,evidenceIds:[x.evidence]}]}})
+      const prior=await snapshot()
+      for(const mutate of [v=>v.base.revision++,v=>v.base.subjectId=uid(),v=>v.status='UNKNOWN',v=>v.original=sha('other')]){
+        const bad=structuredClone(alternate)
+        mutate(bad.draft.climbs[0].variant)
+        bind(bad)
+        await assert.rejects(run('rehearse-machine'))
+        assert.deepEqual(await snapshot(),prior)
+      }
+      bind(alternate)
+      assert.equal((await run('rehearse-machine')).committed,false)
+      assert.deepEqual(await snapshot(),prior)
+      assert.equal((await run('publish-machine')).count,1)
+      const now=await snapshot()
+      assert.deepEqual(now.filter(row=>row.state.record.id!==x.id),prior)
+      const item=(await new ClimbingStore(db).explorer(['PUBLIC'])).item(x.id)
+      assert.equal(item.details.variantBase.id,base.id)
+      assert.equal(item.details.gradeValue,null)
+      assert.equal(item.details.printedLabel,x.label)
+      assert.equal((await run('publish-machine')).replayed,true)
+      const signedId=grant.id
+      const conflict=structuredClone(alternate)
+      conflict.draft.climbs[0].variant.faceEvidence=sha('changed')
+      bind(conflict)
+      grant.id=signedId
+      await assert.rejects(run('publish-machine'),/Conflicting variant replay/)
+      assert.deepEqual(await snapshot(),now)
+      console.log('PASS signed project variant on existing base and unchanged face')
+
+      // Older named web routes can predate printed marks and have a source
+      // subject distinct from the owner UUID. Leave that claim untouched.
+      const capture='https://example.test/fixture',subjectId=uid(),sector=places[2]
+      const old=branch(places).records[0],fields=old.contribution.fields
+      delete fields.printedLabel
+      Object.assign(fields,{name:'Main web',parentId:sector.id})
+      Object.assign(fields.climb,{ownership:'SECTOR',rockId:null})
+      Object.assign(fields.sources[0],{kind:'web',url:capture,subjectId})
+      const client=await db.connect()
+      try{
+        await client.query('BEGIN')
+        await store.projectSources(client,{id:'service:rockingest',decisionId:uid()},uid(),[old])
+        await client.query('COMMIT')
+      }catch(error){await client.query('ROLLBACK');throw error}finally{client.release()}
+      const web=structuredClone(alternate)
+      const w=web.draft.climbs[0],row=web.records[0],f=row.contribution.fields
+      const id=uid(),evidence=sha(id)
+      web.draft.places=places.slice(0,3).concat({id:old.id,parent:sector.id,name:fields.name,rev:1,kind:'ROUTE'})
+      web.draft.idempotencyKey=uid()
+      Object.assign(w,{id,evidence,sourceKey:evidence,key:'source/fixture/'+evidence,name:'Alternate web',
+        rock:null,url:capture,page:'web-1'})
+      Object.assign(w.variant,{base:{id:old.id,revision:1,subjectId},subjectId:id,capture,parent:{id:sector.id,revision:1}})
+      row.id=id
+      row.contribution.key='guide_index:'+id
+      row.contribution.claimIds=[evidence,original]
+      Object.assign(f,{name:w.name,parentId:sector.id})
+      Object.assign(f.climb,{ownership:'SECTOR',rockId:null})
+      Object.assign(f.sources[0],{kind:'web',url:capture,subjectId:id})
+      f.information.gradeReadings[0].evidenceIds=[evidence]
+      f.route.variantOfId=old.id
+      const unlinked=await snapshot()
+      bind(web)
+      assert.equal((await run('rehearse-machine')).committed,false)
+      assert.deepEqual(await snapshot(),unlinked)
+      assert.equal((await run('publish-machine')).count,1)
+      assert.deepEqual((await snapshot()).filter(r=>r.state.record.id!==id),unlinked)
+      const journal=(await db.query('SELECT request FROM climbing.mutations WHERE mutation_id=$1',[web.draft.idempotencyKey])).rows[0]
+      assert.deepEqual(journal.request.variants[id],w.variant)
+      console.log('PASS signed alternate on unmarked web route, distinct subject and retained evidence')
+    }
     const ordinary=mixedFormation(root.draft.places.slice(0,3).map(({id,kind,name,parent})=>({id,kind,name,parent,rev:1})))
     delete ordinary.records.at(-2).contribution.fields.information.classifications
     bind(ordinary)

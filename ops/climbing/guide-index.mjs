@@ -8,7 +8,7 @@ import {ClimbingStore} from './services/climbing-api/dist/store.js'
 import {PlatformSourceApproval} from './services/climbing-api/dist/source-authorization.js'
 import {ClimbingRecordSchema,assertClimbingGraph} from './dist/climbing/model.js'
 import {ContributionSchema,resolveClimbingGrade,newSourceRecord,assertNoPendingSourceAssessment,
-  RecordStateSchema,resolveRecordState,canonicalValue} from './dist/climbing/record-state.js'
+  RecordStateSchema,resolveRecordState,canonicalValue,GuideVariantSchema,checkGuideVariant} from './dist/climbing/record-state.js'
 import {z} from 'zod'
 const sha=value=>createHash("sha256").update(value).digest("hex")
 const bytes=read('/packet/draft.json'), raw=read('/packet/records.json')
@@ -59,6 +59,7 @@ if(branch){
     else assert(!p.rev&&['CLIFF','BOULDER'].includes(p.kind)&&freshSector(parent))
   }
 }
+const variants=new Map()
 const pitchOwners=new Map()
 function checkProjection(record,fields){
   const projected=resolveClimbingGrade(fields)
@@ -111,6 +112,23 @@ for (const input of inputs){
   const roped=listings&&['ROUTE','PITCH'].includes(f.kind)
   const problem=listings&&f.kind==='PROBLEM'
   const pitch=roped&&f.kind==='PITCH'
+  if(Object.hasOwn(ref,'variant')){
+    assert(roped&&!pitch&&f.route,'Variant requires an explicit route structure')
+    const v=GuideVariantSchema.parse(ref.variant)
+    const base=expected.get(v.base.id),parent=expected.get(v.parent.id)
+    assert(base?.kind==='ROUTE'&&base.id!==id&&v.base.revision===(base.rev??0)&&
+      parent&&parent.id===f.parentId&&v.parent.revision===(parent.rev??0)&&
+      (base.rev?base.parent===parent.id:base.sha256===ref.sha256&&!base.variant&&
+        fieldsById.get(base.id)?.parentId===parent.id),'Wrong variant base, original or parent revision')
+    assert(v.subjectId===id&&v.sourceId===f.sources[0].sourceId&&v.original===ref.sha256&&
+      (ref.url??null)===v.capture&&v.base.subjectId!==id&&ref.evidence!==v.faceEvidence&&
+      f.sources[0].subjectId===id,'Unbound variant source')
+    if(v.status==='PROJECT')assert(f.grade===null&&f.information?.gradeReadings?.length,
+      'A project variant needs verbatim source readings and no grade')
+    assert(ref.evidence!==ref.sha256&&ref.label?.trim(),'Bind the alternate mark to independent evidence')
+    if(base.rev)parents.add(base.id)
+    variants.set(id,v)
+  }
   if(roped||problem){
     if(f.description||f.information?.history?.length||f.information?.equipment?.length||
       problem&&f.information?.classifications?.length){
@@ -147,7 +165,7 @@ for (const input of inputs){
     }else if(f.route){
       const {pitchIds,pitchSequenceComplete,statedPitchCount}=f.route
       assert.deepEqual(f.route,{schemaVersion:1,pitchIds,pitchSequenceComplete,statedPitchCount,
-        variantOfId:null,belays:[],startDirections:'',startSegmentIds:[],descents:[]})
+        variantOfId:ref.variant?.base.id??null,...(ref.variant?{variantStatus:ref.variant.status}:{}),belays:[],startDirections:'',startSegmentIds:[],descents:[]})
       assert(!pitchSequenceComplete||pitchIds.length||statedPitchCount===1,'Missing pitch sequence')
       assert(statedPitchCount===null||pitchIds.length<=statedPitchCount)
       for(const child of pitchIds){
@@ -197,7 +215,7 @@ for (const input of inputs){
   }else if(listings){
     assert(ref.key==='source/'+ref.edition+'/'+ref.sourceKey)
     assert(/^[a-z0-9-]+$/.test(ref.edition)&&Number.isSafeInteger(ref.sheet)&&ref.sheet>0)
-    assert(ref.url ? ref.edition==='cabo-da-roca'&&/^web-\d+$/.test(ref.page) :
+    assert(ref.url ? (variants.has(id)||ref.edition==='cabo-da-roca')&&/^web-\d+$/.test(ref.page) :
       ref.page.startsWith(ref.sha256.slice(0,16)+'-')&&/^[a-f0-9]{64}$/.test(ref.sourceKey))
     assert.equal(f.printedLabel,ref.label)
     if(branch||pitch||ref.kind==='ROUTE')assert(typeof ref.label==='string'&&!/[\p{Cc}]/u.test(ref.label)&&ref.label.trim()&&ref.label===ref.label.trim())
@@ -226,7 +244,10 @@ for (const input of inputs){
   }
   for(const s of f.sources){
     uuid.parse(s.sourceId)
-    if(s.url)assert(/^https:\/\/(www\.)?cabodaroca\.pt\//.test(s.url))
+    if(s.url&&variants.has(id)){
+      const site=new URL(s.url)
+      assert(site.protocol==='https:'&&!site.username&&!site.password&&!site.hash&&s.url===ref.variant.capture)
+    }else if(s.url)assert(/^https:\/\/(www\.)?cabodaroca\.pt\//.test(s.url))
   }
   assert(!f.media.length&&!f.line&&!f.establishment.length&&(place||problem||roped||!f.description)&&!f.characteristics.length)
   assert(!f.spatial.measurement)
@@ -239,7 +260,8 @@ for (const input of inputs){
     assert((pitch||['PROBLEM','ROUTE'].includes(f.kind))&&!keys.has(ref.key))
     keys.add(ref.key)
     assert.equal(f.parentId,ref.rock??ref.sector)
-    assert.deepEqual(c.claimIds,[hex.parse(ref.evidence)])
+    const bindOriginal=variants.has(id)||listings&&f.kind==='ROUTE'&&ref.bindOriginal===true
+    assert.deepEqual(c.claimIds,[hex.parse(ref.evidence),...(bindOriginal?[hex.parse(ref.sha256)]:[])])
     hex.parse(ref.sha256)
     assert(roped||problem||ref.grade!==null)
     assert.deepEqual(f.grade,sourceGrade(ref))
@@ -287,6 +309,7 @@ for(const x of existing){
 }
 for(const place of plan.places)assert(parents.has(place.id)&&(!!place.rev!==ids.has(place.id)))
 // The store projects each chunk as a complete graph. Never split a pitch group.
+if(variants.size)assert(inputs.length<=4800&&variants.size<=128,'Keep the bounded variant graph together')
 if(pitchOwners.size)assert(inputs.length<=4800,'Keep pitch groups in a single projection')
 console.log(JSON.stringify({validated:ids.size,climbs:keys.size,referenced:expected.size-ids.size,sha256:hash}))
 // The operator mounts a Platform verification socket and pinned public key separately
@@ -327,7 +350,7 @@ async function machineGrant(){
   return {id:'service:rockingest',decisionId:id}
 }
 const action=process.env.GUIDE_ACTION
-if(branch)assert(['validate','verify-machine','publish-machine','rehearse-machine'].includes(action))
+if(branch||variants.size)assert(['validate','verify-machine','publish-machine','rehearse-machine'].includes(action))
 assert(['validate','rehearse','publish','verify-machine','publish-machine','rehearse-machine'].includes(action))
 if(action==='validate')process.exit(0)
 if(action==='verify-machine'){await machineGrant();console.log('Platform grant verified');process.exit(0)}
@@ -373,9 +396,9 @@ try{
    assert.equal(prior.rows.length,ids.size)
    assert.equal(new Set(prior.rows.map(r=>r.record_id)).size,ids.size)
    for(const row of prior.rows)assert(ids.has(row.record_id)&&row.decision_id===actor.decisionId&&row.actor===actor.id)
-   if(branch){
+   if(branch||variants.size){
      const journal=await db.query('SELECT request_sha256 FROM climbing.mutations WHERE actor=$1 AND mutation_id=$2',[actor.id,mutation])
-     assert.equal(journal.rows[0]?.request_sha256,hash,'Conflicting branch replay')
+     assert.equal(journal.rows[0]?.request_sha256,hash,branch?'Conflicting branch replay':'Conflicting variant replay')
    }
    console.log(JSON.stringify({replayed:true,mutation,count:prior.rows.length}))
    await db.query("ROLLBACK")
@@ -400,6 +423,23 @@ try{
        for(const x of plan.climbs.filter(x=>x.kind==='PITCH'&&x.routeId===r.id)){
          assert(r.climb?.sectorId===x.sector&&r.parentId===(x.rock??x.sector),'Pitch outside route')
          assert(r.sources.some(s=>s.guide===x.book&&s.sourceId===fieldsById.get(x.id).sources[0].sourceId),'Wrong route source')
+       }
+     }
+   }
+   if(variants.size){
+     const graph=new Map(snap.states)
+     for(const {id,contribution} of inputs)graph.set(id,newSourceRecord(id,contribution))
+     for(const [id,v] of variants){
+       const x=expected.get(id)
+       checkGuideVariant(graph,id,v,x.book,x.sha256,x.evidence,ids)
+       for(const {record:r,contributions} of snap.states.values())if(r.kind==='ROUTE'){
+         const same=s=>s.sourceId===v.sourceId&&s.subjectId===v.subjectId
+         assert(!r.sources.some(same)&&!contributions.some(c=>c.fields.sources.some(same)),
+           'Existing source subject. Inspect the retained identity before amending or restoring')
+         if(r.stage==='ARCHIVED'&&r.parentId===v.parent.id&&r.printedLabel&&
+            slot(r.parentId,r.printedLabel)===slot(v.parent.id,x.label))
+           assert(!contributions.some(c=>c.fields.sources.some(s=>s.sourceId===v.sourceId)),
+             'Archived mark on this face. Inspect the retained identity before restoration')
        }
      }
    }
@@ -479,7 +519,7 @@ try{
      assert.deepEqual([...changes.keys()].sort(),[...ids].sort(),'Unexpected dependent changes')
      const request={contract:'rockingest.guide-branch.v1',original:plan.branch.original,
        grant:{id:actor.decisionId,manifest:hash,recordsHash:sha(raw),importer:sha(read(new URL(import.meta.url)))},
-       positions:Object.fromEntries(positions)}
+       positions:Object.fromEntries(positions),...(variants.size?{variants:Object.fromEntries(variants)}:{})}
      await db.query('INSERT INTO climbing.mutations(actor,mutation_id,request_sha256,request,response) VALUES($1,$2,$3,$4,$5)',
        [actor.id,mutation,hash,request,{complete:true,records:[...ids]}])
      const rows=await db.query(`SELECT c.record_id,c.state FROM climbing.changes c
@@ -490,6 +530,12 @@ try{
    }else for(let pos=0;pos<inputs.length;pos+=4800){
      await store.projectSources(db,actor,mutation,inputs.slice(pos,pos+4800),pos?undefined:snap)
      console.log('projected',Math.min(pos+4800,inputs.length))
+   }
+   if(!branch&&variants.size){
+     const request={contract:'rockingest.guide-variants.v1',variants:Object.fromEntries(variants),
+       grant:{id:actor.decisionId,manifest:hash,recordsHash:sha(raw),importer:sha(read(new URL(import.meta.url)))}}
+     await db.query('INSERT INTO climbing.mutations(actor,mutation_id,request_sha256,request,response) VALUES($1,$2,$3,$4,$5)',
+       [actor.id,mutation,hash,request,{complete:true,records:[...ids]}])
    }
    await db.query('SET CONSTRAINTS ALL IMMEDIATE')
    const result=await db.query('SELECT record_id,revision,state->\'record\' AS record FROM climbing.changes WHERE mutation_id=$1',[mutation])
@@ -515,6 +561,18 @@ try{
      }
    }
    assert.deepEqual(await verify(),actor)
+   if(variants.size){
+     const rows=await db.query(`SELECT r.id,r.state,c.state AS event FROM climbing.records r
+       JOIN climbing.changes c ON c.record_id=r.id AND c.revision=r.revision
+       WHERE c.mutation_id=$1 AND c.actor=$2 AND c.decision_id=$3 AND r.id=ANY($4::text[])`,
+       [mutation,actor.id,actor.decisionId,[...variants.keys()]])
+     assert.equal(rows.rowCount,variants.size)
+     for(const {id,state,event} of rows.rows){
+       assert.deepEqual(event,state,'Variant journal drift')
+       assert.deepEqual(state.record,newSourceRecord(id,inputs.find(x=>x.id===id).contribution).record,
+         'Unexpected variant readback')
+     }
+   }
    await db.query(commit?'COMMIT':'ROLLBACK')
    console.log(JSON.stringify({committed:commit,mutation,hash,count:result.rowCount}))
  }

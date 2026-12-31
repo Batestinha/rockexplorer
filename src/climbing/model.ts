@@ -452,8 +452,10 @@ export function assertClimbingGraph(records:readonly ClimbingRecord[]):void{
         if(!owner||owner.parentId!==record.parentId)throw Error('Shared pitches belong to routes on the same cliff or sector');
         if(pitch.stage==='ARCHIVED')throw Error('An active route cannot retain an archived pitch');
       }
+      if(record.route.variantStatus&&!record.route.variantOfId)throw Error('A variant status requires a base route');
       if(record.route.variantOfId){const main=requireKind(record.route.variantOfId,['ROUTE'],record,'route.variantOfId');
-        if(main.id===record.id||main.parentId!==record.parentId||main.route?.variantOfId)throw Error('A route variant names a main route on the same cliff or sector');}
+        if((record.route.variantStatus&&main.stage==='ARCHIVED')||main.id===record.id||main.parentId!==record.parentId||main.route?.variantOfId)
+          throw Error('A route variant names a main route on the same cliff or sector');}
       for(const id of routePathReferences(record.route))requireKind(id,['PATH_SEGMENT'],record,'route access');
     }
     if(record.pitch){

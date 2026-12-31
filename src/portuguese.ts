@@ -319,6 +319,8 @@ export const portuguese:Record<string,string>={
  "Equipment observations":"Observações do equipamento",
  "Add observation":"Adicionar observação",
  "Route details":"Detalhes da via",
+ "Project":"Projeto","Established route":"Via estabelecida","Status unknown":"Estado desconhecido",
+ "Main route":"Via principal","Route variant":"Variante da via",
  "Cliff details":"Detalhes da falésia",
  "Cliff notes":"Notas da falésia",
  "Route start":"Início da via",

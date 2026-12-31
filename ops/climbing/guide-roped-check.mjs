@@ -440,6 +440,27 @@ function request(jobs,ctx=context){
   return packet(Buffer.from(encode(p)))
 }
 const run=(jobs=work,ctx=context,audit=histories)=>revise(graph,request(jobs,ctx),core,audit)
+{
+  const capture='https://example.test/formation'
+  const prior=structuredClone(source)
+  Object.assign(prior.fields.sources[0],{kind:'web',url:capture,subjectId:cliff,sourceId,guide:book})
+  const wall=core.newSourceRecord(cliff,prior)
+  const withdrawn=core.contribute(wall,{...prior,revision:2,withdrawn:true})
+  graph.set(cliff,withdrawn)
+  const proof=new Map([[cliff,history(wall,withdrawn)]])
+  const choice={...restore,webOrigin:{capture,subjectId:cliff}}
+  const project=v=>run([[cliff,v]],context,proof).get(cliff)
+  const original=project(choice)
+  assert.deepEqual(original.record.sources,prior.fields.sources)
+  assert.equal(original.record.id,cliff)
+  assert.deepEqual(original.contributions[0],withdrawn.contributions[0])
+  assert.throws(()=>project({...choice,webOrigin:{capture,subjectId:randomUUID()}}))
+  assert.throws(()=>project({...choice,webOrigin:{capture:capture+'/other',subjectId:cliff}}))
+  proof.get(cliff)[0].stage='SCOUTED'
+  assert.throws(()=>project(choice))
+  graph.set(cliff,archived)
+  console.log('PASS exact original web parent, withdrawn history, wrong capture and stage')
+}
 const fixed=run([...moves,[cliff,restore]])
 assert.equal(fixed.get(id).record.revision,3)
 assert.equal(fixed.get(id).record.description,'Kept')

@@ -142,7 +142,12 @@ type Facts = {
     aidGrade?: string
     equipmentObservations?: Array<{ observedAt: string; note: string }>
   }
+  variantBase?: Entry
+  routeVariants?: Entry[]
+  printedLabel?: string
   route?: {
+    variantOfId?: string | null
+    variantStatus?: 'PROJECT' | 'UNKNOWN' | 'ESTABLISHED'
     pitchIds: string[]
     statedPitchCount?: number | null
     pitchSequenceComplete?: boolean

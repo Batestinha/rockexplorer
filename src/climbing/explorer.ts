@@ -182,6 +182,7 @@ function listDetails(details:Record<string,unknown>){
 export class ClimbingExplorerIndex{
   readonly records:ReadonlyMap<string,ClimbingRecord>;
   private readonly entries:Map<string,ClimbingExplorerEntry>;
+  private readonly variants=new Map<string,string[]>();
   private readonly children=new Map<string,string[]>();
   /** recordUnlocated answers for this graph, shared by every view built from it. */
   private readonly unlocatedMemo=new Map<string,boolean>();
@@ -216,6 +217,11 @@ export class ClimbingExplorerIndex{
     if(originalPhotos?.size)publicationIndex(this.records,originalPhotos);
     for(const {record} of entries){
       ClimbingRecordSchema.parse(record);
+      const base=record.route?.variantOfId;
+      if(base&&record.stage!=='ARCHIVED'&&!this.history(record.id)&&this.resolve(record.id)===record.id){
+        const ids=this.variants.get(base)??[];
+        ids.push(record.id);this.variants.set(base,ids);
+      }
       if(record.parentId){if(!this.records.has(record.parentId))throw Error('Explorer graph is not closed');
         const children=this.children.get(record.parentId)??[];children.push(record.id);this.children.set(record.parentId,children);}
       for(const host of [record.climb?.rockId,record.climb?.routeId])if(host&&host!==record.parentId){
@@ -516,6 +522,15 @@ export class ClimbingExplorerIndex{
     const summary=r.kind==='ROUTE'?routeSummary(r,id=>this.records.get(id)):null,grade=summary?.grade??r.grade;
     const history=this.history(id);
     const children=this.children.get(id)??[];
+    const link=(key:string)=>{
+      const peer=this.records.get(key);
+      if(!peer||peer.kind!=='ROUTE'||peer.parentId!==r.parentId||peer.stage==='ARCHIVED'||
+        this.history(key)||this.resolve(key)!==key)return [];
+      return [{id:key,kind:peer.kind,name:pathLabel(peer).name,
+        ...(peer.printedLabel&&!fieldVerification(peer,'printedLabel')?{printedLabel:peer.printedLabel}:{})}];
+    };
+    const variantBase=r.route?.variantOfId?link(r.route.variantOfId)[0]:undefined;
+    const variants=(this.variants.get(id)??[]).flatMap(link);
     const historicalRoutes=children.flatMap(key=>{
       const child=this.records.get(key);
       return child?.kind==='ROUTE'&&child.stage!=='ARCHIVED'&&this.resolve(key)===key&&this.history(key)?
@@ -525,6 +540,8 @@ export class ClimbingExplorerIndex{
     const direct=children.filter(key=>!this.history(key)||history&&r.kind==='ROUTE'),details:Record<string,unknown>={...(r.searchArea?{searchArea:r.searchArea}:{}),
       disciplineMix:this.disciplineMix(r.id),
       ...(history?{routeHistory:{status:history.status,reason:history.reason,guide:history.guide}}:{}),
+      ...(variantBase?{variantBase}:{}),...(!history&&variants.length?{routeVariants:variants}:{}),
+      ...(r.kind==='ROUTE'&&r.printedLabel?{printedLabel:r.printedLabel}:{}),
       ...(historicalRoutes.length?{historicalRoutes}:{}),
       ...(this.parkingBounds.has(r.id)?{parkingBounds:this.parkingBounds.get(r.id)}:{}),
       ...(this.openingBeyondOutline(r)?{openingBounds:this.openingBounds.get(r.id)}:{}),
@@ -714,7 +731,7 @@ export class ClimbingExplorerIndex{
     const pending=[...selected];
     for(let i=0;i<pending.length;i++){
       const record=this.records.get(pending[i]!);if(!record)continue;
-      for(const id of [...ropedReferences(record),...characteristicReferences(record),...this.item(record.id)?.path.map(p=>p.id)??[]])if(this.records.has(id)&&!selected.has(id)){
+      for(const id of [...ropedReferences(record),...this.variants.get(record.id)??[],...characteristicReferences(record),...this.item(record.id)?.path.map(p=>p.id)??[]])if(this.records.has(id)&&!selected.has(id)){
         selected.add(id);pending.push(id);
         if(selected.size>maximum*2)throw new ClimbingExplorerBoundError('Route closure exceeds snapshot bound');
       }

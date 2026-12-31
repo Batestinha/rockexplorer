@@ -219,7 +219,14 @@ export function gradeBinding(graph,id,revision,sourceId,original,row){
     // Only a prior signed decision on this very delivery can extend the claim.
     const stable=({grade,information,...fields})=>{
       const {schemaVersion,gradeReadings,...rest}=information??{}
-      if(route)delete fields.printedLabel
+      if(route){
+        delete fields.printedLabel
+        // The signed amendment proof above covers the entire current claim.
+        // Match all structural fields outside the two variant decisions too.
+        const {variantOfId,variantStatus,...structure}=fields.route??{}
+        fields.route={schemaVersion:1,pitchIds:[],pitchSequenceComplete:false,statedPitchCount:null,
+          belays:[],startDirections:'',startSegmentIds:[],descents:[],...structure}
+      }
       return digestValue([fields,rest])
     }
     assert(row.amended===true&&claim.revision>x.revision&&stable(x.fields)===stable(claim.fields)&&
@@ -272,20 +279,30 @@ function climbFacts(graph,p,a,item,core,histories){
   const {value,assessment}=item
   assert.deepEqual(item,{field:item.field,value,assessment,finding:a.finding})
   assert(hex(assessment)&&a.finding===sha(JSON.stringify(sorted([assessment,value]))),'Wrong assessment digest')
+  const linking=Object.hasOwn(value,'variant')
+  if(linking){
+    assert(!problem&&r.kind==='ROUTE'&&a.decision==='correct'&&p.edits.length===1&&
+      value.variant?.sourceId===p.sourceId&&value.previousBase===(r.route?.variantOfId??null),
+      'Use one correct action with previousBase and an exact source-bound variant')
+  }
   const allowed=problem?['grade','gradeReadings','legacy']:legacy?
     ['grade','gradeReadings','legacy','printedLabel','witnesses']:['grade','roped','gradeReadings','classifications','sequence']
+  if(linking){
+    assert(!Object.hasOwn(value,'sequence'),'Amend pitch membership separately from a route link')
+    allowed.push('variant','previousBase','printedLabel')
+  }
   assert(value&&Object.keys(value).every(k=>allowed.includes(k)),'Unsupported climb field')
   if(problem)assert(value.gradeReadings?.length,'Cite at least one problem grade reading')
   if(Object.hasOwn(value,'grade')||Object.hasOwn(value,'gradeReadings')){
     assert(!['grade','information','sources'].some(k=>Object.hasOwn(state.corrections,k)),'Protected grade, information or source')
   }
   const f=claim.fields,patch={}
-  if(legacy&&!problem){
+  if((legacy||linking)&&!problem){
     const label=Object.hasOwn(value,'printedLabel')
-    assert(label||value.gradeReadings?.length,'Supply a printed mark or source observations')
+    assert(linking||label||value.gradeReadings?.length,'Supply a printed mark or source observations')
     assert(!Object.hasOwn(value,'grade')||value.gradeReadings?.length,'Baseline changes require readings')
     if(label){
-      const mark=value.printedLabel,labels=histories.get(r.id).labels
+      const mark=value.printedLabel,labels=legacy?histories.get(r.id).labels:[]
       assert(r.printedLabel==null&&f.printedLabel==null&&!Object.hasOwn(state.corrections,'printedLabel')&&
         !r.verification?.unverified.some(m=>m.field==='printedLabel'),'Existing or protected printed mark')
       assert(typeof mark==='string'&&mark.trim()===mark&&mark.length>0&&mark.length<=24&&
@@ -296,8 +313,8 @@ function climbFacts(graph,p,a,item,core,histories){
           normalize(e.value.printedLabel)===normalize(mark)),'Conflicting printed mark')
       patch.printedLabel=mark
     }
-    if(value.legacy.capture){
-      const keys=[...(label?['printedLabel']:[]),...(value.gradeReadings??[]).map(row=>'reading:'+row.id)]
+    if(value.legacy?.capture){
+      const keys=[...(linking?['variant']:[]),...(label?['printedLabel']:[]),...(value.gradeReadings??[]).map(row=>'reading:'+row.id)]
       assert(Array.isArray(value.witnesses)&&value.witnesses.length===keys.length,'One archive locator per decision')
       for(const [i,w] of value.witnesses.entries()){
         assert.deepEqual(w,{key:keys[i],path:w.path,sha256:w.sha256})
@@ -344,13 +361,24 @@ function climbFacts(graph,p,a,item,core,histories){
     patch.route={schemaVersion:1,variantOfId:null,belays:[],startDirections:'',startSegmentIds:[],descents:[],
       ...f.route,pitchIds,pitchSequenceComplete,statedPitchCount}
   }
+  if(linking){
+    const v=core.GuideVariantSchema.parse(value.variant)
+    patch.route={schemaVersion:1,pitchIds:[],pitchSequenceComplete:false,statedPitchCount:null,belays:[],
+      startDirections:'',startSegmentIds:[],descents:[],...f.route,...patch.route,
+      variantOfId:v.base.id,variantStatus:v.status}
+    if(v.status==='PROJECT')assert(value.grade===null&&value.gradeReadings?.length,
+      'A project variant needs verbatim readings and a null baseline')
+  }
   for(const key of Object.keys(patch)){
     assert(!Object.hasOwn(state.corrections,key),'Protected correction on '+key)
     assert(a.decision==='correct'||f[key]==null,'Use correct for an existing '+key)
   }
   const fields={...f,...patch}
+  if(fields.route?.variantStatus==='PROJECT')assert(fields.grade===null&&fields.information?.gradeReadings?.length,
+    'Revise the project decision explicitly before assigning a baseline')
   assert.notDeepEqual(fields,f,'No changed climb facts')
   const extra=legacy?[item.value.legacy.delivery,assessment]:[assessment]
+  if(linking)extra.push(value.variant.faceEvidence)
   const revised={...claim,fields,revision:claim.revision+1,claimIds:[...new Set([...claim.claimIds,...extra])]}
   // Rebind only an already current owner placement. Grade edits cannot
   // invalidate it, revive stale derivations or move a climb.
@@ -371,6 +399,9 @@ function climbFacts(graph,p,a,item,core,histories){
     else delete expected.gradeConversion
   }
   assert.deepEqual(next.record,expected,'Unexpected change outside requested facts')
+  if(linking){
+    core.checkGuideVariant(new Map(graph).set(r.id,next),r.id,value.variant,p.guide,p.original,assessment)
+  }
   return next
 }
 
@@ -619,6 +650,15 @@ function restore(state,p,value,assessment,placement,core){
     spatial:{point:null,footprint:null,precision:'UNKNOWN',horizontalUncertaintyMetres:null,evidenceIds:[]},
     sectorId:null,sectorIds:[],parkingId:null,segmentIds:[],line:null,media:[],characteristics:[],establishment:[],
     description:'',grade:null,sources:[{kind:'file',guide:p.guide,title:p.guide,sourceId:p.sourceId,subjectId:r.id,url:null}]}
+  if(value.webOrigin){
+    const {capture,subjectId}=value.webOrigin
+    const sources=state.contributions[0].fields.sources
+    assert.deepEqual(value.webOrigin,{capture,subjectId})
+    assert(r.kind==='CLIFF'&&uuid(subjectId)&&new URL(capture).protocol==='https:'&&sources.length===1&&
+      sources[0].kind==='web'&&sources[0].url===capture&&sources[0].subjectId===subjectId&&
+      sources[0].sourceId===p.sourceId&&sources[0].guide===p.guide,'Unproven original web formation')
+    fields.sources=structuredClone(sources)
+  }
   if(physical(r)){
     assert(!state.pendingCompletion&&listing===undefined&&value.to.id===r.parentId,'Restore a formation in place')
   }else{
@@ -829,8 +869,12 @@ function physicalParents(graph,p,core,histories){
     assert(a.decision==='enrich'&&a.revision===0&&!graph.has(id)&&!changed.has(id),'Expected a fresh formation identity')
     assert.deepEqual(e,{field:'physicalParent',assessment,value,finding:a.finding})
     assert(hex(assessment)&&assessment!==p.original&&a.finding===digestValue([assessment,value]),'Unbound formation assessment')
-    const {name,kind,stage,members}=value
-    assert.deepEqual(value,{name,kind,stage,members})
+    const {name,kind,stage,members,webOrigin}=value
+    if(webOrigin){
+      assert.deepEqual(webOrigin,{capture:webOrigin.capture})
+      assert(kind==='CLIFF'&&new URL(webOrigin.capture).protocol==='https:','Expected an exact web cliff capture')
+    }
+    assert.deepEqual(value,{name,kind,stage,members,...(webOrigin?{webOrigin}:{})})
     assert(['CLIFF','BOULDER'].includes(kind)&&['DEVELOPMENT_STARTED','DEVELOPMENT_ADVANCED'].includes(stage),
       'Use a typed physical formation and supported stage')
     assert(typeof name==='string'&&name===name.trim()&&normalize(name)&&!/[\p{Cc}\p{Zl}\p{Zp}]/u.test(name),'Invalid formation name')
@@ -840,7 +884,7 @@ function physicalParents(graph,p,core,histories){
     const slots=new Set(),claimIds=[assessment,p.original]
     for(const m of members){
       const {id:child,revision,kind:type,name:current,label,page,beforeEvidence,evidence}=m
-      assert.deepEqual(m,{id:child,revision,kind:type,name:current,label,page,beforeEvidence,evidence})
+      assert.deepEqual(m,{id:child,revision,kind:type,name:current,label,page,beforeEvidence,evidence,...(webOrigin?{subjectId:m.subjectId}:{})})
       const r=referenced(graph,{id:child,revision}),state=graph.get(child)
       assert(!used.has(child),'Repeated or previously witnessed child '+child)
       used.add(child)
@@ -860,12 +904,19 @@ function physicalParents(graph,p,core,histories){
         claim.fields.kind===type&&claim.fields.parentId===sectorId&&(inherited||digestValue(claim.fields.climb)===digestValue(c))&&
         claim.fields.sources.length===1&&r.sources.length===1,'Expected one current guide index witness '+child)
       const source=claim.fields.sources[0]
-      assert(source.kind==='file'&&!source.url&&source.sourceId===p.sourceId&&source.guide===p.guide&&
+      assert((webOrigin?type==='ROUTE'&&source.kind==='web'&&source.url===webOrigin.capture&&
+        uuid(m.subjectId)&&source.subjectId===m.subjectId:source.kind==='file'&&!source.url)&&source.sourceId===p.sourceId&&source.guide===p.guide&&
         digestValue(claim.fields.sources)===digestValue(r.sources)&&hex(beforeEvidence)&&beforeEvidence!==p.original&&
         claim.claimIds.includes(beforeEvidence),'Child source or evidence changed '+child)
       assert(hex(evidence)&&evidence!==p.original&&!claim.claimIds.includes(evidence)&&
         typeof page==='string'&&page.startsWith(p.original.slice(0,16)+'-')&&page.slice(17).trim()&&page.length<=512,
         'Bind a fresh witness assessment to an original page')
+      if(webOrigin&&label===null){
+        assert(current.trim()&&r.printedLabel==null&&claim.fields.printedLabel==null&&
+          !Object.hasOwn(state.corrections,'printedLabel'),'Expected an unmarked named route')
+        claimIds.push('formation-child:'+child,beforeEvidence,evidence)
+        continue
+      }
       assert(typeof label==='string'&&label===label.trim()&&label.length&&label.length<=24&&
         !/[\p{Cc}\p{Zl}\p{Zp}]/u.test(label)&&(!r.printedLabel||r.printedLabel===label)&&
         (!claim.fields.printedLabel||claim.fields.printedLabel===label)&&
@@ -878,7 +929,7 @@ function physicalParents(graph,p,core,histories){
     const fields={kind,name,stage,parentId:sectorId,description:'',visibility:'PUBLIC',generated:false,
       spatial:{point:null,footprint:null,precision:'UNKNOWN',horizontalUncertaintyMetres:null,evidenceIds:[]},
       sectorId:null,sectorIds:[],parkingId:null,segmentIds:[],line:null,media:[],characteristics:[],establishment:[],
-      sources:[{kind:'file',guide:p.guide,title:p.guide,sourceId:p.sourceId,subjectId:id,url:null}],grade:null}
+      sources:[{kind:webOrigin?'web':'file',guide:p.guide,title:p.guide,sourceId:p.sourceId,subjectId:id,url:webOrigin?.capture??null}],grade:null}
     const next=core.newSourceRecord(id,{key:'guide_index:'+id,revision:1,withdrawn:false,fields,claimIds})
     assert(next.record.name===name&&next.record.revision===1&&next.record.parentId===sectorId)
     changed.set(id,next)
@@ -933,7 +984,10 @@ export function hierarchy(graph,p,core,histories){
           r.media.some(m=>m.problemIds?.includes(dependency.id))),'Unrelated projection dependency')
       return {state,r,value,dependency}
     }
-    assert.deepEqual(value,{mode,from,to,...(mode==='restore'?{name,stage,...(listing?{listing}:{})}:label!==undefined?{label}:{})})
+    if(value.webOrigin)assert(mode==='restore'&&r.kind==='CLIFF'&&!destination&&!restoring&&
+      histories.get(r.id)?.findLast(e=>e.stage!=='ARCHIVED')?.stage===stage,
+      'Restore the proven original cliff in place at its retained stage')
+    assert.deepEqual(value,{mode,from,to,...(value.webOrigin?{webOrigin:value.webOrigin}:{}),...(mode==='restore'?{name,stage,...(listing?{listing}:{})}:label!==undefined?{label}:{})})
     const old=referenced(graph,from),parent=referenced(graph,to)
     assert(old.id===r.parentId,'Source parent changed')
     if(withdrawal){
