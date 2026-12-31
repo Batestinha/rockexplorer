@@ -663,8 +663,12 @@ export class ClimbingExplorerIndex{
   }
   private selection(raw:unknown,maximum:number){
     const q=ClimbingExplorerQuerySchema.parse(raw),selected=new Set<string>();
+    // A selected path is itself a download target. Request its kind only
+    // inside the export, keeping normal browse suppression and every filter.
+    const root=q.within?this.records.get(this.resolve(q.within)??''):undefined;
+    const scope=root?.kind==='PATH_SEGMENT'&&!q.kind&&root.stage!=='ARCHIVED'?{...q,kind:root.kind}:q;
     for(let offset=0;;offset+=5000){
-      const page=this.page({...q,mode:'FLAT',offset,limit:5000,hideEmptyBoulders:false});
+      const page=this.page({...scope,mode:'FLAT',offset,limit:5000,hideEmptyBoulders:false});
       if(page.total>maximum)throw new ClimbingExplorerBoundError('Explorer snapshot exceeds its bound');
       for(const item of page.items)for(const p of item.path)selected.add(p.id);
       if(offset+page.items.length>=page.total)break;

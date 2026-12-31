@@ -67,6 +67,25 @@ describe('shared climbing explorer',()=>{
     expect(records.find(r=>r.id==='segment')?.line?.coordinates).toEqual([[0,0],[1,0]]);
     expect(index.page({}).items.some(i=>i.kind==='PATH_SEGMENT')).toBe(false);
   });
+  it('exports a selected standalone path with ancestors without adding segments to browse',()=>{
+    const records=[record('root','REGION'),record('trail','PATH_SEGMENT','root'),record('peer','PATH_SEGMENT','root')];
+    const index=new ClimbingExplorerIndex(records.map(record=>({record,updatedAt:'2026-11-05T00:00:00.000Z'})),
+      new Map([['old-trail','trail']]),'paths');
+    const exact={within:'trail'};
+    expect(index.page(exact).items).toEqual([]);
+    expect(index.snapshot({within:'root'}).items.map(row=>row.id)).toEqual(['root']);
+    const saved=index.snapshot(exact);
+    expect(saved.items.map(row=>row.id)).toEqual(['root','trail']);
+    expect(saved.items[1]?.geometry).toEqual(records[1]?.line);
+    expect(saved.coverage.kind).toBeUndefined();
+    const first=index.exportPage({within:'old-trail',limit:1});
+    expect(first).toMatchObject({total:2,next:1,items:[{id:'root'}]});
+    expect(index.exportPage({...exact,offset:1,limit:1})).toMatchObject({next:null,items:[{id:'trail'}]});
+    for(const filter of [{kind:'APPROACH'},{q:'absent'},{bounds:'8,9,10,11'},{within:'unavailable'}]){
+      expect(index.snapshot({...exact,...filter}).items).toEqual([]);
+      expect(index.exportPage({...exact,...filter}).total).toBe(0);
+    }
+  });
   it('includes offscreen ancestry and serving access in an offline selection',()=>{
     const {index}=fixture(),snapshot=index.snapshot({within:'boulder'});
     expect(snapshot.items.map(i=>i.id)).toEqual(['approach','boulder','parking','problem','region','sector','segment']);
