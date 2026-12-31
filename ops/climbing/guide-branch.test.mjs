@@ -6,7 +6,7 @@ import {createServer} from 'node:http'
 import {readFileSync as read,writeFileSync as write,readdirSync} from 'node:fs'
 import {execFile} from 'node:child_process'
 import {promisify} from 'node:util'
-import {canonicalValue as encode} from '../../dist/climbing/record-state.js'
+import {canonicalValue as encode,newSourceRecord} from '../../dist/climbing/record-state.js'
 import {emptyRopedClimb} from '../../dist/climbing/roped-model.js'
 import {spatialSQL} from './guide-revision.mjs'
 import {ClimbingStore} from '../../services/climbing-api/dist/store.js'
@@ -57,6 +57,33 @@ function branch(parents=[],rockKind='CLIFF'){
   }
   return {draft:{reader:'atlas-listings-v2',contract:'rocksuite.reviewed-guide-index.v1',idempotencyKey:uid(),
     inventory:1,held:0,branch:{guide:book,sourceId,original},places,climbs},records}
+}
+
+// The first sector has no sibling to act as a witness. Each listing has its
+// own source evidence, including the pitches on the same physical parent.
+function firstWall(parents){
+  const x=branch(parents),rock=x.draft.places.at(-1),formation=x.records.at(-2).contribution
+  const route=x.draft.climbs[0],entry=x.records.at(-1),pitchIds=[]
+  for(const label of ['L1','L2']){
+    const id=uid(),evidence=sha(id)
+    x.draft.climbs.push({...route,id,kind:'PITCH',label,evidence,routeId:route.id,routeRevision:0,
+      sourceKey:evidence,key:'source/fixture/'+evidence})
+    const fields=structuredClone(entry.contribution.fields)
+    fields.kind='PITCH'
+    fields.printedLabel=label
+    fields.sources[0].subjectId=id
+    fields.climb.routeId=route.id
+    x.records.push({id,aliases:[],contribution:{key:'guide_index:'+id,revision:1,withdrawn:false,
+      claimIds:[evidence],fields}})
+    rock.members.push(evidence)
+    pitchIds.push(id)
+  }
+  entry.contribution.fields.route={schemaVersion:1,pitchIds,pitchSequenceComplete:true,statedPitchCount:2,
+    variantOfId:null,belays:[],startDirections:'',startSegmentIds:[],descents:[]}
+  rock.evidence=digest(rock.members)
+  formation.claimIds=[rock.evidence]
+  x.draft.inventory=x.draft.climbs.length
+  return x
 }
 
 function mixedFormation(parents=[]){
@@ -332,8 +359,42 @@ test('signed branch publication and separate first sector', {skip:!process.env.C
     await assert.rejects(run('publish-machine'),/Protected branch ancestor/)
     await set(saved)
     await publish(next)
+    const emptyArea=async()=>{
+      const [region]=parents
+      const {id,contribution}=branch([region]).records[0]
+      const state=newSourceRecord(id,contribution)
+      await db.query('INSERT INTO climbing.records(id,revision,state) VALUES($1,1,$2)',[id,state])
+      await db.query("INSERT INTO climbing.changes(record_id,revision,state,operation,actor,mutation_id,decision_id) VALUES($1,1,$2,'CREATE','service:rockingest',$3,$4)",[id,state,uid(),uid()])
+      assert(!(await snapshot()).some(r=>r.state.record.parentId===id))
+      return [region,{id,kind:'AREA',name:state.record.name,parent:region.id,rev:1}]
+    }
+    const wall=firstWall(await emptyArea())
+    const orphan=structuredClone(wall)
+    orphan.draft.climbs.at(-1).routeId=uid()
+    bind(orphan)
+    const untouched=await snapshot()
+    await assert.rejects(run('rehearse-machine'))
+    assert.deepEqual(await snapshot(),untouched)
+    await publish(wall)
+    const [route,...pitches]=wall.draft.climbs
+    const reader=await new ClimbingStore(db).explorer(['PUBLIC'])
+    const exported=reader.exportPage({within:route.sector}).items
+    for(const row of [route,...pitches]){
+      const item=reader.item(row.id)
+      assert.equal(item.view.record.name,'')
+      assert.equal(item.view.record.printedLabel,row.label)
+      assert.equal(item.view.record.parentId,route.rock)
+      assert.equal(item.view.record.climb.routeId,row.routeId??null)
+      assert.deepEqual(exported.find(x=>x.id===row.id),item)
+    }
+    assert.deepEqual(reader.item(route.id).view.record.route.pitchIds,pitches.map(p=>p.id))
+    console.log('PASS empty area to signed first sector with unnamed route, ordered pitches and saved export')
+
+    const parentRefs=await emptyArea()
     const sectorId=uid(),assessment=sha(sectorId)
-    const value={mode:'create',kind:'SECTOR',name:'New '+sectorId,stage:'SCOUTED',description:'',to:{id:area,revision:1}}
+    const value={mode:'create',kind:'SECTOR',name:'New '+sectorId,stage:'SCOUTED',description:'',
+      to:{id:parentRefs[1].id,revision:1},geometry:{basis:'unknown',precision:'UNKNOWN',point:null,footprint:null,
+        horizontalUncertaintyMetres:null}}
     const finding=digest([assessment,value])
     const plan={subject:'placeTree',sectorId,context:{revision:0,seal:null},job:sha('job'),comparison:sha('comparison'),
       actions:[{recordId:sectorId,revision:0,decision:'enrich',finding}]}
@@ -358,7 +419,21 @@ test('signed branch publication and separate first sector', {skip:!process.env.C
     assert.deepEqual((await snapshot()).map(x=>x.state),states)
     await treeRun('publish-machine',rehearsal.after)
     assert.deepEqual((await treeRun('lookup')).actions,plan.actions)
-    assert.equal((await store.record(sectorId,['PUBLIC'])).parentId,area)
+    const sector=await store.record(sectorId,['PUBLIC'])
+    assert.equal(sector.parentId,parentRefs[1].id)
+    assert.deepEqual(sector.spatial,{...empty,evidenceIds:['rockingest:cartography:v1','basis:unknown',assessment,original]})
+    assert.deepEqual((await snapshot()).map(x=>x.state).filter(s=>s.record.id!==sectorId),states)
+    const listed=branch([...parentRefs,{id:sectorId,kind:'SECTOR',name:sector.name,parent:sector.parentId,rev:sector.revision}])
+    delete listed.draft.branch
+    delete listed.records[0].contribution.fields.grouping
+    bind(listed)
+    const standalone=await snapshot()
+    await run('rehearse-machine')
+    assert.deepEqual(await snapshot(),standalone)
+    assert.equal((await run('publish-machine')).count,2)
+    assert.deepEqual((await snapshot()).filter(r=>standalone.some(x=>x.state.record.id===r.state.record.id)),standalone)
+    assert.equal((await store.record(listed.draft.climbs[0].id,['PUBLIC'])).climb.sectorId,sectorId)
+    console.log('PASS standalone unknown first sector with sealed ancestry followed by ordinary guide index')
   }finally{
     server.close()
     await db.end()
