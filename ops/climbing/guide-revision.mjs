@@ -2984,14 +2984,42 @@ function rockWithdrawal(state,p,value,tree){
 export function projectTree(graph,p,core,histories=new Map()){
   const {context,actions,sectorId}=p.plan
   const {revision,seal,destination}=context
-  assert.deepEqual(context,{revision,seal,...(destination?{destination}:{})})
+  const selfArea=graph.get(sectorId)?.record.kind==='AREA'&&revision>0
+  assert.deepEqual(context,{revision,seal,...(destination?{destination}:{}),
+    ...(selfArea?{creation:context.creation,parent:context.parent}:{})})
   assert(p.operation==='AMEND'&&p.plan.subject==='placeTree'&&(seal===null||hex(seal)))
   const original=id=>graph.get(id)?.record
   const first=revision===0
   const anchor=first?null:available(graph.get(sectorId))
   if(first)assert(!destination&&!graph.has(sectorId)&&actions.length<=3&&
     actions.every((a,i)=>a.revision===0&&p.edits[i].value.mode==='create'),'Expected only fresh containers')
-  else assert(anchor.kind==='SECTOR'&&anchor.revision===revision,'Stale origin sector')
+  else if(selfArea){
+    // Bind direct placement or compensation to the exact original tree
+    // contribution. Never give the area grant a sector's branch powers.
+    const state=graph.get(sectorId),[claim]=state.contributions
+    const mode=p.edits[0].value.mode
+    assert(!destination&&actions.length===1&&actions[0].recordId===sectorId&&
+      ['archive','locate'].includes(mode)&&anchor.revision===revision&&anchor.parentId&&
+      !state.beforeArchiveStage&&!state.createdByHuman&&!anchor.sourceResolution?.unresolved?.length&&
+      !state.corrections.sources&&!state.corrections.parentId&&hex(context.creation)&&
+      state.contributions.length===1&&claim.key==='rockingest:tree:'+sectorId&&
+      claim.revision===1&&!claim.withdrawn&&!claim.unverified&&!claim.markedReview,
+      'Expected one directly scoped area with its original tree contribution')
+    if(mode==='archive'){
+      assert(revision===1&&!anchor.media.length&&!anchor.information&&
+        Object.keys(state.corrections).every(k=>k==='spatial'&&isDeepStrictEqual(state.corrections[k],claim.fields[k])),
+        'Expected an unchanged empty area creation at revision one')
+      protect(state,['spatial'],histories)
+    }else for(const {record:r} of graph.values())if(r.parentId===sectorId&&r.stage!=='ARCHIVED')
+      assert(!['AREA','SECTOR'].includes(r.kind),'Use an active child branch')
+    assert.deepEqual(claim.claimIds,[sha(core.canonicalValue([context.creation,sectorId])),context.creation],
+      'Area creation evidence changed')
+    assert.deepEqual(anchor.sources,[{sourceId:p.sourceId,subjectId:sectorId,guide:p.guide}])
+    assert.deepEqual(claim.fields.sources,anchor.sources)
+    const parent=available(graph.get(anchor.parentId))
+    assert(parent.kind==='REGION'&&!parent.parentId,'Expected a root region')
+    assert.deepEqual(context.parent,{id:parent.id,revision:parent.revision},'Stale area parent')
+  }else assert(anchor.kind==='SECTOR'&&anchor.revision===revision,'Stale origin sector')
   const area=original(anchor?.parentId),region=original(area?.parentId)
   const branch=new Set([sectorId,area?.id,region?.id].filter(Boolean))
   const changes=new Map(),patches=new Map(),merges=new Map(),used=new Set(),refs=new Map()
@@ -3049,9 +3077,13 @@ export function projectTree(graph,p,core,histories=new Map()){
       assert(['documented','inferred','field-verified','unknown'].includes(basis))
       assert((precision==='UNKNOWN')===(!point&&!footprint)&&(basis==='unknown')===(precision==='UNKNOWN')&&
         (precision!=='UNKNOWN'||horizontalUncertaintyMetres===null),'Inconsistent uncertainty')
-      if(!placeKinds.includes(kind))assert(point||withdrawal.withdraw,'Missing rock observation')
+      // The signed group decision concerns only the point. Null in the wire
+      // footprint slot never clears the owner's historical geometry.
+      const group=placeKinds.includes(kind)
+      if(group)assert(footprint===null,'Use footprint null for a region, area or sector')
+      else assert(point||withdrawal.withdraw,'Missing rock observation')
       assert(!original(id)?.spatial.measurement,'Preserve measured geometry')
-      spatial={point,footprint,precision,horizontalUncertaintyMetres,
+      spatial={point,footprint:group?(original(id)?.spatial.footprint??null):footprint,precision,horizontalUncertaintyMetres,
         evidenceIds:['rockingest:cartography:v1','basis:'+basis,assessment,p.original]}
       located.add(id)
     }
@@ -3120,7 +3152,9 @@ export function projectTree(graph,p,core,histories=new Map()){
   }
   for(const [,v] of create)if(v.to)ref(v.to,[v.kind==='AREA'?'REGION':'AREA'])
   if(first){
-    assert(changes.get(sectorId)?.record.kind==='SECTOR','Anchor the new sector')
+    const kind=changes.get(sectorId)?.record.kind
+    assert(kind==='SECTOR'||(kind==='AREA'&&actions.length===1),
+      'Anchor a new sector or one new area under an existing region')
     used.add(sectorId)
     const normalize=s=>s.normalize('NFKC').trim().toLowerCase().replace(/\s+/gu,' ')
     for(const [id] of create){
@@ -3296,7 +3330,8 @@ export function projectTree(graph,p,core,histories=new Map()){
 
 function treeDependencies(roots,active,links,graph,changes,refs,sectorId,newSector,first){
   const reads=new Set(),accessScopes=[]
-  if(!roots.size&&!first)return {reads,accessScopes}
+  const selfArea=!first&&graph.get(sectorId).record.kind==='AREA'
+  if(!roots.size&&!first&&!selfArea)return {reads,accessScopes}
   const watch=id=>{
     if(changes.has(id))return
     const state=graph.get(id)
@@ -3334,10 +3369,13 @@ function treeDependencies(roots,active,links,graph,changes,refs,sectorId,newSect
   }
   if(first){
     const after=scope(sectorId,true)
-    assert.deepEqual(after.map(x=>x.kind),['SECTOR','AREA','REGION'],'Incomplete branch')
+    const kinds=after[0].kind==='AREA'?['AREA','REGION']:['SECTOR','AREA','REGION']
+    assert.deepEqual(after.map(x=>x.kind),kinds,'Incomplete branch')
     return {reads,accessScopes:[{before:[],after}]}
   }
   for(const id of [sectorId,...roots])scope(id,false)
+  if(selfArea)accessScopes.push({before:scope(sectorId,false),
+    after:changes.get(sectorId).record.stage==='ARCHIVED'?[]:scope(sectorId,true)})
   for(const id of refs.keys())scope(id,true)
   for(const sid of [...sectors].sort()){
     const target=newSector(sid)

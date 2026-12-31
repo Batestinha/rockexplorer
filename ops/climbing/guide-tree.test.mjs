@@ -299,8 +299,10 @@ test('unreviewed or explicit unknown, multipolygon, protected and tampered geome
   assert.equal(clear.get(area).record.spatial.point,null)
   assert(clear.get(area).corrections.spatial.evidenceIds.includes('rockingest:cartography:v1'))
   const footprint={type:'MultiPolygon',coordinates:[[[[9,19],[11,19],[11,21],[9,19]]],[[[1,1],[2,1],[2,2],[1,1]]]]}
-  const mapped=apply(graph,make([[area,{...v,geometry:{...geometry,footprint}}]]))
-  assert.deepEqual(mapped.get(area).record.spatial.footprint,footprint)
+  for(const [id,kind] of [[region,'REGION'],[area,'AREA'],[sectorId,'SECTOR']])
+    assert.throws(()=>apply(graph,make([[id,{...v,kind,geometry:{...geometry,footprint}}]])),/footprint null/)
+  const mapped=apply(graph,make([[rock,{...v,kind:'BOULDER',geometry:{...geometry,footprint}}]]))
+  assert.deepEqual(mapped.get(rock).record.spatial.footprint,footprint)
   for(const fields of [{reviewHold:{}},{corrections:{spatial:empty}},{confirmations:[{field:'spatial'}]}]){
     const g=new Map(graph).set(area,{...graph.get(area),...fields})
     assert.throws(()=>apply(g,make([[area,v]])))
@@ -450,6 +452,100 @@ test('first sector seals only the new chain and its actual ancestry',()=>{
     assert.throws(()=>projectTree(graph,first(rows),core))
 })
 
+function areaPacket(id,mode='create',parent=ref(region),initialGeometry){
+  const creation=sha('observation '+id)
+  const row=mode==='create'?create(id,'AREA',parent):[id,{mode,kind:'AREA',
+    ...(mode==='archive'?{retirement:sha(id)}:{geometry})}]
+  const p=make([row])
+  p.original=mode==='create'?creation:sha(mode+id)
+  p.plan.sectorId=id
+  p.plan.context=mode==='create'?{revision:0,seal:null}:{revision:1,seal:null,creation,parent}
+  const e=p.edits[0]
+  if(initialGeometry)e.value.geometry=initialGeometry
+  e.assessment=digest([p.original,id])
+  p.plan.actions[0].finding=e.finding=digest([e.assessment,e.value])
+  p.review=digest(p.plan)
+  return packet(Buffer.from(JSON.stringify(p)))
+}
+
+test('standalone area decisions locate points or record uncertainty without changing stored outlines',()=>{
+  const id=uid()
+  const unknown={basis:'unknown',precision:'UNKNOWN',horizontalUncertaintyMetres:null,point:null,footprint:null}
+  const group=(mode,position)=>areaPacket(id,mode,ref(region),position)
+  const g=new Map([...graph,...apply(graph,group('create'))])
+  const ring=[[9,19],[11,19],[11,21],[9,19]]
+  for(const footprint of [{type:'Polygon',coordinates:[ring]},{type:'MultiPolygon',coordinates:[[ring]]}]){
+    for(const [source,mode] of [[graph,'create'],[g,'locate']]){
+      assert.throws(()=>apply(source,group(mode,{...geometry,footprint})),/footprint null/)
+      for(const choice of [geometry,unknown]){
+        const {spatial}=apply(source,group(mode,choice)).get(id).record
+        assert.deepEqual(spatial.point,choice.point)
+        assert.equal(spatial.horizontalUncertaintyMetres,choice.horizontalUncertaintyMetres)
+        assert.equal(spatial.footprint,null)
+      }
+    }
+    const prior=structuredClone(g),s=prior.get(id)
+    const legacy={...empty,point:geometry.point,precision:'APPROXIMATE',footprint}
+    s.record.spatial=legacy
+    s.contributions[0].fields.spatial=legacy
+    const before=structuredClone(s)
+    for(const choice of [geometry,unknown]){
+      const next=apply(prior,group('locate',choice)).get(id)
+      assert.deepEqual(next.record.spatial.point,choice.point)
+      assert.deepEqual(next.record.spatial.footprint,footprint)
+      assert.deepEqual(next.corrections.spatial.footprint,footprint)
+      assert.deepEqual(next.contributions,before.contributions)
+      assert.deepEqual(s,before)
+    }
+  }
+})
+
+test('one area uses only its current region and protects empty origin and publication history',()=>{
+  const id=uid(),p=areaPacket(id)
+  const before=structuredClone(graph)
+  const g=new Map([...graph,...apply(graph,p)])
+  assert.deepEqual(graph,before)
+  assert.deepEqual([...g.keys()],[...graph.keys(),id])
+  const {tree}=projectTree(graph,p,core)
+  assert.equal(tree.dependencies,1)
+  assert.deepEqual(tree.accessScopes[0].after.map(r=>r.id),[id,region])
+  assert.throws(()=>apply(g,p))
+  assert.throws(()=>apply(graph,areaPacket(id,'create',ref(area))),/destination/)
+  for(const mode of ['create','locate','archive']){
+    const source=mode==='create'?graph:g
+    const packet=areaPacket(id,mode)
+    sign(source,packet)
+    for(const key of ['reviewHold','pendingCorrections','pendingUpdate','pendingCompletion']){
+      const held=structuredClone(source)
+      held.get(region)[key]={}
+      assert.throws(()=>revise(held,packet,core),/hold/)
+    }
+    const changed=structuredClone(source)
+    changed.get(region).record.name+=' changed'
+    assert.throws(()=>revise(changed,packet,core),/Tree changed/)
+    assert.throws(()=>apply(source,areaPacket(id,mode,ref(region,2))),/Stale/)
+    if(mode==='create')continue
+    for(const damage of [s=>s.createdByHuman=true,s=>s.reviewHold={},s=>s.pendingUpdate={},
+      s=>s.contributions[0].claimIds.reverse(),s=>s.contributions[0].withdrawn=true,
+      s=>s.confirmations=[{field:'spatial'}],s=>s.corrections.spatial=empty]){
+      const copy=structuredClone(g)
+      damage(copy.get(id))
+      assert.throws(()=>apply(copy,areaPacket(id,mode)),mode+' '+damage)
+    }
+    const other=areaPacket(id,mode)
+    other.plan.context.creation=sha('unrelated')
+    assert.throws(()=>projectTree(g,other,core),/creation evidence/)
+    assert.deepEqual([...apply(g,packet).keys()],[id])
+  }
+  const archived=apply(g,areaPacket(id,'archive')).get(id)
+  assert.equal(archived.record.stage,'ARCHIVED')
+  assert.deepEqual(archived.contributions,g.get(id).contributions)
+  const conflict=areaPacket(uid())
+  conflict.edits[0].value.name=g.get(id).record.name.toUpperCase()
+  conflict.plan.actions[0].finding=conflict.edits[0].finding=digest([conflict.edits[0].assessment,conflict.edits[0].value])
+  assert.throws(()=>projectTree(new Map(g).set(id,archived),conflict,core),/already present/)
+})
+
 function photoCorrection(){
   const g=structuredClone(graph),s=g.get(route)
   s.record.revision=2
@@ -517,10 +613,42 @@ async function signedTree(db,store,url){
   const retire=make([[other,{mode:'archive',kind:'SECTOR',retirement:sha(other)}]])
   retire.plan.sectorId=other
   sign(new Map([...g,...changes]),retire)
-  await signedCartography(db,store,url,[p,a,retire])
+  const independent=uid(),disposable=uid(),child=uid()
+  const next=(id,mode)=>async()=>{
+    const graph=await store.loadGraph(db)
+    if(mode==='locate'){
+      const owner=await new store.constructor(db).explorer(['PUBLIC'])
+      assert.equal(owner.item(id).geometry,null)
+      assert(owner.page({parent:region,mode:'TREE'}).items.some(r=>r.id===id))
+      assert.equal(owner.snapshot({within:id}).items.find(r=>r.id===id).geometry,null)
+    }
+    const initial=id===disposable&&mode==='create'?geometry:undefined
+    const packet=areaPacket(id,mode,ref(region),initial)
+    const histories=new Map([[id,(await db.query(spatialSQL,[[id]])).rows]])
+    packet.plan.context.seal=projectTree(graph,packet,core,histories).tree.seal
+    packet.review=digest(packet.plan)
+    return packet
+  }
+  const member=async()=>{
+    const p=make([create(child,'SECTOR',ref(independent,2))])
+    p.plan.sectorId=child
+    p.plan.context.revision=0
+    return sign(await store.loadGraph(db),p)
+  }
+  await signedCartography(db,store,url,[p,a,retire,next(independent,'create'),next(independent,'locate'),
+    member,next(disposable,'create'),next(disposable,'archive')])
   assert.equal((await db.query('SELECT state FROM climbing.records WHERE id=$1',[other])).rows[0].state.record.stage,'ARCHIVED')
   assert.deepEqual((await db.query('SELECT record_id FROM climbing.aliases WHERE alias=$1',[alias])).rows,[{record_id:newArea}])
   const index=await store.explorer(['PUBLIC'])
+  const editor=await store.explorer(['PUBLIC'],'live')
+  assert.deepEqual(index.item(child).rootIds,[region,independent,child])
+  for(const row of [index.item(independent),editor.item(independent),
+      index.exportPage({within:independent}).items.find(s=>s.id===independent)]){
+    assert.deepEqual(row.geometry,geometry.point)
+    assert.equal(row.extent,null)
+    assert.equal(row.view.record.parentId,region)
+  }
+  assert.equal((await db.query('SELECT state FROM climbing.records WHERE id=$1',[disposable])).rows[0].state.record.stage,'ARCHIVED')
   assert.deepEqual(index.item(route).rootIds,[region,newArea,sectorId])
   assert.equal(index.page({kind:'PROBLEM',within:area}).total,0)
   assert.deepEqual(index.snapshot({kind:'PROBLEM'}).items.find(x=>x.id===route).rootIds,[region,newArea,sectorId])
