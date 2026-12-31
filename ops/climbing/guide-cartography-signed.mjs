@@ -75,6 +75,26 @@ export async function signedCartography(db,store,url,packets){
       grant=undefined
       assert.deepEqual((await run('lookup')).actions,plan.actions)
       const after=await snapshot()
+      const withdrawal=v.withdraw??v.geometry?.withdraw
+      if(withdrawal){
+        const prior=before.find(x=>x.record.id===id),updated=after.find(x=>x.record.id===id)
+        assert.deepEqual(prior.record.spatial,withdrawal.previous)
+        assert.deepEqual(updated.contributions,prior.contributions)
+        assert.deepEqual(updated.record.sources,prior.record.sources)
+        assert.equal(updated.record.spatial.precision,'UNKNOWN')
+        const old=await db.query('SELECT state FROM climbing.changes WHERE record_id=$1 AND revision=$2',[id,revision])
+        assert.deepEqual(old.rows[0].state.record.spatial,withdrawal.previous)
+        const index=await store.explorer(['PUBLIC']),editor=await store.explorer(['PUBLIC'],'live')
+        for(const row of [index.item(id),editor.item(id),index.snapshot({within:id}).items.find(x=>x.id===id),
+            index.exportPage({within:id}).items.find(x=>x.id===id)]){
+          assert.equal(row.geometry,null)
+          assert.equal(row.extent,null)
+          assert.equal(row.view.record.spatial.point,null)
+          assert.equal(row.view.ancestors.at(-1).id,plan.sectorId)
+        }
+        assert(!index.page({bounds:'9.9,19.9,10.1,20.1'}).items.some(x=>x.id===id))
+        console.log('PASS signed withdrawal',v.kind,plan.subject,'prior retained, public, editor, saved and bounded views')
+      }
       if(plan.subject==='placeTree'){
         const effects=new Map(projection.tree.effects.map(e=>[e.id,e]))
         for(const state of after){

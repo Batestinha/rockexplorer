@@ -2037,6 +2037,29 @@ export function treeAlias(sourceId,key){
   return [h.slice(0,8),h.slice(8,12),'8'+h.slice(13,16),'a'+h.slice(17,20),h.slice(20,32)].join('-')
 }
 
+// A missing point alone never revokes a physical observation. The signed
+// finding binds both the original source subject and the exact prior state.
+// Keep claims in the owner history, never in the public replacement geometry.
+function rockWithdrawal(state,p,value){
+  if(!['BOULDER','CLIFF'].includes(state?.record.kind)||value.point)return {}
+  const r=available(state)
+  const {withdraw}=value
+  assert(value.basis==='unknown'&&value.precision==='UNKNOWN'&&value.point===null&&
+    value.footprint===null&&value.horizontalUncertaintyMetres===null&&withdraw,
+    'Physical rock needs a point or an explicit reviewed withdrawal')
+  assert(r.spatial.point&&!r.spatial.measurement&&!state.createdByHuman,'Protected or absent rock position')
+  const {subjectId,previous}=withdraw
+  assert.deepEqual(withdraw,{subjectId,previous})
+  assert.deepEqual(previous,r.spatial,'Refresh the exact former rock observation')
+  const matches=s=>s.sourceId===p.sourceId&&s.subjectId===subjectId&&(s.guide??s.title)===p.guide
+  assert(uuid(subjectId)&&!state.corrections.sources&&r.sources.some(matches)&&
+    state.contributions.some(c=>!c.withdrawn&&!c.unverified&&!c.markedReview&&c.fields.sources?.some(matches)),
+    'Expected the active guide and source subject for this rock')
+  assert(!r.verification?.unverified?.some(x=>['spatial','sources','parentId'].includes(x.field)),
+    'Unresolved rock placement or source')
+  return {withdraw}
+}
+
 export function projectTree(graph,p,core,histories=new Map()){
   const {context,actions,sectorId}=p.plan
   const {revision,seal,destination}=context
@@ -2099,11 +2122,12 @@ export function projectTree(graph,p,core,histories=new Map()){
       assert(placeKinds.includes(kind)||['BOULDER','CLIFF'].includes(kind))
       assert(['create','move','rename','locate'].includes(mode),'Unsupported geography target')
       const {point,footprint,basis,precision,horizontalUncertaintyMetres}=geometry
-      assert.deepEqual(geometry,{point,footprint,basis,precision,horizontalUncertaintyMetres})
+      const withdrawal=rockWithdrawal(graph.get(id),p,geometry)
+      assert.deepEqual(geometry,{point,footprint,basis,precision,horizontalUncertaintyMetres,...withdrawal})
       assert(['documented','inferred','field-verified','unknown'].includes(basis))
       assert((precision==='UNKNOWN')===(!point&&!footprint)&&(basis==='unknown')===(precision==='UNKNOWN')&&
         (precision!=='UNKNOWN'||horizontalUncertaintyMetres===null),'Inconsistent uncertainty')
-      if(!placeKinds.includes(kind))assert(point,'Physical rock needs its own position')
+      if(!placeKinds.includes(kind))assert(point||withdrawal.withdraw,'Missing rock observation')
       assert(!original(id)?.spatial.measurement,'Preserve measured geometry')
       spatial={point,footprint,precision,horizontalUncertaintyMetres,
         evidenceIds:['rockingest:cartography:v1','basis:'+basis,assessment,p.original]}
@@ -2487,14 +2511,14 @@ function geographyAmendment(graph,p,core,histories){
     else assert(r&&r.id===id&&r.revision===a.revision&&r.kind===kind&&a.decision==='correct','Stale or incompatible target')
     if(!walk){
       const leaf=['PROBLEM','ROUTE'].includes(kind)
-      const binding=leaf?climbPlacement(graph,p,state,value,histories.get(id)??[]):{}
+      const binding=leaf?climbPlacement(graph,p,state,value,histories.get(id)??[]):rockWithdrawal(state,p,value)
       assert.deepEqual(value,{...base,point,footprint,...binding})
       const rock=['BOULDER','CLIFF'].includes(kind)
       assert(leaf||id===sectorId||id===parent?.id||(kind==='REGION'&&parent?.kind==='AREA'&&parent.parentId===id)||
         (rock&&r.parentId===sectorId),'Outside the verified branch')
       assert((precision==='UNKNOWN')===(!point&&!footprint)&&(basis==='unknown')===(precision==='UNKNOWN')&&
         (precision!=='UNKNOWN'||horizontalUncertaintyMetres===null),'Inconsistent uncertainty')
-      if(rock)assert(point,'A physical rock requires evidence for its own position')
+      if(rock)assert(point||binding.withdraw,'Missing rock observation')
       assert(!r.spatial.measurement,'Preserve measured geometry')
       Object.assign(spatial,{point,footprint})
     }else{

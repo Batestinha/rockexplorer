@@ -20,7 +20,7 @@ Use decision correct and the current revision. Targets may be the anchor SECTOR,
 {"sectorRevision":8,"kind":"AREA","basis":"inferred","precision":"APPROXIMATE","horizontalUncertaintyMetres":120,"point":{"type":"Point","coordinates":[10,20]},"footprint":null}
 ```
 
-All examples are synthetic. Supply WGS84 longitude then latitude. Use basis documented, inferred or field-verified and precision PRECISE, APPROXIMATE or SKETCH. Uncertainty may be null. Supply a valid GeoJSON Polygon or MultiPolygon with closed rings, or null. A footprint without a point retains null point and exact rings. Supply a separate point when a specific label position is supported. A point without a footprint receives no generated border. For a deliberate unknown on a container set basis unknown, precision UNKNOWN and point, footprint and uncertainty all null. Physical rocks need their own supported point. Check source precision independently of the displayed basemap.
+All examples are synthetic. Supply WGS84 longitude then latitude. Use basis documented, inferred or field-verified and precision PRECISE, APPROXIMATE or SKETCH. Uncertainty may be null. Supply a valid GeoJSON Polygon or MultiPolygon with closed rings, or null. A footprint without a point retains null point and exact rings. Supply a separate point when a specific label position is supported. A point without a footprint receives no generated border. For a deliberate unknown on a container set basis unknown, precision UNKNOWN and point, footprint and uncertainty all null. Physical rocks need their own supported point unless explicitly withdrawing an existing observation as described below. Check source precision independently of the displayed basemap.
 
 ### Correct an existing sector point or border
 
@@ -203,3 +203,15 @@ Replace the placeholder with an actual supported ISO alpha-2 identity. Use null 
 Use ASSIGNED for exactly one branch. MIXED lists two to 32 distinct supported branches. A country-only entry cannot also list a subdivision from that country. UNKNOWN has an empty members array and explicitly suppresses inference from coordinates, ancestry and legacy coverage. A mixed branch has several navigation links to one climbing identity. Its counts describe the whole branch, and country totals count the same root only once per country.
 
 Compare projection.rows[0].administrative and previous to your review. After a successful publication check the verified receipt, repeat the read-only inspection with a fresh UUID, and compare record fields and membership. Inspect both world and country discovery, list, filters and saved views as applicable. A country label belongs to its administrative area and never represents a climbing location. Old unreviewed coverage remains a fallback until reviewed.
+
+
+## Withdraw a formation position while preserving its source
+
+Only you decide whether an existing BOULDER or CLIFF has insufficient evidence for its own location. Read the current owner record, source and position history. Use the existing cartography correction in its own sector, with the current sectorRevision and formation revision. In the value use the exact kind, basis unknown, precision UNKNOWN, and null for point, footprint and horizontalUncertaintyMetres. Add a withdraw object with two fields.
+
+- subjectId is the exact current active source subject UUID matching the packet sourceId and guide.
+- previous is the entire unchanged current record.spatial object including its evidence IDs and uncertainty.
+
+For placeTree put those geometry fields and withdraw together inside geometry. Keep kind and revision in their ordinary tree fields. Use an independent assessment, bind the whole value in the finding, and inspect all related effects before considering publication. The signed record history and claims keep the earlier observation. Measured, confirmed, human or unresolved corrections and holds remain protected. Never remove evidence to obtain acceptance.
+
+Verify the current public record, map, hierarchy, saved detail, dependent climbs and walks. Compare the selected ID and geometry with the owner and the retained prior revision. Distinguish parent browsing context from navigation. A prior saved copy can remain stale until refreshed.

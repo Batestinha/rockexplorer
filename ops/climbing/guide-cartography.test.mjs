@@ -5,7 +5,7 @@ import {test} from 'node:test'
 import * as core from '../../dist/climbing/record-state.js'
 import {assertClimbingGraph} from '../../dist/climbing/model.js'
 import {assertImportedBoundaries} from '../../dist/climbing/imported-boundaries.js'
-import {mapDocumentSQL,mapDocument,packet,revise,checkTrace,inspectSpatialSQL,spatialSQL} from './guide-revision.mjs'
+import {projectTree,mapDocumentSQL,mapDocument,packet,revise,checkTrace,inspectSpatialSQL,spatialSQL} from './guide-revision.mjs'
 import {sectorOutlines} from '../../services/climbing-api/dist/sector-outlines.js'
 import {planApproachTerminals} from '../../services/climbing-api/dist/approach-terminals.js'
 import {planApproachDerivations} from '../../services/climbing-api/dist/approach-derivations.js'
@@ -35,6 +35,7 @@ function make(subject,rows,anchor=sectorId,namespace=sourceId){
   })
   const actions=rows.map(([recordId,,revision=1],i)=>({recordId,revision,decision:revision?'correct':'enrich',finding:edits[i].finding}))
   const plan={subject,sectorId:anchor,actions,comparison:sha('comparison'),job:sha('job')}
+  if(subject==='placeTree')plan.context={revision:1,seal:null}
   return packet(Buffer.from(JSON.stringify({contract:'rockingest.guide-revision.v1',request:uid(),scope:uid(),operation:'AMEND',
     original:sha('guide'),guide:'Example',sourceId:namespace,importer,plan,edits,review:digest(plan)})))
 }
@@ -723,6 +724,20 @@ test('the owner persists, reconciles and reads back the precise decision and wal
         packets.push(await fixtureTest(db,store,url,region,area))
         packets.push(make('administrative',[[isolated,{kind:'AREA',previous:null,status:'ASSIGNED',
           members:[{country:'country:FR',region:null}],citation:'Test edition, p. 5'},4]],isolated))
+        // Exercise both public and editor views through the real signed importer.
+        const holder=uid(),branch=state(holder,'SECTOR',plain,'Withdrawal fixtures')[1]
+        const b=rockExample('BOULDER',holder),c=rockExample('CLIFF',holder)
+        for(const seed of [branch,b.s,c.s]){
+          await db.query('INSERT INTO climbing.records(id,revision,state) VALUES($1,1,$2)',[seed.record.id,seed])
+          await db.query("INSERT INTO climbing.changes(record_id,revision,state,operation,actor,mutation_id,decision_id) VALUES($1,1,$2,'CREATE','service:rockingest',$3,$4)",[seed.record.id,seed,uid(),uid()])
+        }
+        packets.push(make('cartography',[[b.id,{kind:'BOULDER',...unknown,withdraw:b.withdraw}]],holder))
+        const {sectorRevision,...geometry}={...unknown,withdraw:c.withdraw}
+        const tree=make('placeTree',[[c.id,{mode:'locate',kind:'CLIFF',geometry}]],holder)
+        const treeGraph=await store.loadGraph(db)
+        tree.plan.context.seal=projectTree(treeGraph,tree,core).tree.seal
+        tree.review=digest(tree.plan)
+        packets.push(tree)
         await signedCartography(db,store,url,packets)
         const history=await inspect()
         assert.equal(history.head,3)
@@ -747,6 +762,46 @@ function citeMap(state){
   state.record={...core.resolveRecordState(state),revision:state.record.revision}
   return state
 }
+function rockExample(kind,parent=sectorId){
+  const id=uid(),s=citeMap(state(id,kind,parent,'Position witness')[1])
+  const previous={...empty,point,precision:'APPROXIMATE',horizontalUncertaintyMetres:27,evidenceIds:[sha('point')]}
+  s.contributions[0].fields.spatial=previous
+  s.record={...core.resolveRecordState(s),revision:1}
+  const withdraw={subjectId:s.record.sources[0].subjectId,previous}
+  return {id,s,withdraw}
+}
+for(const kind of ['CLIFF','BOULDER'])test('explicit source-bound position withdrawal '+kind,()=>{
+  const {id,s,withdraw}=rockExample(kind)
+  const g=new Map(graph).set(id,s)
+  const v={kind,...unknown,withdraw}
+  const packet=value=>amend([[id,value]])
+  const apply=(value,state=s)=>revise(new Map(g).set(id,state),packet(value),core).get(id)
+  const next=apply(v)
+  assert.deepEqual(next.contributions,s.contributions)
+  assert.deepEqual(next.record.sources,s.record.sources)
+  assert.equal(next.record.spatial.point,null)
+  assert.equal(next.record.spatial.precision,'UNKNOWN')
+  assert.equal(next.record.spatial.horizontalUncertaintyMetres,null)
+  assert.equal(next.record.spatial.footprint,null)
+  assert.deepEqual(next.record.spatial.evidenceIds.slice(0,2),['rockingest:cartography:v1','basis:unknown'])
+  for(const change of [{withdraw:null},{withdraw:{...withdraw,subjectId:uid()}},
+      {withdraw:{...withdraw,previous:{...withdraw.previous,horizontalUncertaintyMetres:50}}},
+      {footprint},{point},{horizontalUncertaintyMetres:0},{basis:'documented'}])
+    assert.throws(()=>apply({...v,...change}))
+  assert.throws(()=>apply({kind,...unknown}))
+  assert.throws(()=>revise(g,amend([[id,v,2]]),core),/Stale/)
+  assert.throws(()=>revise(g,make('cartography',[[id,v]],sectorId,uid()),core),/source subject/)
+  for(const protectedFields of [{reviewHold:{}},{pendingCorrections:{}},{createdByHuman:true},
+      {corrections:{spatial:s.record.spatial}},{confirmations:[{field:'spatial'}]},
+      {record:{...s.record,spatial:{...s.record.spatial,measurement:{}}}},
+      {contributions:s.contributions.map(c=>({...c,withdrawn:true}))}])
+    assert.throws(()=>apply(v,{...s,...protectedFields}))
+  const {sectorRevision,...geometry}={...unknown,withdraw}
+  const tree=make('placeTree',[[id,{mode:'locate',kind,geometry}]])
+  assert.deepEqual(projectTree(g,tree,core).changes.get(id).record.spatial,next.record.spatial)
+  assert.throws(()=>projectTree(new Map(g).set(id,{...s,confirmations:[{field:'spatial'}]}),tree,core),/Human/)
+})
+
 function exampleDocument(){
   const original=sha('guide'),h=sha('rockingest:pdf:'+original)
   return [h.slice(0,8),h.slice(8,12),'8'+h.slice(13,16),'a'+h.slice(17,20),h.slice(20,32)].join('-')
