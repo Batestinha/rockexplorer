@@ -1,9 +1,9 @@
 import { useEffect } from 'react'
-import type { Map as LibreMap } from 'maplibre-gl'
+import { Marker, type Map as LibreMap } from 'maplibre-gl'
 import type { Item } from './records'
 
 const source = 'rx-selected-path'
-const halo = source + '-halo', stroke = source + '-line', ends = source + '-ends'
+const halo = source + '-halo', stroke = source + '-line'
 const ink = '#c21863'
 
 // A segment is selectable even when no approach uses it. Keep it independent
@@ -13,14 +13,22 @@ export function useSelectedPath(map: LibreMap | undefined, item: Item | undefine
   useEffect(() => {
     if (!map || !line || line.coordinates.length < 2) return
     const points = [line.coordinates[0]!, line.coordinates.at(-1)!]
+    // Parking pins live above the canvas. A ring at the very same point
+    // must remain visible without stealing the pin's click or moving it.
+    const rings = points.map(point => {
+      const element = document.createElement('span')
+      element.setAttribute('aria-hidden', 'true')
+      Object.assign(element.style, {
+        pointerEvents: 'none', zIndex: '1', boxSizing: 'border-box', width: '16px', height: '16px',
+        borderRadius: '50%', border: '3px solid ' + ink, backgroundColor: '#ffffff'
+      })
+      return new Marker({ element, anchor: 'center', subpixelPositioning: true }).setLngLat(point).addTo(map)
+    })
     const paint = () => {
-      if (!map.style || map.getLayer(ends) || !map.getStyle()) return
+      if (!map.style || map.getLayer(stroke) || !map.getStyle()) return
       if (!map.getSource(source)) map.addSource(source, {
         type: 'geojson', tolerance: 0,
-        data: { type: 'FeatureCollection', features: [
-          { type: 'Feature', properties: {}, geometry: line },
-          { type: 'Feature', properties: {}, geometry: { type: 'MultiPoint', coordinates: points } }
-        ] }
+        data: { type: 'Feature', properties: {}, geometry: line }
       })
       for (const [id, color, width] of [[halo, '#ffffff', 9], [stroke, ink, 5]] as const) {
         if (!map.getLayer(id)) map.addLayer({
@@ -28,10 +36,6 @@ export function useSelectedPath(map: LibreMap | undefined, item: Item | undefine
           layout: { 'line-join': 'round' }, paint: { 'line-color': color, 'line-width': width }
         })
       }
-      if (!map.getLayer(ends)) map.addLayer({
-        id: ends, source, type: 'circle', filter: ['==', '$type', 'Point'],
-        paint: { 'circle-radius': 5, 'circle-color': '#ffffff', 'circle-stroke-width': 3, 'circle-stroke-color': ink }
-      })
     }
     // A replacement style can drop custom layers. Idle also covers a style
     // diff. Install without waiting for unrelated base tiles.
@@ -41,8 +45,9 @@ export function useSelectedPath(map: LibreMap | undefined, item: Item | undefine
     return () => {
       map.off('style.load', paint)
       map.off('idle', paint)
+      for (const marker of rings) marker.remove()
       if (!map.getStyle()) return
-      for (const id of [ends, stroke, halo]) if (map.getLayer(id)) map.removeLayer(id)
+      for (const id of [stroke, halo]) if (map.getLayer(id)) map.removeLayer(id)
       if (map.getSource(source)) map.removeSource(source)
     }
   }, [map, line])
