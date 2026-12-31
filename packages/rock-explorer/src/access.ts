@@ -41,14 +41,21 @@ export function parkingWalks(entries: AccessRecord[], parkingId: string, sectorI
 }
 // A target beyond a gap is never an arrival. Saved records carry the same
 // source evidence even when the owner cannot supply directions or a map.
-export function fragment(record: AccessRecord) {
-  const tags = record.spatial?.evidenceIds ?? []
-  if (!tags.includes('rockingest:walk:v1')) return
+export function fragment(record?: AccessRecord, journey?: Journey) {
+  // Cards have the walk tags. A saved detail can retain the reviewed
+  // journey without those tags or the owner's generated notice.
+  const ids = record?.spatial?.evidenceIds ?? []
+  const tags = ids.includes('rockingest:walk:v1') ? ids : []
+  const reviewed = journey?.reviewed ? journey : undefined
   const targets = tags.filter(t => t.startsWith('toward:')).map(t => t.split(':')[1]!)
-  const startGap = tags.includes('start:GAP'), endGap = tags.includes('end:GAP')
-  if (!targets.length && !startGap && !endGap && !tags.includes('scope:PARTIAL') && !tags.includes('scope:UNKNOWN')) return
-  const status = tags.find(t => t.startsWith('access:'))?.slice(7)
-  return { targets, status, startGap, endGap, uncertainty: record.spatial?.horizontalUncertaintyMetres }
+  // Never combine two different snapshots into a new pair of endpoints.
+  const startGap = reviewed ? reviewed.start === 'GAP' : tags.includes('start:GAP')
+  const endGap = reviewed ? reviewed.end === 'GAP' : tags.includes('end:GAP')
+  const unknown = reviewed ? reviewed.scope === 'UNKNOWN' : tags.includes('scope:UNKNOWN')
+  const partial = reviewed ? reviewed.scope === 'PARTIAL' : tags.includes('scope:PARTIAL')
+  if (!targets.length && !startGap && !endGap && !unknown && !partial) return
+  const status = reviewed?.status ?? tags.find(t => t.startsWith('access:'))?.slice(7)
+  return { targets, status, startGap, endGap, unknown, uncertainty: record?.spatial?.horizontalUncertaintyMetres }
 }
 export interface Place { id: string; kind: string; name: string }
 export interface Walk { record: AccessRecord; mode: ApproachMode; preferred: boolean; seconds: number | null; metres: number | null }
@@ -119,7 +126,7 @@ export function readableLegs(legs: Leg[], shortest = 25): Leg[] {
 }
 
 type Journey = import('./records').Item['details']['journey']
-export type ApproachMode = 'mapped' | 'partial' | 'written' | 'unmapped' | 'unknown' | 'unverified'
+export type ApproachMode = 'mapped' | 'fragment' | 'partial' | 'written' | 'unmapped' | 'unknown' | 'unverified'
 
 // A cached leg list cannot override newer or contradictory endpoint evidence.
 function evidence(record: AccessRecord) {

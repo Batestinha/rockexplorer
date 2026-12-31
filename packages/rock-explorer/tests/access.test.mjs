@@ -56,7 +56,7 @@ test('a computed time no walker could match is left out',()=>{
   assert.equal(credibleSeconds(undefined,100),null)
 })
 
-import { approachMode, linkedParking, parkingWalks } from '../src/access.ts'
+import { approachMode, fragment, linkedParking, parkingWalks } from '../src/access.ts'
 test('written access never uses source geometry, cached walks or parking as a mapped path', () => {
   const lot = parking('P',['s'])
   const source = {sectorId:'s',description:'Access: Along the track', parkingId:'P', segmentIds:[], sourceAccess:{originalLine:[[1,2],[3,4]]}}
@@ -92,6 +92,39 @@ test('one parking can have a traced route, an incomplete path and a written alte
     mode:approachMode(r,{legs:[{instruction:'FOLLOW',metres:250}]},linkedParking(r,records)),preferred:false,seconds:null,metres:null
   }))
   assert.deepEqual(sections[0].parkings[0].walks.map(w=>w.mode),['mapped','partial','written'])
+})
+
+test('cards and sparse saved details report the same explicit gaps independently of prose and cached legs', () => {
+  const cached = {legs:[{instruction:'FOLLOW',metres:250}]}
+  const record = walk('a','s',null,{segmentIds:['leg'],description:'',approachPreference:{preferred:true}})
+  for (const [start,end] of [['GAP','GAP'],['GAP','DESTINATION'],['TRAILHEAD','GAP']]) {
+    const journey = {reviewed:true,start,end,scope:'PARTIAL',status:'WITHHELD',blocked:true,navigation:false}
+    const card = {...record,description:'Text '.repeat(200),spatial:{evidenceIds:[
+      'rockingest:walk:v1','scope:PARTIAL','start:'+start,'end:'+end,'access:WITHHELD']}}
+    const info = fragment(card)
+    assert.equal(info.startGap,start==='GAP')
+    assert.equal(info.endGap,end==='GAP')
+    assert.equal(info.status,'WITHHELD')
+    assert.deepEqual(fragment(record,journey),info)
+    assert.deepEqual(fragment(undefined,journey),info)
+    assert.equal(approachMode(card,cached),'partial')
+    assert.equal(approachMode(record,cached,undefined,journey),'partial')
+  }
+})
+
+test('a reviewed journey owns both endpoints without reviving stale advice or inventing a gap', () => {
+  const old = walk('a','s',null,{segmentIds:['leg'],spatial:{evidenceIds:[
+    'rockingest:walk:v1','scope:PARTIAL','start:GAP','end:DESTINATION','access:OPEN']}})
+  const current = {reviewed:true,scope:'PARTIAL',start:'TRAILHEAD',end:'GAP',status:'UNKNOWN',navigation:false}
+  assert.equal(fragment(old,current).startGap,false)
+  assert.equal(fragment(old,current).endGap,true)
+  assert.equal(fragment(old,current).status,'UNKNOWN')
+  const complete = {...current,scope:'COMPLETE',end:'DESTINATION',status:'OPEN',navigation:true,blocked:false}
+  assert.equal(fragment(old,complete),undefined)
+  assert.notEqual(approachMode(old,{legs:[{instruction:'FOLLOW',metres:20}]},undefined,complete),'mapped')
+  assert.equal(fragment(undefined,{...current,reviewed:false}),undefined)
+  const unknown=fragment(undefined,{...current,scope:'UNKNOWN',start:'UNKNOWN',end:'UNKNOWN'})
+  assert.ok(unknown.unknown && !unknown.startGap && !unknown.endGap)
 })
 
 test('source and observation dates cannot look like the end of a restriction', () => {
