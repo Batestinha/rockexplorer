@@ -484,5 +484,11 @@
 .rx-pitch-readings p { white-space:pre-wrap }
 
 .rx-ink-select.rx-map-select { display:grid; grid-template-columns:minmax(0,1fr); margin:0 0 6px }
-.rx-ink-select.rx-map-select select { width:100%; max-width:100%; box-sizing:border-box }
+/* Let the selected edition and page wrap. Keep a native select over the entire
+   visible value for the platform picker, keyboard and assistive technology. */
+.rx-ink-select.rx-map-select select,.rx-map-select .rx-map-caption { grid-area:2/1 }
+.rx-ink-select.rx-map-select select { width:100%; height:100%; max-width:100%; box-sizing:border-box; opacity:0; cursor:pointer; z-index:1 }
+.rx-map-select .rx-map-caption { padding:8px 28px 8px 8px; border:1px solid var(--ui-divider); border-radius:8px; background:var(--ui-card-bg); position:relative }
+.rx-map-select select:focus-visible + .rx-map-caption { outline:2px solid currentColor; outline-offset:2px }
+.rx-map-select .rx-map-caption::after { content:''; position:absolute; right:12px; top:calc(50% - 5px); width:7px; height:7px; border:solid currentColor; border-width:0 2px 2px 0; transform:rotate(45deg) }
 .rx-map-caption,.rx-caption + small,.rx-lightbox + small { display:block; white-space:normal; overflow-wrap:anywhere }

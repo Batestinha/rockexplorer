@@ -12,11 +12,19 @@ import { grade, isClimb, label, marked, useRead, type Entry, type Item, type Pag
 import { climbNotes, legendPath, type Note } from './legend'
 import { markedView, guideKey, pairedOriginal, fullFrames, originalFallback, printedPhoto, printedMembers, printedNumber, guideAlbum, guidePlace, placeMapViews, photos, photoPanels, splitPhoto, preferPanels, linkedSheet, coversNumbering, sameNumbering, type Slide, type Sheet } from './album'
 
+function mapPurpose(image: Slide,t: Context['t']) {
+  switch(image.source?.purpose){
+    case 'HISTORICAL': return t('Historical reference','Referência histórica')
+    case 'ACCESS_DRAWING': return t('Access illustration','Ilustração de acesso')
+    case 'OVERVIEW': return t('Geographic overview','Enquadramento geográfico')
+    default: return t('Purpose not recorded','Finalidade por indicar')
+  }
+}
+
 function webCaption(image:Slide,t:Context['t']){
   const source=image.source
   if(source?.role!=='WEB'||!source.web)return
-  const purpose=source.purpose==='HISTORICAL'?t('Historical reference','Referência histórica'):
-    source.purpose==='ACCESS_DRAWING'?t('Access illustration','Ilustração de acesso'):t('Geographic overview','Enquadramento geográfico')
+  const purpose=mapPurpose(image,t)
   const {gallery,entry,variant}=source.web
   return [purpose,t('Gallery','Galeria')+' '+gallery,t('Entry','Entrada')+' '+entry,
     variant==='original'?t('Original','Original'):t('Indexed JPEG','JPEG indexado')].join(' · ')
@@ -130,11 +138,11 @@ export function PlaceMaps({ctx,item}:{ctx:Context;item:Item}) {
   function caption(m:Slide) {
     const s=m.source
     const web=webCaption(m,t)
-    if(web)return web
+    if(web)return [web, m.attribution].filter(Boolean).join(' · ')
     const figure=s?.role==='FIGURE'||m.pages
     const role=s?.joinedPages?t('Joined figure','Figura unida'):figure?t('Figure','Figura'):s?.role==='PAGE'?t('Full page','Página inteira'):t('Guide map','Mapa do guia')
-    const pages=s?.joinedPages ?? (m.pages ? undefined : s ? [s.page] : undefined)
-    return [role,pages && 'PDF '+pages.join('–'),
+    const pages=s?.joinedPages ?? (m.pages || !s?.page ? undefined : [s.page])
+    return [mapPurpose(m,t), m.attribution, role,pages && 'PDF '+pages.join('–'),
       m.pages && !s?.joinedPages ? t('Pages','Páginas')+' '+m.pages.join('–')
         : s?.printedPage && t('Printed page','Página impressa')+' '+s.printedPage].filter(Boolean).join(' · ')
   }
@@ -149,14 +157,13 @@ export function PlaceMaps({ctx,item}:{ctx:Context;item:Item}) {
         <select value={index} onChange={e=>select(Number(e.target.value))}>
           {views.map((view,i)=><option key={view.id} value={i}>{i+1} / {views.length} · {caption(view)}</option>)}
         </select>
-      </label> : null}
-      <strong className="rx-map-caption" aria-live="polite">{caption(image)}</strong>
+        <span className="rx-map-caption" aria-hidden="true">{index+1} / {views.length} · {caption(image)}</span>
+      </label> : <strong className="rx-map-caption">{caption(image)}</strong>}
       {failed ? <div role="alert">{t('Image unavailable','Imagem indisponível')}
         <Button onClick={()=>select(index)}>{t('Retry','Repetir')}</Button></div>
         : <div key={image.id} className="rx-lightbox" data-zoom={zoom} tabIndex={0}>
           <img alt={caption(image)+' · '+item.name} src={'/api/v1/explorer/media/'+image.sha256} onError={()=>setFailed(true)}/>
         </div>}
-      {image.attribution && <small>{image.attribution}</small>}
       <p className="rx-dim">{mapNotice(image,t)}</p>
     </DialogPanel>}
   </div>
