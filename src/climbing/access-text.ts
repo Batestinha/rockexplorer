@@ -24,3 +24,34 @@ export function separateDescription(text:string){
   return text.split(/\r?\n[ \t]*\r?\n/u)
     .filter(p=>/^(?:Description|History|Hazards): \S/u.test(p)).join('\n\n');
 }
+
+type PassageRule={kind?:string;id?:string;sourceId?:string|undefined;evidenceIds?:string[]|undefined}
+const prefix='rockingest:passages:v1:'
+
+/** This is an area decision on one exact published sector description.
+ * Neither advisory prose nor the order of car parks defines its scope. */
+export function passageTarget(rule:PassageRule,area:string){
+  if(rule.kind!=='SITE_PRACTICE'||!rule.sourceId||rule.evidenceIds?.length!==2||
+    !rule.evidenceIds.every(v=>/^[0-9a-f]{64}$/u.test(v))||!rule.id?.startsWith(prefix+area+':'))return
+  return rule.id.split(':')[4]
+}
+
+export function projectPassages(area:string,sector:string,description:string,rules:PassageRule[],
+  digest:(source:string)=>string){
+  const matches=rules.filter(r=>passageTarget(r,area)===sector)
+  const [first]=matches
+  if(!first)return
+  // An unrelated revision does not change a selector. A changed description
+  // cannot safely be re-indexed until reviewed, even if its length matches.
+  const stale={sector,conflict:true,current:''}
+  if(matches.some(r=>r.id!==first.id||r.sourceId!==first.sourceId||
+    r.evidenceIds?.some((v,i)=>v!==first.evidenceIds?.[i])))return stale
+  const fields=first.id!.split(':')
+  if(fields.length!==8||!/^\d+$/u.test(fields[5]!)||fields[6]!==digest(description)||
+    !/^\d+(,\d+)*$/u.test(fields[7]!))return stale
+  const indices=fields[7]!.split(',').map(Number)
+  const parts=description.split(/\r?\n[ \t\r\n]*\n/u)
+  if(indices.some((n,i)=>n>=parts.length||i>0&&n<=indices[i-1]!))return stale
+  const hidden=new Set(indices)
+  return {sector,conflict:false,current:parts.filter((_,i)=>!hidden.has(i)).join('\n\n')}
+}

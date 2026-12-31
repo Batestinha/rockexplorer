@@ -4,7 +4,8 @@ import { useState } from 'react'
 import { Alert, Button, Tag } from '@topomare/ui'
 import { ChevronRight } from 'lucide-react'
 import type { Context } from '@rock/contract'
-import { accessText, separateDescription } from '@topomare/rockexplorer/climbing/access-text'
+import { accessText, passageTarget, projectPassages, separateDescription } from '@topomare/rockexplorer/climbing/access-text'
+import { sha256Hex } from '@topomare/rockexplorer/climbing/unverified'
 import { approachDerived } from '@topomare/rockexplorer/climbing/approach-display'
 import { shownPreferred } from '@topomare/rockexplorer/climbing/access-presentation'
 import { accessSections, approachMode, type ApproachMode, credibleSeconds, orderWalks, readableLegs, shownMetres, type AccessRecord, type AccessSection, type Leg, type Place, type Walk } from './access'
@@ -124,6 +125,16 @@ function Walks({ctx,walks,blocked}:{ctx:Context;walks:Walk[];blocked:boolean}){
 
 const detailUrl=(id?:string)=>id ? '/v1/explorer/detail?'+new URLSearchParams({id}) : null
 
+// A partial save can retain an inherited rule without the area detail.
+// Conflicting generations of the same selection need a fresh read.
+function sectorPassages(sector:Item|undefined,area:Item|undefined,places:Item[]){
+  const aid=sector?.parentId
+  if(!sector||!aid)return
+  const snapshots=places.flatMap(p=>p.details.accessNotices??[])
+  return projectPassages(aid,sector.id,sector.description,
+    [...(area?.id===aid?rules(area):[]),...snapshots.flatMap(n=>n.placeId===aid&&n.rule?[n.rule]:[])],sha256Hex)
+}
+
 // A wide page and a shared car park can link to sectors with different
 // rules. Check each displayed destination independently in the current grant.
 function useDestination(ctx:Context,id?:string,area?:Item){
@@ -135,7 +146,8 @@ function useDestination(ctx:Context,id?:string,area?:Item){
   const verified=aid&&publicPlace(owner,aid,'AREA')?owner:undefined
   const complete=!!sector&&(!area&&!aid||!!verified)
   const places=[...(sector?[sector]:[]),...(verified?[verified]:[])]
-  return {loading:read.loading||parent.loading,blocked:!!id&&accessDecision(places,complete).blocked}
+  return {loading:read.loading||parent.loading,blocked:!!id&&accessDecision(places,complete).blocked,
+    sector,verified}
 }
 
 function Section({ ctx, section, scope }: { ctx: Context; section: AccessSection; scope:Scoped['scope'] }) {
@@ -195,15 +207,16 @@ export function useAccessScope(ctx:Context,item:Item){
     (!!access&&!currentAccess(access))||(item.kind==='APPROACH'&&!!access?.sectorId&&access.sectorId!==sid))
   const blocked=decision.blocked||stale||linked||!!journey?.blocked||journey?.status==='CLOSED'||journey?.status==='WITHHELD'||
     !!access?.spatial?.evidenceIds?.some(tag=>tag==='access:CLOSED'||tag==='access:WITHHELD')
-  return {places,loading,complete,blocked,shared,scoped:decision.scoped,retry:failed.length?()=>failed.forEach(read=>read.retry()):undefined}
+  const passages=sectorPassages(sector,area,places)
+  return {places,loading,complete,blocked,shared,passages,scoped:decision.scoped,retry:failed.length?()=>failed.forEach(read=>read.retry()):undefined}
 }
 
 type Scoped={ctx:Context;item:Item;scope:ReturnType<typeof useAccessScope>}
 const navigation=(place:Item)=>rules(place).find(r=>r.kind==='SITE_PRACTICE'&&r.id==='rockingest:directions')
-function directions(place:Item){
+function directions(place:Item,scope:Scoped['scope']){
   const nav=navigation(place)
   if(rules(place).some(r=>r.id==='rockingest:withheld'))return []
-  return nav?[nav.text]:accessText(place.description).notes
+  return nav?[nav.text]:accessText(scope.passages?.sector===place.id?scope.passages.current:place.description).notes
 }
 
 function practiceLabel(t:Translate,r:Observation){
@@ -231,7 +244,7 @@ function ruleLabel(t:Translate,r:Observation){
 
 type LegacyNotice = NonNullable<Item['details']['accessNotices']>[number]
 
-function GuideExcerpt({ctx,item,scope,notice}:Scoped & {notice:LegacyNotice}){
+function GuideExcerpt({ctx,item,scope,notice,first}:Scoped & {notice:LegacyNotice;first:boolean}){
   const {t}=ctx
   // Shared parking has no single parent. Keep a linked sector's warning
   // visible only after checking that sector and its own area independently.
@@ -239,8 +252,19 @@ function GuideExcerpt({ctx,item,scope,notice}:Scoped & {notice:LegacyNotice}){
     item.details.accessPlaces?.some(place=>place.id===notice.placeId)?notice.placeId:undefined
   const check=useDestination(ctx,id)
   const text=<>{notice.text}{notice.unverified&&<Mark t={t}/>}</>
-  if(id&&!check.loading&&!check.blocked)return <Alert tone="warning" title={t('Restrictions','Restrições')}
-    detail={<p><strong>{notice.placeName}: </strong>{text}</p>}/>
+  if(id&&!check.loading&&!check.blocked&&check.sector){
+    // Shared parking may retain a stale convenience excerpt. Recompute
+    // only this destination's current notices once, preserving other links.
+    const selection=sectorPassages(check.sector,check.verified,[item,check.sector])
+    const current=selection?accessText(selection.current).notices:undefined
+    if(!selection||!selection.conflict){
+      if(current&&(!first||!current.length))return null
+      return <Alert tone="warning" title={t('Restrictions','Restrições')}
+        detail={current?current.map((line,i)=><p key={i}><strong>{notice.placeName}: </strong>{line}
+          {marked(check.sector!,'description')&&<Mark t={t}/>}</p>):
+          <p><strong>{notice.placeName}: </strong>{text}</p>}/>
+    }
+  }
   return <details className="rx-steps rx-excerpt">
     <summary>{notice.placeName} · {t('Guide excerpt','Excerto do guia')} · {reference(t)}</summary>
     <p className="rx-description">{text}</p>
@@ -250,13 +274,22 @@ function GuideExcerpt({ctx,item,scope,notice}:Scoped & {notice:LegacyNotice}){
 export function Restrictions({ ctx, item, scope }: Scoped) {
   const { t } = ctx
   type Attribution={name:string;kind:string;guide?:string|undefined;unverified?:boolean|undefined}
-  type Row={rule:Observation;owners:Attribution[]}
+  type Row={rule:Observation;owners:Attribution[];passage?:string}
   const general:Row[]=[], withheld:Row[]=[]
-  function add(rule:Observation,owner:Attribution){
+  function add(rule:Observation,owner:Attribution,id:string){
+    const target=passageTarget(rule,id)
+    if(target){
+      const sector=scope.places.find(p=>p.kind==='SECTOR'&&p.id===target&&p.parentId===id)
+      const linked=item.details.accessPlaces?.find(p=>p.id===target)
+      const child=item.view?.children.find(p=>p.id===target)
+      if(item.id===id||sector||linked)
+        withheld.push({rule,owners:[owner],passage:sector?.name??linked?.name??child?.name??target})
+      return
+    }
     if(rule.kind==='SITE_PRACTICE'&&rule.id==='rockingest:directions')return
     if(rule.kind==='SITE_PRACTICE'&&rule.id==='rockingest:withheld'){
       // Combine only identical withholding notices. Each scope keeps its own source and mark.
-      const same=withheld.find(row=>row.rule.text===rule.text&&row.rule.reason===rule.reason&&
+      const same=withheld.find(row=>!row.passage&&row.rule.text===rule.text&&row.rule.reason===rule.reason&&
         row.rule.mandatory===rule.mandatory&&row.rule.sourceDate===rule.sourceDate&&
         row.rule.observedAt===rule.observedAt&&row.rule.validFrom===rule.validFrom&&
         row.rule.validUntil===rule.validUntil&&row.rule.recurrence?.start===rule.recurrence?.start&&
@@ -269,9 +302,10 @@ export function Restrictions({ ctx, item, scope }: Scoped) {
     for(const rule of rules(place)){
       const source=place.view?.record?.sources?.find(s=>s.sourceId===rule.sourceId)
       add(rule,{name:place.name,kind:place.kind,guide:source?.guide??source?.title,
-        unverified:marked(place,'information','accessRules')})
+        unverified:marked(place,'information','accessRules')},place.id)
     }
   }
+  const selected=scope.places.find(p=>p.id===scope.passages?.sector)
   const extracted=accessText(item.description).notices
   const notices:NonNullable<Item['details']['accessNotices']> = item.details.accessNotices ??
     extracted.map(text => ({ placeId:item.id,placeName:item.name,text,unverified:!!marked(item,'description') }))
@@ -283,9 +317,12 @@ export function Restrictions({ ctx, item, scope }: Scoped) {
     const place=scope.places.find(p=>p.id===n.placeId)
     if(n.rule){
       // A loaded scope supersedes its snapshot, including removals and changed wording.
-      if(!place)add(n.rule,{name:n.placeName,kind:n.placeKind??'PLACE',guide:n.guide,unverified:n.unverified})
+      if(!place)add(n.rule,{name:n.placeName,kind:n.placeKind??'PLACE',guide:n.guide,unverified:n.unverified},n.placeId)
       return false
     }
+    // The exported convenience list has no paragraph indices. Rebuild
+    // this sector's extracted notices only from the retained paragraphs.
+    if(n.placeId===selected?.id)return false
     if(place&&rules(place).some(rule=>rule.text===n.text))return false
     if(scope.blocked||scope.shared){
       // Keep local journey status and independent warnings. A stale or
@@ -298,11 +335,16 @@ export function Restrictions({ ctx, item, scope }: Scoped) {
     }
     return true
   })
+  if(selected&&scope.passages&&!scope.blocked&&!scope.shared){
+    for(const text of accessText(scope.passages.current).notices)
+      other.push({placeId:selected.id,placeName:selected.name,text,unverified:!!marked(selected,'description')})
+  }
   // The guide identifies the catalogue record. It may predate the notice.
   const catalogue=(name:string)=>t('Catalogue reference','Referência do catálogo')+' · '+name
-  const render=({rule,owners}:Row,i:number)=><p key={'rule'+i} style={{overflowWrap:'anywhere'}}>
+  const render=({rule,owners,passage}:Row,i:number)=><p key={'rule'+i} style={{overflowWrap:'anywhere'}}>
     <strong>{owners.map((o,j)=><span key={j}>{j>0&&' / '}{label(t,o.kind)} · {o.name}
-      {owners.length>1&&o.guide&&' · '+catalogue(o.guide)}{o.unverified&&<Mark t={t}/>}</span>)} · {ruleLabel(t,rule)}</strong><br/>
+      {owners.length>1&&o.guide&&' · '+catalogue(o.guide)}{o.unverified&&<Mark t={t}/>}</span>)} · {passage?
+        t('Selected guide passages withheld','Excertos do guia suspensos')+' · '+passage:ruleLabel(t,rule)}</strong><br/>
     {rule.text}{rule.reason && rule.reason!==rule.text && ' · '+rule.reason}
     {owners.length===1&&owners[0]?.guide&&<><br/><small>{catalogue(owners[0].guide)}</small></>}</p>
   return <>
@@ -316,8 +358,11 @@ export function Restrictions({ ctx, item, scope }: Scoped) {
       {other.map((notice, i) => <p key={i}>{notice.placeId !== item.id && <strong>{notice.placeName}: </strong>}{notice.placeId === item.id && !notice.rule ? journeyNotice(item, notice.text, t) : notice.text}{notice.unverified && <Mark t={t} />}</p>)}
     </>} />}
     {!!withheld.length&&<Alert tone="warning" title={t('Navigation notice','Aviso de orientação')} detail={withheld.map(render)}/>}
+    {scope.passages?.conflict&&<Alert tone="warning" title={t('Guide passage conflict','Conflito nos excertos do guia')}
+      detail={t('The saved selection no longer matches. Sector guide text is for reference only.',
+        'A seleção guardada já não corresponde ao texto. Texto do setor apenas para consulta.')}/>}
     {!scope.loading&&historical.map((notice,i)=><GuideExcerpt key={JSON.stringify([item.id,notice.placeId,notice.text,i])}
-      ctx={ctx} item={item} scope={scope} notice={notice}/>)}
+      ctx={ctx} item={item} scope={scope} notice={notice} first={historical.findIndex(n=>n.placeId===notice.placeId)===i}/>)}
   </>
 }
 
@@ -381,10 +426,11 @@ export function GettingThere({ ctx, item, scope }: Scoped) {
   const verified=note?.role==='VERIFIED_NAVIGATION'&&allowed&&!marked(item,'climb','locationHint')&&
     scope.places.some(p=>p.kind==='AREA')&&scope.places.some(p=>p.kind==='SECTOR'&&p.id===climb?.sectorId)&&
     (climb?.rockId?!!formationRef(item):item.parentId===climb?.sectorId)
-  const local=scope.blocked||(!allowed&&navigation(item))?[]:directions(item)
-  const inherited=!sections.length&&!local.length&&!verified&&allowed
-    ? scope.places.slice(1).find(p=>['SECTOR','AREA'].includes(p.kind)&&directions(p).length) : undefined
-  const notes=inherited?directions(inherited):local
+  const local=scope.blocked||(!allowed&&navigation(item))?[]:directions(item,scope)
+  const inherited=!sections.length&&!local.length&&!verified&&allowed&&scope.passages?.sector!==item.id
+    ? scope.places.slice(1).find(p=>['SECTOR','AREA'].includes(p.kind)&&
+      (p.id===scope.passages?.sector||directions(p,scope).length)) : undefined
+  const notes=inherited?directions(inherited,scope):local
   const source=inherited??item
   if (!sections.length && !notes.length && !verified && !scope.scoped && (wide || !(sector || item.kind === 'SECTOR'))) return null
   return <section className="rx-there">
@@ -443,11 +489,13 @@ export function FromParking({ctx,item,scope}:Scoped){
 export function GuideDescription({ctx:{t},item,scope,description}:Scoped & {description:string}){
   if(scope.loading)return null
   const historical=scope.blocked||scope.shared
-  if(historical&&item.description){
-    const separate=separateDescription(item.description)
+  const selection=scope.passages?.sector===item.id?scope.passages:undefined
+  if((historical||selection)&&item.description){
+    const current=selection?.current??item.description
+    const separate=historical?separateDescription(current):accessText(current).description
     return <>
       {separate&&<p className="rx-description">{separate}{marked(item,'description')&&<Mark t={t}/>}</p>}
-      <details key={item.id} className="rx-steps rx-reference">
+      <details key={JSON.stringify([item.id,item.description,selection?.current])} className="rx-steps rx-reference">
         <summary>{t('Guide text','Texto do guia')} · {reference(t)}</summary>
         <p className="rx-description">{item.description}{marked(item,'description')&&<Mark t={t}/>}</p>
       </details>

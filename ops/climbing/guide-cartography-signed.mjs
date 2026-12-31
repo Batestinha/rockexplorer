@@ -170,7 +170,16 @@ export async function signedCartography(db,store,url,packets){
         const {ClimbingStore}=await import('../../services/climbing-api/dist/store.js')
         const reader=await new ClimbingStore(db).explorer(['PUBLIC'])
         const view=reader.item(id).view.record
-        if(v.notice)assert.deepEqual(view.information.accessRules,[v.notice])
+        if(v.withholdPassages){
+          const target=v.withholdPassages.sectorId
+          const rules=view.information.accessRules
+          assert.deepEqual(rules.slice(0,-1),old.record.information.accessRules)
+          assert.equal(rules.at(-1).text,v.withholdPassages.text)
+          for(const row of [reader.item(target),reader.snapshot({within:target}).items.find(x=>x.id===target)]){
+            assert.equal(row.description,before.find(s=>s.record.id===target).record.description)
+            assert(row.details.accessNotices.some(n=>n.placeId===id&&n.rule?.id===rules.at(-1).id))
+          }
+        }else if(v.notice)assert.deepEqual(view.information.accessRules,[v.notice])
         else assert.equal(view.name,v.name)
         console.log('PASS signed independent access',stored.record.kind,'unchanged drafts, links, rollback and public read')
         continue

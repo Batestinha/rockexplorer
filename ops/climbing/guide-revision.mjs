@@ -1204,6 +1204,7 @@ function conditionRule(environment,basis){
   return {id,rule:{id,kind:'SITE_PRACTICE',text,...basis,...(sourceDate!==undefined?{sourceDate}:{})}}
 }
 
+const passagePrefix='rockingest:passages:v1:'
 function accessInformation(r,value,p,assessment,rock){
   const navIds=['rockingest:directions','rockingest:withheld']
   const before=r.information?.accessRules??[]
@@ -1214,6 +1215,10 @@ function accessInformation(r,value,p,assessment,rock){
     const conditions=before.filter(x=>reserved(x.id))
     const rules=Object.hasOwn(value,'accessRules')?value.accessRules:before.filter(x=>!navIds.includes(x.id)&&!reserved(x.id))
     assert(Array.isArray(rules),'Expected complete access rule list')
+    if(Object.hasOwn(value,'accessRules')){
+      const passages=list=>list.filter(x=>x.id?.startsWith(passagePrefix))
+      assert.deepEqual(passages(rules),passages(before),'Preserve passage decisions through independentAccess')
+    }
     for(const rule of rules){
       assert(typeof rule.id==='string'&&rule.id===rule.id.trim()&&!navIds.includes(rule.id)&&!reserved(rule.id),
         'Use dedicated navigation and environment fields')
@@ -1312,6 +1317,17 @@ export const accessScopeSQL=`WITH RECURSIVE target AS (
 ), context AS (
  SELECT r.id,r.revision,r.state#>>'{record,kind}' kind,r.state#>>'{record,parentId}' parent,
  r.state#>>'{record,stage}' stage,r.state#>>'{record,visibility}' visibility,
+ CASE WHEN r.state#>>'{record,kind}'='SECTOR' AND r.state#>>'{record,parentId}'=$1
+   AND r.state#>>'{record,visibility}'='PUBLIC' AND r.state#>>'{record,stage}' NOT IN ('ARCHIVED','BUSTED')
+   AND NOT (r.state->'record') ? 'obsolete'
+   THEN jsonb_build_object(
+     'descriptionSha256',encode(sha256(convert_to(r.state#>>'{record,description}','UTF8')),'hex'),
+     'paragraphs',cardinality(regexp_split_to_array(r.state#>>'{record,description}',
+       chr(10)||'[ '||chr(9)||chr(13)||chr(10)||']*'||chr(10))),
+     'cited',EXISTS(SELECT FROM jsonb_array_elements(r.state#>'{record,sources}') s
+       JOIN origin o ON o.source::text=s->>'sourceId'),
+     'directions',EXISTS(SELECT FROM jsonb_array_elements(r.state#>'{record,information,accessRules}') a
+       WHERE a->>'id'='rockingest:directions')) END legacy,
  CASE WHEN r.state ?| ARRAY['reviewHold','pendingCompletion'] OR r.state#>>'{record,review}' IN ('PENDING','MARKED_PENDING')
    THEN 'HOLD' WHEN r.state ? 'pendingCorrections' THEN 'PROTECTED_DRAFT'
    WHEN r.state ? 'pendingUpdate' THEN 'PENDING_OVERLAY' ELSE 'UNCHANGED' END status
@@ -1372,6 +1388,34 @@ SELECT jsonb_build_object('id',t.id,'revision',t.revision,'kind',t.kind,'parent'
  AND NOT EXISTS(SELECT FROM context WHERE visibility IS DISTINCT FROM 'PUBLIC')
  AND NOT EXISTS(SELECT FROM needed n LEFT JOIN climbing.records r ON r.id=n.id WHERE r.id IS NULL)`
 
+function passageRules(area,before,refs,p,assessment,decision){
+  const {sectorId,revision,descriptionSha256,paragraphs,text,replaces}=decision
+  assert.deepEqual(decision,{sectorId,revision,descriptionSha256,paragraphs,text,replaces})
+  const target=refs.get(sectorId)
+  assert(uuid(area.id)&&uuid(sectorId)&&target?.kind==='SECTOR'&&target.parent===area.id&&
+    ['UNCHANGED','PROTECTED_DRAFT'].includes(target.status)&&target.legacy?.cited===true,
+    'Expected a current public child sector citing the sealed source, without holds or unresolved overlay')
+  assert(target.legacy.directions===false,'Explicit directions require separate review')
+  assert(target.revision===revision&&hex(descriptionSha256)&&descriptionSha256===target.legacy.descriptionSha256,
+    'Refresh sector revision and exact public description digest')
+  assert(Array.isArray(paragraphs)&&paragraphs.length&&paragraphs.every((n,i)=>Number.isSafeInteger(n)&&
+    n>=0&&n<target.legacy.paragraphs&&(!i||n>paragraphs[i-1])),'Use ascending distinct zero-based paragraph indices')
+  assert(typeof text==='string'&&text&&text.trim()===text,'Supply exact scoped notice wording')
+  const prefix=passagePrefix+area.id+':'+sectorId+':'
+  const prior=before.filter(r=>r.id.startsWith(prefix))
+  assert(prior.length<=1&&replaces===(prior[0]?.id??null),'Conflict: supply the exact previous passage rule ID or null')
+  const id=prefix+revision+':'+descriptionSha256+':'+paragraphs.join(',')
+  assert(id.length<=512,'Passage selector exceeds the owner rule ID limit')
+  const rule={id,kind:'SITE_PRACTICE',text,sourceId:p.sourceId,evidenceIds:[assessment,p.original]}
+  if(!prior.length)return [...before,rule]
+  const [old]=prior
+  assert(old.kind===rule.kind&&old.sourceId===p.sourceId&&old.evidenceIds?.length===2&&
+    old.evidenceIds[1]===p.original&&hex(old.evidenceIds[0])&&
+    Object.keys(old).every(k=>Object.hasOwn(rule,k))&&!isDeepStrictEqual(old,rule),
+    'Protected, conflicting or unchanged passage rule')
+  return before.map(r=>r===old?rule:r)
+}
+
 function independentAccess(graph,p,core,histories){
   assert(p.operation==='AMEND'&&p.edits.length===1,'One independent access decision required')
   const [a]=p.plan.actions,[e]=p.edits,{assessment,value}=e
@@ -1400,12 +1444,22 @@ function independentAccess(graph,p,core,histories){
     assert(pendingUpdate&&scope.pending&&sector.parentId===r.id&&parent.kind==='REGION'&&
       pendingUpdate.requestId===scope.origin.assembly&&!Object.hasOwn(pendingUpdate.contribution.fields,'information'),
       'Independent notice requires a disjoint machine overlay')
-    const {notice}=value
-    assert.deepEqual(value,{seal,sectorRevision,notice})
+    const {notice,withholdPassages}=value
     const before=r.information?.accessRules??[]
-    assert(!before.some(rule=>rule.id===notice.id),'Use a new notice identity')
-    accessInformation(r,{accessRules:[notice]},p,assessment,false)
-    patch={information:{schemaVersion:1,...r.information,accessRules:[...before,notice]}}
+    let accessRules
+    if(withholdPassages){
+      assert.deepEqual(value,{seal,sectorRevision,withholdPassages})
+      if(withholdPassages.replaces!=null)
+        assert(state.corrections.information&&isDeepStrictEqual(state.corrections.information,r.information),
+          'Protected or unresolved passage provenance')
+      accessRules=passageRules(r,before,refs,p,assessment,withholdPassages)
+    }else{
+      assert.deepEqual(value,{seal,sectorRevision,notice})
+      assert(!before.some(rule=>rule.id===notice.id),'Use a new notice identity')
+      accessRules=[...before,notice]
+      accessInformation({},{accessRules:[notice]},p,assessment,false)
+    }
+    patch={information:{schemaVersion:1,...r.information,accessRules}}
   }else{
     assert(r.kind==='PARKING'&&!pendingUpdate&&parent.kind==='AREA'&&r.parentId===sector.parentId&&
       r.sectorIds.includes(sector.id),'Expected a linked parking in this area')

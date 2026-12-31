@@ -3,6 +3,9 @@ import {readFileSync as read} from 'node:fs'
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
 import * as core from '../../dist/climbing/record-state.js'
+import {accessText,projectPassages} from '../../dist/climbing/access-text.js'
+import {sha256Hex} from '../../dist/climbing/unverified.js'
+import {ClimbingExplorerIndex} from '../../dist/climbing/explorer.js'
 import {packet,revise,accessScopeSQL} from './guide-revision.mjs'
 
 const sha=x=>createHash('sha256').update(x).digest('hex')
@@ -11,6 +14,8 @@ const importer=sha(read(new URL('./guide-revision.mjs',import.meta.url)))
 const [region,area,parking,sourceId,assembly,anchor,...others]=Array.from({length:10},()=>uid())
 const sectors=[anchor,...others],original=sha('fixture'),assessment=sha('inspection')
 const notice={kind:'SITE_PRACTICE',id:'fixture',text:'Fixture',sourceId,evidenceIds:[assessment,original]}
+const description='Other facts\r\n\r\nAccess: Earlier route\n\nContinuation\n \nAccess: Alternative'
+const selection={sectorId:others[0],revision:1,descriptionSha256:sha(description),paragraphs:[1,2],text:'Fixture notice',replaces:null}
 const dependency=(id,kind,parent)=>({id,revision:1,kind,parent,status:'UNCHANGED',stage:'SCOUTED'})
 const scope=id=>({id,revision:1,kind:id===area?'AREA':'PARKING',pending:id===area,
   parent:id===area?region:area,anchor,links:id===area?[]:sectors,
@@ -24,6 +29,7 @@ function sample(id,kind,parentId){
     description:'',sources:[],characteristics:[],media:[],establishment:[],grade:null,
     sectorIds:kind==='PARKING'?sectors:[],sectorId:null,parkingId:null,segmentIds:[],line:null}
   if(kind==='PARKING')fields.spatial={...fields.spatial,precision:'PRECISE',horizontalUncertaintyMetres:5,point:{type:'Point',coordinates:[10,20]}}
+  if(id===selection.sectorId)Object.assign(fields,{description,sources:[{sourceId,subjectId:id}]})
   const contribution={key:'rocksuite:'+sourceId+':'+id,revision:1,fields,withdrawn:false,claimIds:[assessment]}
   const s=core.RecordStateSchema.parse({record:{id,revision:1,...fields},createdByHuman:false,
     contributions:[contribution],corrections:{}})
@@ -35,10 +41,10 @@ const graph=new Map([sample(region,'REGION',null),sample(area,'AREA',region),
   ...sectors.map(id=>sample(id,'SECTOR',area)),sample(parking,'PARKING',area)])
 
 function request(id,proof,override={}){
-  const value={seal:hash(proof),sectorRevision:1,...(id===area?{notice}:{name:'Fixture B',description:'Fixture C'}),...override}
+  const value={seal:hash(proof),sectorRevision:1,...(id===area?(override.withholdPassages?{}:{notice}):{name:'Fixture B',description:'Fixture C'}),...override}
   const finding=hash([assessment,value])
   const plan={subject:'placeAccess',job:assessment,comparison:assessment,sectorId:anchor,
-    actions:[{recordId:id,revision:1,decision:'correct',finding}]}
+    actions:[{recordId:id,revision:proof.revision,decision:'correct',finding}]}
   return packet(Buffer.from(core.canonicalValue({contract:'rockingest.guide-revision.v1',operation:'AMEND',
     request:uid(),scope:uid(),original,guide:'Fixture',sourceId,importer,plan,review:hash(plan),
     edits:[{field:'independentAccess',assessment,finding,value}]})))
@@ -72,6 +78,73 @@ for(const id of [area,parking])test('independent access on '+scope(id).kind+' pr
   }
 })
 
+test('one area passage directive preserves published prose, private drafts and independent arrivals',()=>{
+  const proof=scope(area),before=structuredClone(graph)
+  const target=proof.dependencies.find(d=>d.id===selection.sectorId)
+  target.legacy={descriptionSha256:sha(description),paragraphs:4,directions:false,cited:true}
+  const apply=(fields={},state=graph.get(area),history=[],override={})=>revise(new Map(graph).set(area,state),
+    request(area,proof,{withholdPassages:{...selection,...fields},...override}),core,
+    new Map([['accessScope',proof],[area,history]]))
+  const changes=apply(),next=changes.get(area)
+  assert.deepEqual([...changes.keys()],[area])
+  const rule=next.record.information.accessRules[0]
+  assert.deepEqual(rule,{...notice,id:'rockingest:passages:v1:'+area+':'+selection.sectorId+':1:'+sha(description)+':1,2',text:selection.text})
+  const project=(text,rules=[rule],target=selection.sectorId)=>projectPassages(area,target,text,rules,sha256Hex)
+  assert.deepEqual(project(description,[rule,rule]),{sector:selection.sectorId,conflict:false,current:'Other facts\n\nAccess: Alternative'})
+  assert.equal(project(description,[notice]),undefined)
+  assert.equal(project(description,[rule],anchor),undefined)
+  assert.equal(project(description+'!').conflict,true)
+  assert.equal(project(description,[rule,{...rule,sourceId:uid()}]).conflict,true)
+  const alternate=rule.id.replace(/1,2$/,'1')
+  assert.equal(project(description,[rule,{...rule,id:alternate}]).conflict,true)
+  const repeated='Access: Identical\n\nAccess: Identical\n\nAccess: Restrictions elsewhere'
+  const result=project(repeated,[{...rule,id:alternate.replace(sha(description),sha(repeated))}])
+  assert.deepEqual(accessText(result.current),{description:'',notes:['Identical'],notices:['Restrictions elsewhere']})
+  const arrival=structuredClone(graph.get(parking).record)
+  arrival.id=uid()
+  arrival.sectorIds=[]
+  arrival.spatial.evidenceIds=['rockingest:walk:v1','arrival:'+area,'origin:UNLINKED','access:UNKNOWN']
+  const entries=[...new Map(graph).set(area,next).values(),{record:arrival}]
+  const reader=new ClimbingExplorerIndex(entries.map(({record})=>
+    ({record,updatedAt:'2026-01-01T00:00:00Z'})),new Map(),'fixture')
+  for(const item of [reader.item(selection.sectorId),reader.snapshot({within:selection.sectorId}).items.find(x=>x.id===selection.sectorId),
+      reader.exportPage({within:selection.sectorId}).items.find(x=>x.id===selection.sectorId)]){
+    assert.equal(item.description,description)
+    assert.deepEqual(item.details.accessNotices.map(n=>n.rule),[rule])
+  }
+  assert.equal(reader.item(anchor).details.accessNotices,undefined)
+  assert(reader.item(parking).details.accessNotices.some(n=>n.rule?.id===rule.id))
+  for(const item of [reader.item(arrival.id),reader.snapshot({within:area}).items.find(x=>x.id===arrival.id),
+      reader.exportPage({within:area}).items.find(x=>x.id===arrival.id)]){
+    assert.equal(item.details.arrivalEvidence,true)
+    assert.deepEqual(item.view.record.sectorIds,[])
+    assert.deepEqual(item.details.accessNotices.map(n=>n.text),['Access · UNKNOWN'])
+  }
+  assert.deepEqual(next.pendingUpdate,graph.get(area).pendingUpdate)
+  for(const bad of [{revision:2},{sectorId:parking},{paragraphs:[]},{paragraphs:[2,1]},{paragraphs:[1,1]},
+    {paragraphs:[4]},{paragraphs:[-1]},{paragraphs:['1']},{descriptionSha256:sha('stale')},{replaces:'x'},{status:'clear'}])
+    assert.throws(()=>apply(bad))
+  assert.throws(()=>apply({},undefined,[],{notice}))
+  assert.throws(()=>revise(graph,request(area,proof,{notice:rule}),core,new Map([['accessScope',proof]])),/passage/)
+  for(const bad of [{status:'HOLD'},{parent:uid()},{legacy:{...target.legacy,cited:false}},
+    {legacy:{...target.legacy,directions:true}}]){
+    const saved={...target}
+    Object.assign(target,bad)
+    assert.throws(()=>apply())
+    Object.assign(target,saved)
+  }
+  proof.revision=2
+  const fresh={replaces:rule.id,paragraphs:[1,2,3]}
+  assert.throws(()=>apply(fresh,next),/Protected/)
+  assert.throws(()=>apply(fresh,{...next,corrections:{}}),/Protected/)
+  assert.throws(()=>apply(fresh,next,[{field:'information',machine:false,head:2}]),/Protected/)
+  assert.throws(()=>apply({},next),/Conflict/)
+  const updated=apply(fresh,next,[{field:'information',machine:true,head:2}]).get(area)
+  assert.equal(updated.record.information.accessRules.length,1)
+  assert.match(updated.record.information.accessRules[0].id,/:1,2,3$/)
+  assert.deepEqual(graph,before)
+})
+
 // Add only invented records to the isolated transaction suite.
 export async function independentPackets(db,climbId){
   const mutation=uid(),revisionId=uid(),document=uid()
@@ -95,10 +168,15 @@ export async function independentPackets(db,climbId){
     payload_sha256,payload,proof,receipt) VALUES($1,$2,$3,$4,1,$5,$6,$7,$8,$9)`,
     [uid(),mutation,sourceId,climbId,revisionId,payloadSha256,payload,seal,receipt])
   await db.query("INSERT INTO climbing.climb_heads VALUES($1,$2,1,$3,'UPSERT','{}')",[sourceId,climbId,revisionId])
-  return [parking,area].map(id=>async()=>{
+  return [parking,area,area].map((id,i)=>async()=>{
     const result=(await db.query(accessScopeSQL,[id,anchor])).rows[0].scope
     assert.equal(result.origin.original,original)
     assert.equal(result.dependencies.find(d=>d.id===others[0]).status,'PROTECTED_DRAFT')
+    if(i===2){
+      assert.deepEqual(result.dependencies.find(d=>d.id===selection.sectorId).legacy,
+        {cited:true,directions:false,descriptionSha256:sha(description),paragraphs:4})
+      return request(id,result,{withholdPassages:selection})
+    }
     return request(id,result)
   })
 }

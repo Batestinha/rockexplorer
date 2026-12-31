@@ -6,7 +6,7 @@ import {characteristicReferences} from './characteristics.js';
 import {isClimb,isRopedClimb,ProtectionStyleSchema} from './roped-model.js';
 import {routeSummary,ropedReferences,projectRopedRecord} from './roped-records.js';
 import {frenchRouteRank} from './route-grades.js';
-import {DisplayNameVerificationSchema,fieldVerification} from './unverified.js';
+import {DisplayNameVerificationSchema,fieldVerification,sha256Hex} from './unverified.js';
 import {gradeRank,isProjectGrade} from './grade-normalize.js';
 import {z} from 'zod';
 import {facilitySearchText,FacilityClimbingFilterSchema,FacilityBoardSchema,FacilityDetailsSchema,matchesFacilityFilters} from './facility.js';
@@ -22,7 +22,7 @@ import {approachPresentation,shownPreferred} from './access-presentation.js';
 import {mapSourceIntersectsViewport} from '../map/coverage.js';
 import {lineMetres} from '../map/approach-clip.js';
 import {approachDerived} from './approach-display.js';
-import {accessText} from './access-text.js';
+import {accessText,passageTarget,projectPassages} from './access-text.js';
 import {OPENING_GROUPS,browseParent,byMatches,byRelevance,compareNames,explorerSearch,isMachinePlace,matchesBySector,openingGroup,placeNotKnown,statedQuality,type ChildFacts} from './explorer-browse.js';
 import {ClimbingMediaDownloadSchema} from './media.js';
 import {disciplineMixes,EMPTY_MIX,type DisciplineMix} from '../map/discipline-mix.js';
@@ -319,6 +319,8 @@ export class ClimbingExplorerIndex{
       // Detail and offline snapshots may be read without their parent records.
       // Preserve each applicable rule independently, even when its wording matches another.
       for(const rule of place.information?.accessRules??[]){
+        const sector=passageTarget(rule,place.id);
+        if(sector&&r.id!==place.id&&places.get(sector)?.parentId!==place.id)continue;
         seen.add(rule.text);
         if(rule.kind==='SITE_PRACTICE'&&(rule.id==='rockingest:directions'||rule.id==='rockingest:withheld'))continue;
         const unverified=Boolean(fieldVerification(place,'information','accessRules'));
@@ -332,7 +334,12 @@ export class ClimbingExplorerIndex{
         notices.push({...scope,text:rule.text,rule,...(guide?{guide}:{}),
           ...(unverified?{unverified:true as const}:{})});
       }
-      for(const text of accessText(place.description).notices){
+      // Preserve the full published record, but don't re-export a selected
+      // passage as a current, untyped restriction on linked detail pages.
+      const area=place.kind==='SECTOR'&&place.parentId?places.get(place.parentId):undefined;
+      const selection=area?.kind==='AREA'?projectPassages(area.id,place.id,place.description,
+        area.information?.accessRules??[],sha256Hex):undefined;
+      for(const text of accessText(selection?.current??place.description).notices){
         if(!seen.has(text))notices.push({...scope,text,...(fieldVerification(place,'description')?{unverified:true as const}:{})});
         seen.add(text);
       }

@@ -114,3 +114,32 @@ Use this dedicated form for one additional rule on a published AREA with a separ
 
 4. Bind the independent evidence in assessment, job and comparison. Recompute finding and review as above. Preview without assets. Check projection.rows[0].access including scope, seal, pendingPreserved, name, description, rules and sectorIds. A parking description alone does not disable routing. Only the resident decides whether the result serves the intended purpose.
 5. For an approved decision publish the identical reviewed packet. Compare records[].independentAccess.seal, after and dependencies. Read the public target, protected records, status, affected journeys and refreshed offline results. If a dependency changed, inspect again with a fresh UUID and review the new scope. Check the exact receipt before any new action following interruption. A service overlay stays pending through this operation. Use guide-review.md separately for acceptance.
+
+### Withhold selected public sector passages from current directions
+
+Use the independent AREA inspection above. An ordinary advisory conveys its own words only. Sector navigation withholding applies to the whole sector and requires an editable sector. For a narrower decision, keep the unprotected anchor and use the AREA as the sole action target. The owner writes one rule to the published area. It leaves the pending area contribution, sector records, drafts, arrival links, geometry, access statuses and other rules intact. This decision makes no statement about permission or closure.
+
+Find the intended direct SECTOR in `scope.dependencies`. Check its parent, revision and status (`UNCHANGED` or `PROTECTED_DRAFT`). It must have public `legacy` metadata, `cited: true` for the sealed source and `directions: false`. Explicit sector directions require their own review. The dependency may have a protected draft alongside a pending update. Only the published description supplies the selector. A hold, ambiguous origin, stale revision, missing citation or unresolved overlay cannot be overridden.
+
+Compare SHA-256 of the UTF-8 bytes of the exact public description with `legacy.descriptionSha256`. Keep all line endings and whitespace for hashing. Number paragraphs from zero using JavaScript `description.split(/\r?\n[ \t\r\n]*\n/u)` and check the array length against `legacy.paragraphs`. Include empty entries when counting. Inspect each passage including continuations. Select the complete set of ordinals to withhold, strictly increasing without duplicates. Do not select by matching names or words. One paragraph is the smallest unit. If a single paragraph mixes instructions that require different treatment, leave the scope unresolved.
+
+Use this alternative `independentAccess` value in the single-action AMEND above. The indices are illustrative. The outer revision belongs to the anchor. The inner revision belongs to the published sector supplying the text.
+
+```json
+{
+  "seal": "<fresh inspection seal>",
+  "sectorRevision": 1,
+  "withholdPassages": {
+    "sectorId": "<public direct child UUID>",
+    "revision": 1,
+    "descriptionSha256": "<published description SHA256>",
+    "paragraphs": [1, 2],
+    "text": "<resident's scoped notice>",
+    "replaces": null
+  }
+}
+```
+
+Bind the assessment, finding and review as above. Check the preview for a single AREA change and the complete dependency set. The rule has kind `SITE_PRACTICE`, the sealed source UUID, evidenceIds [assessment, original] and reserved identity `rockingest:passages:v1:<area>:<sector>:<revision>:<sha256>:<ordinals separated by commas>`. The existing rule ID limit is 512 characters. Generic rule lists must preserve these decisions exactly. For a replacement, set `replaces` to the complete current rule ID and review the entire new selection against a fresh inspection. Replacement requires the same source and original, current machine correction and continuous authenticated history. Multiple conflicting rules, empty selections and implicit clearing are rejected.
+
+Check the signed receipt, unchanged draft statuses and public sector description digest. Compare the sector, inheriting children, shared parking and a sibling in the updated application and a refreshed offline save. Selected prose remains available in the sector's closed **Guide text · Reference only** disclosure. Changed text or incompatible saved selectors yield a **Guide passage conflict** and keep that sector's legacy prose for reference until reviewed. A revision alone never reassigns ordinals. Older saves and clients may lack the decision or renderer. Refresh both before verifying.
