@@ -7,7 +7,7 @@ import {writeFileSync} from 'node:fs'
 import {execFile,execFileSync} from 'node:child_process'
 import {promisify} from 'node:util'
 import {canonicalValue} from '../../dist/climbing/record-state.js'
-import {gradeDeliverySQL,mapEditionSQL,mapDocumentSQL,mapRepairSQL,inspectSpatialSQL,spatialSQL,treeSQL,treePhotoSQL} from './guide-revision.mjs'
+import {accessScopeSQL,accessSQL,gradeDeliverySQL,mapEditionSQL,mapDocumentSQL,mapRepairSQL,inspectSpatialSQL,spatialSQL,treeSQL,treePhotoSQL} from './guide-revision.mjs'
 
 const digest=x=>createHash('sha256').update(canonicalValue(x)).digest('hex')
 export async function signedCartography(db,store,url,packets){
@@ -30,13 +30,18 @@ export async function signedCartography(db,store,url,packets){
   const snapshot=async()=>(await db.query('SELECT state FROM climbing.records ORDER BY id')).rows.map(x=>x.state)
   await new Promise(resolve=>server.listen('/authority/verify.sock',resolve))
   try{
-    for(const p of packets){
+    for(const item of packets){
+      const p=typeof item==='function'?await item():item
       const {scope,request,operation,importer,original,plan}=p
       const {recordId:id,revision}=plan.actions[0]
       const before=await snapshot(),history=(await db.query(spatialSQL,[[id]])).rows
       const fixture=plan.subject==='fixtureRetirement'
       const proof=fixture?Object.fromEntries(p.edits.map(e=>[e.value.id,e.value])):plan.subject==='sourceMapSpread'
         ? {[p.sourceId]:(await db.query(mapDocumentSQL,[p.sourceId])).rows} : {[id]:history}
+      if(plan.subject==='placeAccess'){
+        proof.accessScope=(await db.query(accessScopeSQL,[id,plan.sectorId])).rows[0].scope
+        proof[id]=(await db.query(accessSQL,[[id]])).rows
+      }
       const v=p.edits[0].value
       if(v.edition)proof.mapEdition=(await db.query(mapEditionSQL,[p.sourceId,p.original])).rows
       if(v.replacePage||v.sharePages||v.webMap||v.edition)proof.mapRepair=(await db.query(mapRepairSQL,[id])).rows
@@ -125,6 +130,19 @@ export async function signedCartography(db,store,url,packets){
       assert.deepEqual(rest(after),rest(before))
       const stored=after.find(s=>s.record.id===id)
       assert.equal(digest(stored),row.after)
+      if(plan.subject==='placeAccess'){
+        const old=before.find(s=>s.record.id===id)
+        assert.deepEqual(stored.pendingUpdate,old.pendingUpdate)
+        assert.deepEqual(stored.record.spatial,old.record.spatial)
+        assert.deepEqual(stored.record.sectorIds,old.record.sectorIds)
+        assert.equal(row.access.seal,v.seal)
+        const reader=await store.explorer(['PUBLIC'],'live')
+        const view=reader.item(id).view.record
+        if(v.notice)assert.deepEqual(view.information.accessRules,[v.notice])
+        else assert.equal(view.name,v.name)
+        console.log('PASS signed independent access',stored.record.kind,'unchanged drafts, links, rollback and public read')
+        continue
+      }
       if(plan.subject==='administrative'){
         assert.deepEqual(stored.administrative,row.administrative)
         assert.deepEqual(stored.record,{...before.find(s=>s.record.id===id).record,revision:revision+1})

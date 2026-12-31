@@ -1,3 +1,4 @@
+import {independentPackets} from './guide-independent-access.mjs'
 import {randomUUID as uid,createHash} from 'node:crypto'
 import {readFileSync as read} from 'node:fs'
 import assert from 'node:assert/strict'
@@ -743,6 +744,7 @@ test('the owner persists, reconciles and reads back the precise decision and wal
         tree.plan.context.seal=projectTree(treeGraph,tree,core).tree.seal
         tree.review=digest(tree.plan)
         packets.push(tree)
+        packets.push(...await independentPackets(db,id))
         await signedCartography(db,store,url,packets)
         const history=await inspect()
         assert.equal(history.head,3)

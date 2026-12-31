@@ -1,0 +1,80 @@
+--- a/project.py
++++ b/project.py
+@@ -73,2 +73,19 @@
+
++def access_scope(target,sector,revision,original):
++    from authorize import digest
++    sql=spatial_template('accessScopeSQL').replace('$1',literal(target)).replace('$2',literal(sector))
++    contexts=query("SELECT coalesce(json_agg(e.scope),'[]') FROM ("+sql+") e")
++    check(len(contexts)==1,'Expected a public area or parking with bounded public dependencies')
++    scope,=contexts
++    check(scope['revision']==revision,'Refresh stale access record')
++    check(scope['origin'] and scope['origin']['original']==original,
++          'No unique active machine delivery for this original, disjoint overlay or continuous access audit')
++    anchor=next((x for x in scope['dependencies'] if x['id']==sector),None)
++    check(anchor and anchor['kind']=='SECTOR' and anchor['status']=='UNCHANGED'
++          and anchor['stage'] not in ('ARCHIVED','BUSTED')
++          and ((scope['kind']=='AREA' and anchor['parent']==target)
++               or (scope['kind']=='PARKING' and sector in scope['links'] and anchor['parent']==scope['parent'])),
++          'Use a current published unprotected child sector or linked sector')
++    return dict(scope=scope,seal=digest(scope),sectorRevision=anchor['revision'])
++
+ def spatial_history():
+@@ -121,2 +138,10 @@
+         target['protectionEvents'].append(event)
++    if any('accessSectorId' in v for v in p['inspect']):
++        check(len(rows)==1 and not read(Path('assets.json')),'One independent access inspection')
++        v,=p['inspect']
++        check(set(v)=={'id','revision','accessSectorId','inspectionId'} and type(v['revision']) is int
++              and all(literal(v[k])=="'"+v[k]+"'" for k in ('id','accessSectorId','inspectionId')),
++              'Use exact public access references')
++        rows[0].update(inspectionId=v['inspectionId'],
++            independentAccess=access_scope(v['id'],v['accessSectorId'],v['revision'],p['original']))
+     if any('spatialHistory' in v for v in p['inspect']):
+@@ -343,2 +368,6 @@
+     ids=[literal(a['recordId']) for a in packets[0]['plan']['actions']]
++    if packets[0]['edits'][0]['field']=='independentAccess':
++        p,=packets
++        a,=p['plan']['actions']
++        history['accessScope']=access_scope(a['recordId'],p['plan']['sectorId'],a['revision'],p['original'])['scope']
+     if packets[0]['edits'][0]['field']=='locationHint':
+--- a/authorize.py
++++ b/authorize.py
+@@ -74,2 +74,10 @@
+               p['review']==digest(p['plan']) and len(p['edits'])==len(p['plan']['actions']),'wrong scope')
++        if any(e.get('field')=='independentAccess' for e in p['edits']):
++            check(len(scope['packets'])==len(p['edits'])==1 and p['operation']=='AMEND'
++                  and p['plan']['subject']=='placeAccess' and not read(Path('assets.json')),
++                  'One independent access decision without media')
++            proof=rows[0]['access']
++            check(proof['seal']==p['edits'][0]['value']['seal']==digest(proof['scope'])
++                  and proof['scope']['origin']['original']==p['original']
++                  and proof['scope']['origin']['source']==p['sourceId'],'Independent access binding drift')
+         if p['plan']['subject']=='placeTree':
+@@ -298,2 +306,9 @@
+     chapter=packet['original']
++    if any(e.get('field')=='independentAccess' for e in packet['edits']):
++        policy=read(root/'library.json')
++        docs=[d for d in policy['documents'] if d['id']==chapter]
++        check((root/'authorized').read_text().splitlines()==[chapter] and chapter not in policy['web']
++              and chapter not in policy.get('held',[]) and len(docs)==1 and docs[0].get('authorized',True) is True
++              and packet['guide'] in [(docs[0].get('edition') or {}).get(k) for k in ('file','title')],
++              'Use the authenticated guide edition for independent access')
+     if packet['plan']['subject']=='administrative':
+@@ -801,2 +816,9 @@
+             done[-1]['administrative']=actual['administrative']
++        if e['field']=='independentAccess':
++            old,new=[{v['state']['record']['id']:v['state'] for v in read(folder/(f+'.json'))}
++                     for f in ('before','after')]
++            check(digest(new[rid])==projected[rid]['after'] and old[rid].get('pendingUpdate')==new[rid].get('pendingUpdate')
++                  and all(new[k]==v for k,v in old.items() if k!=rid),'Independent access readback drift')
++            done[-1]['independentAccess']=dict(seal=e['value']['seal'],after=projected[rid]['after'],
++                dependencies=len(projected[rid]['access']['scope']['dependencies']),pendingPreserved='pendingUpdate' in new[rid])
+         if packet['plan']['subject']=='walkingNetwork':
+--- a/ops/project.mjs
++++ b/ops/project.mjs
+@@ -102,2 +102,4 @@
+       ...(p.plan.subject==='placeAccess'?{access:{kind:next.record.kind,description:next.record.description,
++        ...(p.edits[i].field==='independentAccess'?{name:next.record.name,sectorIds:next.record.sectorIds,
++          scope:origins.get('accessScope'),seal:p.edits[i].value.seal,pendingPreserved:!!next.pendingUpdate}:{}),
+         ...(p.edits[i].field==='locationHint'?{role:p.edits[i].value.role,

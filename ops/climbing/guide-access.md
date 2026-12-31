@@ -90,3 +90,27 @@ Use the current immediate physical parent revision, or the sector revision again
 For non-clear roles send 1–4000 trimmed characters. The original must match the current sealed RockSuite delivery, its sole active file contribution and the exact sourceId, guide and subjectId. Only a direct original note on a current public PROBLEM, ROUTE or PITCH with matching sector or physical parent is eligible. Inherited notes, unresolved claims, human climb corrections or confirmations, drafts and holds are protected. A prior signed note decision on the same source can be revised with fresh revisions and evidence, including after clearing.
 
 Check `projection.rows[].access` for `previousHint`, `role` and `locationHint` (null when cleared), and the before and after hashes. Use the standard identical-packet publication and receipt workflow above. Read back `climb.locationHint` on the same identity. The field is absent after clearing. Otherwise its evidenceIds are assessment, original and `rockingest:hint:v1:<role>:<sourceId>:<subjectId>:<request>`. The original contribution and signed journal retain the evidence. The owner records a climb correction and leaves parent, spatial data, media and access rules unchanged. Unknown legacy roles remain unverified source notes. Refresh offline snapshots before comparing the rendered state.
+
+## Independent notice or shared parking text
+
+Use this dedicated form for one additional rule on a published AREA with a separate machine overlay, or a text-only correction on a linked PARKING. The ordinary placeAccess and walkingNetwork operations keep their existing limits. This form cannot submit a review, change directions, edit a sector, or change any geometry, membership, destination or approach. A draft can remain on a different linked sector. Never use a held or draft sector as the anchor.
+
+1. Read the current public target, its parent and linked sectors. Use a current, unprotected child sector of the area. For parking it must also be in sectorIds. Request one read-only inspection using a fresh inspectionId and the authenticated original.
+
+```json
+{"packets":[{"original":"<file SHA256>","inspect":[{"id":"<target UUID>","revision":1,"accessSectorId":"<sector UUID>","inspectionId":"<fresh UUID>"}]}]}
+```
+
+2. Check projection.status[0].independentAccess. Compare scope.origin with the source, target, original and assembly. Read scope.dependencies including the anchor, parent, protected and archived records. Check scope.links and every relevant public branch. The seal binds these identities, revisions and states. It proves neither review eligibility nor the accuracy of the proposed change. Active holds, target drafts or confirmations, unresolved changed fields and unverified correction history block the transaction. An AREA overlay must be separately authenticated and cannot propose information. Inspection never returns draft contents.
+3. Use a single placeAccess AMEND packet as above with one correct action and one edit. Use the edition title or file, sourceId from scope.origin.source and the current importer. Set edit.field to independentAccess. Copy sectorRevision and seal from independentAccess. Supply exactly one of the following values.
+
+```json
+{"sectorRevision":1,"seal":"<inspection seal>","notice":{"id":"<new rule ID>","kind":"<rule kind>","text":"<reviewed wording>","sourceId":"<source UUID>","evidenceIds":["<assessment SHA256>","<file SHA256>"]}}
+```
+
+```json
+{"sectorRevision":1,"seal":"<inspection seal>","name":"<complete parking name>","description":"<complete parking description>"}
+```
+
+4. Bind the independent evidence in assessment, job and comparison. Recompute finding and review as above. Preview without assets. Check projection.rows[0].access including scope, seal, pendingPreserved, name, description, rules and sectorIds. A parking description alone does not disable routing. Only the resident decides whether the result serves the intended purpose.
+5. For an approved decision publish the identical reviewed packet. Compare records[].independentAccess.seal, after and dependencies. Read the public target, protected records, status, affected journeys and refreshed offline results. If a dependency changed, inspect again with a fresh UUID and review the new scope. Check the exact receipt before any new action following interruption. A service overlay stays pending through this operation. Use guide-review.md separately for acceptance.
