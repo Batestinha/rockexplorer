@@ -100,7 +100,7 @@ test('neighbouring subdivisions open and close together even when their extents 
   }
 })
 
-import {placeLabel} from '../src/geographic-layout.ts'
+import {layoutLabels,placeLabel} from '../src/geographic-layout.ts'
 
 test('outdoor counts come from distinct root mixes, including unlocated content but excluding gym capabilities',()=>{
   const pt=located('PT','Lisbon'),region={...place('coast',7),geometry:null}
@@ -152,6 +152,36 @@ function checkPins(screen,rows,location){
 
 test('three nearby subdivisions fit on a phone without overlapping their tap targets',()=>{
   checkPins({width:320,height:340},[[160,160,149,134],[162,172,181,133],[183,170,155,134]])
+})
+
+test('country fit exposes each mainland target before a pan and on return with placement memory',()=>{
+  const screen={width:400,height:680}
+  const legend={x:180,y:60,width:206,height:48}
+  // The first pair needs a stacked name and count. The second leaves no
+  // connector to the third label if we accept the first greedy layout.
+  for(const pair of [[[126,420],[100,400]],[[70,340],[80,400]]]){
+    const anchors=[...pair,[146,364],[208,240],[196,472],[204,558],[218,130],
+      [-200,200],[600,300]].map(([x,y])=>({x,y}))
+    const sizes=[[176,88],[148,88],[182,88],[102],[108],[111],[102],[170],[120]]
+      .map(row=>row.map(width=>({width,height:44})))
+    let memory
+    for(const points of [anchors,anchors.map(({x,y})=>({x:x+100,y:y-80})),anchors]){
+      const slots=layoutLabels(points,screen,sizes,[legend],undefined,memory)
+      assert.deepEqual(slots.slice(7),[undefined,undefined])
+      const occupied=[legend]
+      for(const [i,slot] of slots.slice(0,7).entries()){
+        assert.ok(slot,'missing subdivision '+i)
+        const {box,line,dot}=slot
+        assert.ok(box.x>=0&&box.y>=0&&box.x+box.width<=screen.width&&box.y+box.height<=screen.height)
+        assert.ok(box.width>=44&&box.height>=44)
+        for(const a of [box,line,dot])for(const b of occupied){
+          assert.ok(a.x+a.width<b.x||a.x>b.x+b.width||a.y+a.height<b.y||a.y>b.y+b.height)
+        }
+        occupied.push(box,line,dot)
+      }
+      memory=slots.map(slot=>slot?.preference)
+    }
+  }
 })
 
 test('Lisbon and Setúbal leave room for nearby labels, connectors and the location dot',()=>{
