@@ -16,3 +16,11 @@ export function accessText(description:string|null|undefined):AccessText{
   }
   return {description:rest.join('\n\n'),notes,notices};
 }
+
+/** Only explicitly separate, non-access fields can stand outside a held
+ * description. Unlabelled prose can continue an earlier paragraph. Preserve
+ * the complete original, including labels and line breaks, for disclosure. */
+export function separateDescription(text:string){
+  return text.split(/\r?\n[ \t]*\r?\n/u)
+    .filter(p=>/^(?:Description|History|Hazards): \S/u.test(p)).join('\n\n');
+}

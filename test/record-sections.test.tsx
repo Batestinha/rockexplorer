@@ -174,3 +174,29 @@ describe('every climb row shows what a climber needs (user, 2026-11-20)',()=>{
   });
 });
 
+
+it('preserves a topo description once when only names are available for the parent scope',()=>{
+  const data=structuredClone(view('on-topo'));
+  data.record.description='Access: Earlier entrance.\n\nContinue past the gate.';
+  const html=pt(<RecordDetails view={data} imageUrl={()=>undefined}/>);
+  expect(html.split(data.record.description)).toHaveLength(2);
+  expect(html.replace(/<details\b[^>]*>.*?<\/details>/gsu,'')).not.toContain('Continue past the gate.');
+});
+
+it('keeps held access prose in disclosures and removes active navigation in the standalone view',()=>{
+  const data=structuredClone(view('sector'));
+  data.record.description='History: Older edition\n\nAccess: Use the old entrance.\n\nContinue past the gate.';
+  data.record.information={schemaVersion:1,accessRules:[
+    {id:'rockingest:withheld',kind:'SITE_PRACTICE',text:'Check access first'},
+    {id:'permit',kind:'PERMISSION',text:'Permit required',mandatory:true,validUntil:'2030-10-10'}]};
+  const panel=(section:string)=>pt(<RecordDetails view={data} section={section} onRoute={()=>undefined} imageUrl={()=>undefined}/>);
+  const visible=(html:string)=>html.replace(/<details\b[^>]*>.*?<\/details>/gsu,'');
+  const facts=panel('details'),access=panel('access');
+  expect(facts).toContain(data.record.description);
+  expect(visible(facts)).toContain('Older edition');
+  expect(visible(facts)).not.toContain('Continue past the gate');
+  expect(access).toContain('Park clear of the gate.');
+  expect(visible(access)).not.toContain('Park clear of the gate.');
+  expect(access).not.toContain('rockexplorer-access-route');
+  for(const token of ['Check access first','Permit required','2030-10-10'])expect(visible(access)).toContain(token);
+});
