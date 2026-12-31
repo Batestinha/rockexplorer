@@ -66,7 +66,11 @@
 .rx-map .rx-mark output { font-variant-numeric:tabular-nums }
 .rx-map:has(.rx-mark) .rx-area.adw-button { bottom:64px }
 .rx-map-wrap:has(> .rx-draw) .rx-mark { display:none }
-.rx-map:has(.rx-map-status,.map-options,.map-tool-hint,.map-distance-panel,.rockdev-navigation-panel) .rx-area { display:none }
+/* Leave the location button and the uncertainty key visible during retries. */
+.rx-map .rockexplorer-map-message { right:68px; max-height:50%; overflow:auto }
+.rx-map:has(.rx-unknown-key) :is(.rockexplorer-map-message,.rx-map-status) { bottom:6.25rem }
+.rx-map:has(.rx-inventory) .rockexplorer-map-message { bottom:9rem }
+.rx-map:has(.rockexplorer-map-message,.rx-map-status,.map-options,.map-tool-hint,.map-distance-panel,.rockdev-navigation-panel) .rx-area { display:none }
 @container map (max-width:640px) {
   .rx-map .map-navigation [data-ui=button] { width:40px; height:40px }
   .rx-map .rockexplorer-map .map-tool-hint { top:auto; bottom:68px; left:8px; max-width:calc(100% - 16px) }
