@@ -30,10 +30,37 @@ describe('finding a place',()=>{
     for(const q of ['espinhaco','ESPINHACO',' espinhaço '])expect(ids({q})).toEqual(ids({q:'espinhaço'}));
     expect(ids({q:'baia'})).toEqual(['baia']);
   });
-  it('matches words in any order and through parent places, never through a parent alone',()=>{
+  it('matches words in any order but never returns climbs through a parent alone',()=>{
     expect(ids({q:'roca bloco'})).toEqual(['p2','p10']);expect(ids({q:'2 espinhaco'})).toContain('p2');
     expect(ids({q:'espinhaco'})).not.toContain('p2');expect(ids({q:'bloco inexistente'})).toEqual([]);
     expect(explorerSearch('  ')).toBeNull();
+  });
+  it('keeps direct places discoverable in flat browse when an edit removes the parent name',()=>{
+    const area=record('area','AREA','Vale do Céu','roca');
+    const sector=record('wall','SECTOR','Parede','area',{generated:true,description:'Vale do Céu'});
+    const peers=[records[0]!,area,record('east','SECTOR','Leste','area'),
+      record('lower','SECTOR','Baixo','area'),record('far','SECTOR','Longe','forte'),records[1]!,
+      record('fake','SECTOR','Solto · sector','area',made),record('rock','BOULDER','Granito','wall'),
+      record('problem','PROBLEM','Eco','wall'),record('parking','PARKING','Parque','area')];
+    for(const version of [sector,{...sector,revision:2,description:''}]){
+      const current=new ClimbingExplorerIndex([...peers,version].map(record=>({record,updatedAt:'2026-12-24T00:00:00.000Z'})),
+        new Map([['legacy','wall']]),String(version.revision));
+      const query={q:'  VALE  DO CEU ',mode:'FLAT',browse:true};
+      const results=(options:object={})=>current.page({...query,...options}).items.map(i=>i.id);
+      expect(results()).toEqual(['area','lower','east','wall']);
+      expect(results({kind:'SECTOR',offset:2,limit:1})).toEqual(['wall']);
+      expect(results({within:'forte'})).toEqual([]);
+      expect(results({q:'Parede'})).toEqual(['wall']);
+      expect(results({q:'',mode:'TREE',parent:'area',kind:'SECTOR'})).toEqual(['lower','east','wall']);
+      expect(current.item('legacy')).toBe(current.item('wall'));
+      expect(current.item('wall')).toMatchObject({revision:version.revision,description:version.description,parentId:'area'});
+      if(version.revision===2){
+        expect(results({browse:false})).toEqual(['area']);
+        expect(results({mode:'TREE',parent:'area'})).toEqual([]);
+        expect(results({q:'vale'})).toEqual(['area']);
+        expect(results({q:'Cabo da Roca'})).toEqual(['roca','forte','area']);
+      }
+    }
   });
   it('keeps every record without the browse option, and leaves out machine-made places with it',()=>{
     expect(ids({mode:'TREE'})).toContain('r1');
