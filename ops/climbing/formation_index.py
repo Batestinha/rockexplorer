@@ -21,8 +21,32 @@ def sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
+def book_page(entry, summary, original):
+    # Release-time only. Reproduce the original compiler's commitment to the
+    # entire observation. The key alone (or its section number) proves no page.
+    data = json.dumps([summary, original], ensure_ascii=False, sort_keys=True,
+                      separators=(',', ':'), allow_nan=False).encode()
+    if sha(data) != entry['evidence'] or original.get('sha256') != entry['sha256']:
+        return None
+    prefix = 'book-' + entry['sha256'] + '/'
+    key = entry['key']
+    if not key.startswith(prefix) or summary.get('key') != key:
+        return None
+    item = key[len(prefix):]
+    obs = original.get('reading', {}).get('observations', {}).get(item)
+    if not isinstance(obs, dict):
+        return None
+    match = re.fullmatch(r'PDF p\. ([1-9][0-9]{0,5})', obs.get('detail') or '')
+    if not match or not re.fullmatch(r'P' + match[1] + r'\.[0-9]+', obs.get('page') or ''):
+        return None
+    if item.rsplit('/', 1)[-1] != obs['page']:
+        return None
+    return int(match[1])
+
+
 def read_packet(pin):
-    folder = RECEIPTS / pin['directory'] / 'packet'
+    legacy = pin.get('format') == 'book-inventory-v1'
+    folder = RECEIPTS / pin['directory'] / ('proof' if legacy else 'packet')
     require(folder.resolve() == folder and folder.is_relative_to(RECEIPTS),
             'Invalid retained index directory')
 
@@ -36,13 +60,24 @@ def read_packet(pin):
 
     draft = load('draft.json', 'manifest')
     require(draft['contract'] == 'rocksuite.reviewed-guide-index.v1' and
-            draft['reader'] == 'atlas-listings-v2' and draft['recordsSha256'] == pin['records'],
+            draft['recordsSha256'] == pin['records'] and
+            ('reader' not in draft if legacy else draft.get('reader') == 'atlas-listings-v2'),
             'Unverified index format or records binding')
     records = load('records.json', 'records')
     listings = {row['id']: row for row in draft['climbs']}
     claims = {row['id']: row['contribution'] for row in records}
     require(len(listings) == len(draft['climbs']) and len(claims) == len(records),
             'Ambiguous index identities')
+    if legacy:
+        # Page attestations are part of the operator-pinned manifest. Never
+        # substitute a user-provided page or synthesize one from a listing ID.
+        pages = pin['bookPages']
+        for rid, entry in tuple(listings.items()):
+            page = pages.get(entry['evidence'])
+            if type(page) is not int or not 1 <= page <= 999999 or 'page' in entry:
+                del listings[rid]
+                continue
+            listings[rid] = dict(entry, page=entry['sha256'][:16] + '-' + str(page))
     return draft['idempotencyKey'], listings, claims
 
 

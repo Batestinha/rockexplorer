@@ -93,3 +93,50 @@ class FormationIndex(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'Changed'):
                 self.verify()
             f.write_bytes(raw)
+
+    def test_book_page_requires_the_whole_attested_observation(self):
+        item = '7/P32.2'
+        key = 'book-' + self.digest + '/' + item
+        summary = dict(key=key, label='É')
+        obs = dict(page='P32.2', detail='PDF p. 32')
+        original = dict(sha256=self.digest, reading=dict(observations={item: obs}))
+        def evidence():
+            return index.sha(json.dumps([summary, original], ensure_ascii=False, sort_keys=True,
+                                        separators=(',', ':')).encode())
+        entry = dict(sha256=self.digest, key=key, evidence=evidence())
+        self.assertEqual(index.book_page(entry, summary, original), 32)
+        self.assertIsNone(index.book_page(entry, dict(summary, label='E'), original))
+        self.assertIsNone(index.book_page(dict(entry, sha256='0'*64), summary, original))
+        for change in (dict(detail='PDF p. 33'), dict(detail='32'), dict(page='P32.3')):
+            original['reading']['observations'][item] = dict(obs, **change)
+            self.assertIsNone(index.book_page(dict(entry, evidence=evidence()), summary, original))
+
+    def test_operator_book_pages(self):
+        folder = self.folder.with_name('proof')
+        self.folder.rename(folder)
+        draft = json.loads((folder/'draft.json').read_bytes())
+        draft.pop('reader')
+        draft['climbs'][0].pop('page')
+        def write():
+            raw = json.dumps(draft).encode()
+            self.pin['manifest'] = index.sha(raw)
+            (folder/'draft.json').write_bytes(raw)
+        write()
+        self.pin.update(format='book-inventory-v1', bookPages={self.evidence: 32})
+        self.verify()
+        proof = index.resolve([self.row], self.pins, self.digest, self.source)[self.child]
+        self.assertEqual(proof['page'], self.digest[:16] + '-32')
+        for pages in ({}, {'0'*64: 32}, {self.evidence: True}, {self.evidence: '32'}):
+            self.pin['bookPages'] = pages
+            with self.assertRaises(ValueError):
+                self.verify()
+        self.pin['bookPages'] = {self.evidence: 32}
+        draft['reader'] = 'another'
+        write()
+        with self.assertRaises(ValueError):
+            self.verify()
+        draft.pop('reader')
+        draft['climbs'][0]['page'] = self.digest[:16]+'-32'
+        write()
+        with self.assertRaises(ValueError):
+            self.verify()
