@@ -1,4 +1,4 @@
-import {accessRules as rules,walkingAllowed,publicPlace,formationRef} from './pitches'
+import {accessRules as rules,walkingAllowed,accessDecision,stopsNavigation,publicPlace,formationRef} from './pitches'
 import {ObjectIcon} from '@topomare/rockexplorer/ObjectIcon'
 import { useState } from 'react'
 import { Alert, Button, Tag } from '@topomare/ui'
@@ -85,7 +85,14 @@ const distance = (ctx: Context, metres: number) => {
 }
 const minutes = (t: Translate, seconds: number) => t('about ','cerca de ') + Math.max(1, Math.round(seconds / 60)) + ' min'
 
-function WalkRow({ ctx, walk }: { ctx: Context; walk: Walk }) {
+const reference=(t:Translate)=>t('Reference only · Do not use for navigation','Apenas para consulta · Não usar para navegação')
+
+function recordBlocked(record?:AccessRecord){
+  const rules=record?.information?.accessRules
+  return rules?.some(stopsNavigation)||!!record?.spatial?.evidenceIds?.some(tag=>tag==='access:CLOSED'||tag==='access:WITHHELD')
+}
+
+function WalkRow({ ctx, walk, blocked }: { ctx: Context; walk: Walk; blocked:boolean }) {
   const { t } = ctx
   const text = accessText(walk.record.description)
   const summary = text.notes[0] || text.description
@@ -93,35 +100,59 @@ function WalkRow({ ctx, walk }: { ctx: Context; walk: Walk }) {
   return <button type="button" className="rx-row rx-walk-row" onClick={() => ctx.navigate('explore', { selected: walk.record.id })}>
     <ObjectIcon kind="APPROACH" context="type"/>
     <span className="rx-entry">
-      <strong><Name entry={walk.record} t={t} />{walk.preferred && <Tag color="green">{t('Preferred','Preferida')}</Tag>}</strong>
-      <small className="rx-access-mode">{modeLabel(t, walk.mode)}</small>
+      <strong><Name entry={walk.record} t={t} />{!blocked && walk.preferred && <Tag color="green">{t('Preferred','Preferida')}</Tag>}</strong>
+      <small className="rx-access-mode">{blocked ? reference(t) : modeLabel(t, walk.mode)}</small>
       <GapNotice record={walk.record} t={t}/>
-      {facts && <small>{walk.mode !== 'mapped' && t('Guide estimate · ','Estimativa do guia · ')}{facts}</small>}
+      {!blocked && facts && <small>{walk.mode !== 'mapped' && t('Guide estimate · ','Estimativa do guia · ')}{facts}</small>}
       {text.notices.map((notice, i) => <small key={i}><strong>{t('Restrictions','Restrições')}</strong>{notice}</small>)}
-      {summary && <small className="rx-clamp">{summary}</small>}
+      {!blocked && summary && <small className="rx-clamp">{summary}</small>}
     </span>
     <ChevronRight className="rx-next" aria-hidden size={16} />
   </button>
 }
-const Walks = ({ ctx, walks }: { ctx: Context; walks: Walk[] }) =>
-  <ul>{walks.map(walk => <li key={walk.record.id}><WalkRow ctx={ctx} walk={walk} /></li>)}</ul>
+function Walks({ctx,walks,blocked}:{ctx:Context;walks:Walk[];blocked:boolean}){
+  const rows=orderWalks(walks.map(w=>blocked||recordBlocked(w.record)
+    ? {...w,preferred:false,metres:null,seconds:null} : w))
+  return <ul>{rows.map(walk=><li key={walk.record.id}>
+    <WalkRow ctx={ctx} walk={walk} blocked={blocked||recordBlocked(walk.record)}/>
+  </li>)}</ul>
+}
 
-function Section({ ctx, section }: { ctx: Context; section: AccessSection }) {
+const detailUrl=(id?:string)=>id ? '/v1/explorer/detail?'+new URLSearchParams({id}) : null
+
+// A wide page and a shared car park can link to sectors with different
+// rules. Check each displayed destination independently in the current grant.
+function useDestination(ctx:Context,id?:string,area?:Item){
+  const read=useRead<Item>(ctx,detailUrl(id))
+  const sector=id&&publicPlace(read.data,id,'SECTOR')?read.data:undefined
+  const aid=sector?.parentId??undefined
+  const parent=useRead<Item>(ctx,detailUrl(area?undefined:aid))
+  const owner=area??parent.data
+  const verified=aid&&publicPlace(owner,aid,'AREA')?owner:undefined
+  const complete=!!sector&&(!area&&!aid||!!verified)
+  const places=[...(sector?[sector]:[]),...(verified?[verified]:[])]
+  return {loading:read.loading||parent.loading,blocked:!!id&&accessDecision(places,complete).blocked}
+}
+
+function Section({ ctx, section, scope }: { ctx: Context; section: AccessSection; scope:Scoped['scope'] }) {
   const { t, navigate } = ctx
+  const destination=useDestination(ctx,scope.blocked?undefined:section.place?.id,scope.places.find(p=>p.kind==='AREA'))
+  const blocked=scope.blocked||destination.blocked||(!section.place&&['REGION','AREA'].includes(scope.places[0]!.kind))
   return <div className="rx-access">
+    {destination.loading&&<small role="status">{t('Checking access notices…','A verificar avisos de acesso…')}</small>}
     {section.place && <h4><button type="button" onClick={() => navigate('explore', { selected: section.place!.id })}>{section.place.name}</button></h4>}
     {section.parkings.map(({ parking, walks }) => <div key={parking.id} className="rx-group rx-parking">
       <button type="button" className="rx-row" onClick={() => navigate('explore', { selected: parking.id })}>
         <span className="rx-icon" aria-hidden><ObjectIcon kind="PARKING"/></span>
         <span className="rx-entry"><strong><Name entry={parking} t={t} /></strong>
-          <small>{t('Parking','Estacionamento')}{!walks.length && <> · {t('no linked approach from here','sem aproximação associada a partir daqui')}</>}</small></span>
+          <small>{t('Parking','Estacionamento')}{(blocked||recordBlocked(parking))&&' · '+reference(t)}{!walks.length && <> · {t('no linked approach from here','sem aproximação associada a partir daqui')}</>}</small></span>
         <ChevronRight className="rx-next" aria-hidden size={16} />
       </button>
-      {!!walks.length && <Walks ctx={ctx} walks={walks} />}
+      {!!walks.length && <Walks ctx={ctx} walks={walks} blocked={blocked||recordBlocked(parking)} />}
     </div>)}
     {!!section.unknown.length && <div className="rx-group rx-parking">
       <p className="rx-unknown">{t('Approaches without a linked car park','Aproximações sem estacionamento associado')}</p>
-      <Walks ctx={ctx} walks={section.unknown} />
+      <Walks ctx={ctx} walks={section.unknown} blocked={blocked} />
     </div>}
   </div>
 }
@@ -130,16 +161,20 @@ function Section({ ctx, section }: { ctx: Context; section: AccessSection }) {
 // result or a stale response from a different read scope for walking advice.
 export function useAccessScope(ctx:Context,item:Item){
   const chain=item.view?.ancestors??[]
-  const sid=chain.filter(p=>p.kind==='SECTOR').at(-1)?.id
-  const aid=chain.filter(p=>p.kind==='AREA').at(-1)?.id
-  const url=(id?:string)=>id ? '/v1/explorer/detail?'+new URLSearchParams({id}) : null
+  const access=item.view?.record as AccessRecord|undefined
+  const targets=item.details.accessPlaces??[]
+  const shared=item.kind==='PARKING'&&targets.length>1
+  const sid=chain.filter(p=>p.kind==='SECTOR').at(-1)?.id??
+    (item.kind==='APPROACH'?access?.sectorId??targets[0]?.id:item.kind==='PARKING'&&!shared?targets[0]?.id:undefined)
+  const url=detailUrl
   const ref=formationRef(item)
   const rockRead=useRead<Item>(ctx,url(ref?.id))
   const rock=ref&&publicPlace(rockRead.data,ref.id,ref.kind)&&rockRead.data.parentId===ref.sectorId
     ? rockRead.data : undefined
   const sectorRead=useRead<Item>(ctx,url(sid))
-  const areaRead=useRead<Item>(ctx,url(aid))
   const sector=item.kind==='SECTOR'?item:sid&&publicPlace(sectorRead.data,sid,'SECTOR')?sectorRead.data:undefined
+  const aid=chain.filter(p=>p.kind==='AREA').at(-1)?.id??sector?.parentId??undefined
+  const areaRead=useRead<Item>(ctx,url(aid))
   const area=aid && publicPlace(areaRead.data,aid,'AREA') && (sector ? sector.parentId===aid : !sid && item.parentId===aid)
     ? areaRead.data : undefined
   const places=[item]
@@ -149,7 +184,12 @@ export function useAccessScope(ctx:Context,item:Item){
   const loading=rockRead.loading||sectorRead.loading||areaRead.loading
   const complete=!loading && (!ref||!!rock) && (!sid||!!sector) && (!aid||!!area)
   const failed=[rockRead,sectorRead,areaRead].filter(read=>read.failed)
-  return {places,loading,complete,retry:failed.length?()=>failed.forEach(read=>read.retry()):undefined}
+  const decision=accessDecision(places,complete)
+  const journey=item.details.journey
+  const linked=item.kind==='APPROACH'&&item.view?.access.some(e=>e.kind==='PARKING'&&recordBlocked(e))
+  const blocked=decision.blocked||linked||!!journey?.blocked||journey?.status==='CLOSED'||journey?.status==='WITHHELD'||
+    !!access?.spatial?.evidenceIds?.some(tag=>tag==='access:CLOSED'||tag==='access:WITHHELD')
+  return {places,loading,complete,blocked,shared,scoped:decision.scoped,retry:failed.length?()=>failed.forEach(read=>read.retry()):undefined}
 }
 
 type Scoped={ctx:Context;item:Item;scope:ReturnType<typeof useAccessScope>}
@@ -235,7 +275,7 @@ export function Restrictions({ ctx, item, scope }: Scoped) {
     </div>}
     {!!(general.length||other.length)&&<Alert tone="warning" title={t('Restrictions','Restrições')} detail={<>
       {general.map(render)}
-      {other.map((notice, i) => <p key={i}>{notice.placeId !== item.id && <strong>{notice.placeName}: </strong>}{notice.placeId === item.id && !notice.rule ? journeyNotice(item, notice.text, t) : notice.text}{notice.unverified && <Mark t={t} />}</p>)}
+      {other.map((notice, i) => <p key={i}>{scope.blocked&&notice.placeId!==item.id&&<small>{reference(t)} · </small>}{notice.placeId !== item.id && <strong>{notice.placeName}: </strong>}{notice.placeId === item.id && !notice.rule ? journeyNotice(item, notice.text, t) : notice.text}{notice.unverified && <Mark t={t} />}</p>)}
     </>} />}
     {!!withheld.length&&<Alert tone="warning" title={t('Navigation notice','Aviso de orientação')} detail={withheld.map(render)}/>}
   </>
@@ -296,26 +336,27 @@ export function GettingThere({ ctx, item, scope }: Scoped) {
   const sections = accessSections(entries, places, wide, record => measure(record, item))
   const note=locationNote(item)
   const climb=item.details.climb
-  const allowed=scope.complete&&walkingAllowed(scope.places)
+  const allowed=!scope.blocked&&walkingAllowed(scope.places)
   const verified=note?.role==='VERIFIED_NAVIGATION'&&allowed&&!marked(item,'climb','locationHint')&&
     scope.places.some(p=>p.kind==='AREA')&&scope.places.some(p=>p.kind==='SECTOR'&&p.id===climb?.sectorId)&&
     (climb?.rockId?!!formationRef(item):item.parentId===climb?.sectorId)
-  const withheld=scope.places.some(p=>rules(p).some(r=>r.id==='rockingest:withheld'||r.kind==='CLOSURE'))
-  const local=scope.loading||withheld||(!allowed&&navigation(item))?[]:directions(item)
+  const local=scope.blocked||(!allowed&&navigation(item))?[]:directions(item)
   const inherited=!sections.length&&!local.length&&!verified&&allowed
     ? scope.places.slice(1).find(p=>['SECTOR','AREA'].includes(p.kind)&&directions(p).length) : undefined
   const notes=inherited?directions(inherited):local
   const source=inherited??item
   const sector = item.kind === 'SECTOR' ? undefined : ancestors(item).filter(p => p.kind === 'SECTOR').at(-1)
-  if (!sections.length && !notes.length && !verified && (wide || !(sector || item.kind === 'SECTOR'))) return null
+  if (!sections.length && !notes.length && !verified && !scope.scoped && (wide || !(sector || item.kind === 'SECTOR'))) return null
   return <section className="rx-there">
-    <h3>{t('Getting there','Como chegar')}{sector && !!sections.length && <small> · {sector.name}</small>}</h3>
+    {scope.scoped&&<p><strong>{t('Local statement only','Indicação apenas local')} · {scope.scoped.name}</strong><br/>
+      {navigation(scope.scoped)?.text}{marked(scope.scoped,'information','accessRules')&&<Mark t={t}/>}</p>}
+    <h3>{scope.blocked ? reference(t) : t('Getting there','Como chegar')}{sector && !!sections.length && <small> · {sector.name}</small>}</h3>
     {verified&&<><strong>{t('Verified navigation','Indicações verificadas')}{note.guide&&' · '+note.guide}</strong><p>{note.text}</p></>}
     {!!notes.length && <strong>{inherited
       ? (inherited.kind==='SECTOR'?t('Written directions for sector','Indicações escritas para o setor'):t('Written directions for area','Indicações escritas para a zona'))+' · '+inherited.name
       : t('Written directions','Indicações escritas')}</strong>}
     {notes.map((note, i) => <p key={i}>{note}{(navigation(source)?marked(source,'information','accessRules'):marked(source, 'description')) && <Mark t={t} />}</p>)}
-    {sections.slice(0, limit).map(section => <Section key={section.place?.id ?? 'other'} ctx={ctx} section={section} />)}
+    {sections.slice(0, limit).map(section => <Section key={section.place?.id ?? 'other'} ctx={ctx} section={section} scope={scope} />)}
     {sections.length > limit && <Button fullWidth onClick={() => setLimit(n => n + 12)}>{t('Show more','Mostrar mais')}</Button>}
     {!sections.length && !notes.length && !verified && (scope.loading
       ? <p role="status">{t('Checking directions…','A verificar indicações…')}</p>
@@ -324,25 +365,45 @@ export function GettingThere({ ctx, item, scope }: Scoped) {
 }
 
 /** Geographic associations do not establish a walk or permission to access a sector. */
-export function FromParking({ ctx, item }: { ctx: Context; item: Item }) {
-  const { t } = ctx
-  const walks = ((item.view?.access ?? []) as AccessRecord[]).filter(e =>
-    e.kind === 'APPROACH' && e.parkingId === item.id && e.lifecycle !== 'ARCHIVED')
-  const withheld = rules(item).some(rule=>rule.kind==='CLOSURE'||rule.id==='rockingest:withheld') ||
-    item.details.accessNotices?.some(n=>n.rule?.kind==='CLOSURE'||n.rule?.id==='rockingest:withheld')
-  const places = item.details.accessPlaces ?? []
-  if (!places.length) return null
+function ParkingDestination({ctx,place,walks,scope}:{
+  ctx:Context;place:Place;walks:Walk[];scope:Scoped['scope']
+}){
+  const {t}=ctx
+  const check=useDestination(ctx,scope.shared&&walks.length?place.id:undefined)
+  return <div className="rx-group rx-parking">
+    <Row entry={place} ctx={ctx} onChoose={() => ctx.navigate('explore', { selected: place.id })} />
+    {!walks.length ? <p className="rx-unknown">{t('No approach recorded from here','Sem aproximação registada a partir daqui')}</p>
+      : check.loading||scope.loading ? <p role="status">{t('Checking directions…','A verificar indicações…')}</p>
+      : scope.blocked||check.blocked ? <p className="rx-unknown">{t('Directions withheld','Indicações omitidas')}</p>
+      : <Walks ctx={ctx} walks={walks} blocked={false}/>}
+  </div>
+}
+
+export function FromParking({ctx,item,scope}:Scoped){
+  const {t}=ctx
+  const walks=((item.view?.access??[]) as AccessRecord[]).filter(e=>
+    e.kind==='APPROACH'&&e.parkingId===item.id&&e.lifecycle!=='ARCHIVED')
+  const places=item.details.accessPlaces??[]
+  const [limit,setLimit]=useState(6)
+  if(!places.length)return null
   return <section className="rx-there"><h3>{t('Related climbing','Locais de escalada relacionados')}</h3>
-    {places.map(place => {
-      const own = orderWalks(walks.filter(w => w.sectorId === place.id).map(w => ({ record: { ...w, sectorName: place.name }, ...measure(w, item) })))
-      return <div key={place.id} className="rx-group rx-parking">
-        <Row entry={place} ctx={ctx} onChoose={() => ctx.navigate('explore', { selected: place.id })} />
-        {withheld && own.length ? <p className="rx-unknown">{t('Directions withheld','Indicações omitidas')}</p>
-          : own.length ? <Walks ctx={ctx} walks={own} />
-          : <p className="rx-unknown">{t('No approach recorded from here','Sem aproximação registada a partir daqui')}</p>}
-      </div>
-    })}
+    {places.slice(0,limit).map(place=><ParkingDestination key={place.id} ctx={ctx} place={place} scope={scope}
+      walks={walks.filter(w=>w.sectorId===place.id).map(w=>({record:{...w,sectorName:place.name},...measure(w,item)}))}/>)}
+    {places.length>limit&&<Button fullWidth onClick={()=>setLimit(n=>n+6)}>{t('Show more','Mostrar mais')}</Button>}
   </section>
+}
+
+// Legacy prose is indivisible. Keep it intact behind an explicit disclosure
+// instead of trying to decide which sentences still describe a usable route.
+export function GuideDescription({ctx:{t},item,scope,description}:Scoped & {description:string}){
+  if(scope.loading)return null
+  const historical=scope.blocked||scope.shared
+  if(historical&&item.description)return <details key={item.id} className="rx-steps rx-reference">
+    <summary>{t('Guide text','Texto do guia')} · {reference(t)}</summary>
+    <p className="rx-description">{item.description}{marked(item,'description')&&<Mark t={t}/>}</p>
+  </details>
+  if(!description||item.kind==='APPROACH')return null
+  return <p className="rx-description">{description}{marked(item,'description')&&<Mark t={t}/>}</p>
 }
 
 const words: Record<string, [[string, string], [string, string], [string, string]]> = {
@@ -352,7 +413,7 @@ const words: Record<string, [[string, string], [string, string], [string, string
 export const approachKeys = ['APPROACH_DISTANCE', 'APPROACH_STEEPNESS', 'APPROACH_SAFETY']
 
 /** A walk's own page: where it starts, where it leads, and what it asks of you. */
-export function ApproachFacts({ ctx, item }: { ctx: Context; item: Item }) {
+export function ApproachFacts({ ctx, item, scope }: Scoped) {
   const { t } = ctx
   const record = item.view?.record as unknown as AccessRecord | undefined
   const summary = record && measure(record, item)
@@ -380,23 +441,23 @@ export function ApproachFacts({ ctx, item }: { ctx: Context; item: Item }) {
   const sector = item.details.accessPlaces?.[0]
   return <>
     <section className="rx-there">
-      <h3>{modeLabel(t, mode)}</h3>
+      <h3>{scope.blocked?reference(t):modeLabel(t, mode)}</h3>
       {record && <GapNotice record={record} t={t}/>}
       {record && !!fragment(record)?.targets.length && <ul>{fragment(record)!.targets.slice(0,32).map(id=>
         <IntendedRock key={id} ctx={ctx} sector={record.sectorId} id={id}/>)}</ul>}
       {mode === 'partial' && route?.legs.some(l => l.instruction === 'UNVERIFIED') &&
         <small>{t('Part of this path could not be verified.','Não foi possível confirmar parte deste trilho.')}</small>}
-      {mode === 'written' && <small>{t('No mapped path or turn-by-turn directions.','Sem trilho no mapa nem indicações passo a passo.')}</small>}
-      {description && <p className="rx-description">{description}{marked(item,'description') && <Mark t={t} />}</p>}
-      {notes.map((note, i) => <p key={i}>{note}{marked(item, 'description') && <Mark t={t} />}</p>)}
+      {!scope.blocked && mode === 'written' && <small>{t('No mapped path or turn-by-turn directions.','Sem trilho no mapa nem indicações passo a passo.')}</small>}
+      {!scope.blocked && description && <p className="rx-description">{description}{marked(item,'description') && <Mark t={t} />}</p>}
+      {!scope.blocked && notes.map((note, i) => <p key={i}>{note}{marked(item, 'description') && <Mark t={t} />}</p>)}
       {(parking || sector) && <ul className="rx-group">
         <li>{parking ? <End ctx={ctx} title={t('Parking','Estacionamento')} entry={parking} />
           : <p className="rx-unknown">{t('Approaches without a linked car park','Aproximações sem estacionamento associado')}</p>}</li>
         {sector && <li><End ctx={ctx} title={t('Sector','Setor')} entry={sector} /></li>}
       </ul>}
     </section>
-    {!!facts.length && <dl className="rx-group">{facts.map(([key, value]) => <div key={key}><dt>{key}</dt><dd>{value}</dd></div>)}</dl>}
-    {mapped && route && <Directions ctx={ctx} legs={route.legs} />}
+    {!scope.blocked && !!facts.length && <dl className="rx-group">{facts.map(([key, value]) => <div key={key}><dt>{key}</dt><dd>{value}</dd></div>)}</dl>}
+    {!scope.blocked && mapped && route && <Directions ctx={ctx} legs={route.legs} />}
   </>
 }
 function End({ ctx, title, entry }: { ctx: Context; title: string; entry: Place }) {

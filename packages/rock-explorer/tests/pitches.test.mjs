@@ -99,3 +99,18 @@ test('the list describes only the explicit owner, preserving route order, shared
     assert.equal(formationPitches(rows,[],new Map()).length,1)
   }
 })
+
+test('scoped directions cannot lift a closure, missing parent or withholding',async()=>{
+  const {accessDecision}=await import('../src/pitches.ts')
+  const place=(id,...accessRules)=>({id,details:{information:{accessRules}}})
+  const hold={kind:'SITE_PRACTICE',id:'rockingest:withheld'}
+  const child=place('child',{kind:'SITE_PRACTICE',id:'rockingest:directions'})
+  const parent=place('parent',hold)
+  assert.deepEqual(accessDecision([child,parent],true),{blocked:true,scoped:child})
+  assert.equal(accessDecision([child,parent],false).scoped,undefined)
+  assert.equal(accessDecision([parent,child],true).scoped,undefined)
+  assert.equal(accessDecision([child,parent,place('area',{kind:'CLOSURE',mandatory:false,validUntil:'2018-01-01'})],true).scoped,undefined)
+  child.details.accessNotices=[{placeId:'parent',rule:hold}]
+  assert.equal(accessDecision([child],true).blocked,true)
+  assert.equal(accessDecision([child,place('parent')],true).blocked,false)
+})

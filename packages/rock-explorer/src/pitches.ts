@@ -74,3 +74,22 @@ function markedRock(item:Item){
   return [item.verification,item.details.verification].some(v=>v?.unverified.some(m=>
     m.field==='climb'&&(!m.key||m.key==='rockId'||m.key==='sectorId')))
 }
+
+// Resolve typed navigation independently of prose, permissions and dates.
+// The owner does not assert that passage is open outside a recorded window.
+export function stopsNavigation(rule:{id?:string;kind?:string}){
+  return rule.kind==='CLOSURE'||rule.id==='rockingest:withheld'
+}
+export function accessDecision(places:Item[],complete:boolean){
+  const rules=places.map(accessRules)
+  const snapshots=places.flatMap(p=>p.details.accessNotices??[])
+    .filter(n=>n.rule&&!places.some(p=>p.id===n.placeId))
+  const stop=rules.findIndex(group=>group.some(stopsNavigation))
+  const closed=rules.some(group=>group.some(r=>r.kind==='CLOSURE'))
+  const uncertain=!complete||snapshots.some(n=>n.rule&&stopsNavigation(n.rule))
+  // A narrower, explicit statement can be read in its own scope. It
+  // never releases the parent, a closure, parking or calculated guidance.
+  const scoped=!closed&&!uncertain&&stop>0 ? places.slice(0,stop).find(p=>
+    accessRules(p).some(r=>r.kind==='SITE_PRACTICE'&&r.id==='rockingest:directions')) : undefined
+  return {blocked:uncertain||stop>=0,scoped}
+}

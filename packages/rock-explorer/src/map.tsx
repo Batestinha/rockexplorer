@@ -149,6 +149,11 @@ export default function ExplorerMap({ ctx, browseArea, onVisibility, query, sele
     active:Boolean(active && catalog && !overview && !discoveryOnly && !global && !manifest.data?.offlinePack),
     hiddenKinds:appearance.hiddenKinds,hiddenStages:appearance.hiddenStages
   })
+  // Marker summaries lack the full access chain. Keep the line and click
+  // target, leaving advice and preference to the checked record detail.
+  const mapItems=useMemo(()=>display.items.map(item=>
+    item.kind==='PARKING'||item.kind==='APPROACH'
+      ? {...item,description:'',details:{...item.details,preferred:false}} : item),[display.items])
   // Fit only the matches or their matched context, never the whole catalogue.
   const frameItems=useMemo(()=>extent(matches as Item[])?matches as Item[]:markers as Item[],[matches,markers])
   const fitted = useRef('')
@@ -265,7 +270,7 @@ export default function ExplorerMap({ ctx, browseArea, onVisibility, query, sele
       <CatalogMap key={scope} trackedLocation={trackedLocation} discoveryLegend={explores(ctx)?discoveryLegendGroups(
           settings.focus==='explore'?undefined:{settings,write:writeExploration}
         ):undefined} active={active} accessActive={['PARKING','APPROACH'].includes(selected?.kind ?? '')} manifest={catalog} offline={Boolean(manifest.data?.offlinePack)}
-        items={display.items} unifiedGeography selected={(selected ?? null) as ExplorerItemV1 | null}
+        items={mapItems} unifiedGeography selected={(selected ?? null) as ExplorerItemV1 | null}
         selectionRevision={focus} onSelect={choose} previewId={highlight}
         appearance={appearance} onAppearance={next => {
           setAppearance(next)

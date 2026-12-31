@@ -1,7 +1,8 @@
-import type { Entry } from './records'
+import type { Entry, Observation } from './records'
 
 /** A parking or approach as its owner sends it in a record's access list. */
 export interface AccessRecord extends Entry {
+  information?: {accessRules?:Observation[]}
   spatial?: { evidenceIds?: string[]; horizontalUncertaintyMetres?: number | null }
   parkingId?: string | null
   sectorId?: string | null

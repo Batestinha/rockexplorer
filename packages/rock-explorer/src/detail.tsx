@@ -14,7 +14,7 @@ import { readSector, type GuideActions } from './guide'
 import { guidePlace } from './album'
 import { Gallery, PlaceMaps } from './gallery'
 import { accessText } from '@topomare/rockexplorer/climbing/access-text'
-import { ApproachFacts, approachKeys, FromParking, GettingThere, SourceLocation, Restrictions, useAccessScope } from './getting-there'
+import { GuideDescription, ApproachFacts, approachKeys, FromParking, GettingThere, SourceLocation, Restrictions, useAccessScope } from './getting-there'
 import { Crumbs, GuideName, Mark } from './entries'
 import { orderedPitches, pitchCount, pitchTitle, styleChoices } from './pitches'
 import { usePitchDirectory, matchingPitch } from './use-pitch-directory'
@@ -284,9 +284,9 @@ export function Detail({ ctx, item, showMap, guide }: { guide:GuideActions; ctx:
         ? [details.horizontalUncertaintyMetres != null && t('Horizontal uncertainty','Incerteza horizontal')+' · '+metres(details.horizontalUncertaintyMetres),
             t('For orientation only. Check the approach separately.','Apenas para orientação. Consulte a aproximação em separado.')].filter(Boolean).join('. ')
         : metres(details.horizontalUncertaintyMetres)} />}
-    {kind !== 'APPROACH' && description && <p className="rx-description">{description}{marked(item,'description') && <Mark t={t} />}</p>}
+    <GuideDescription ctx={ctx} scope={scope} item={item} description={description}/>
     {!sector && <Gallery key={item.id} item={item} ctx={ctx} childrenHere={children}/>}
-    {kind === 'APPROACH' && <ApproachFacts ctx={ctx} item={item} />}
+    {kind === 'APPROACH' && <ApproachFacts scope={scope} ctx={ctx} item={item} />}
     <SourceLocation item={item} ctx={ctx} />
     <Facts item={item} ctx={ctx} />
     {pitches.length > 0 && <section>
@@ -298,7 +298,7 @@ export function Detail({ ctx, item, showMap, guide }: { guide:GuideActions; ctx:
     </section>}
     {details.endsShortMetres != null && <Alert tone="warning" title={t('Approach ends short of the sector','A aproximação termina antes do setor')}
       detail={metres(details.endsShortMetres)} />}
-    {kind === 'PARKING' && <FromParking ctx={ctx} item={item} />}
+    {kind === 'PARKING' && <FromParking key={id} scope={scope} ctx={ctx} item={item} />}
     {!history && <GettingThere scope={scope} key={'access-' + id} ctx={ctx} item={item} />}
     {inventory.loading && !inventory.data && <p role="status">{t('Loading sector…','A carregar setor…')}</p>}
     {inventory.failed && <Button onClick={inventory.retry}>{t('Retry sector','Tentar carregar setor novamente')}</Button>}
