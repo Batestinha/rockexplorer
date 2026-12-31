@@ -38,7 +38,7 @@ export function styleChoices(item?: Item) {
   return rows
 }
 
-export function publicPlace(place: Item | undefined, id:string, kind:'SECTOR'|'AREA'|'BOULDER'|'CLIFF'):place is Item {
+export function publicPlace(place: Item | undefined, id:string, kind:'SECTOR'|'AREA'|'BOULDER'|'CLIFF'|'PATH_SEGMENT'):place is Item {
   return !!place && place.id===id && place.kind===kind && !!place.view && !place.details.obsolete &&
     place.lifecycle!=='ARCHIVED' && !['MARKED_PENDING','PENDING'].includes(place.view.record?.review ?? '') &&
     place.view.record?.visibility==='PUBLIC'

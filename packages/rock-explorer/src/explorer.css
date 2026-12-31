@@ -129,6 +129,8 @@
 .rx-detail dd { margin:0; white-space:pre-line }
 .rx-there { display:grid; grid-template-columns:minmax(0,1fr); gap:10px }
 .rx-there > h3 { margin-bottom:0 }
+.rx-walk-sections { overflow-wrap:anywhere; line-height:1.5; font-size:var(--ui-text-body-small) }
+.rx-walk-sections ol { padding-inline-start:1.6em; margin-block:4px }
 .rx-access { display:grid; grid-template-columns:minmax(0,1fr); gap:8px }
 .rx-access h4 { margin:6px 0 0; font-size:var(--ui-text-row-heading); font-weight:650 }
 .rx-access h4 button { padding:0; border:0; background:none; font:inherit; color:var(--ui-accent-ink); text-align:start }
