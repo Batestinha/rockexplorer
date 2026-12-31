@@ -1,3 +1,4 @@
+import {reviewedJourney,referenceTrace,gapFeatures,TRACE_COLOR} from './walk-display.js';
 import {positionStatus} from './marker-badges.js';
 import {obsoletePresentation} from './obsolete-presentation.js';
 import maplibregl,{type Map as LibreMap,type GeoJSONSource,type MapMouseEvent} from 'maplibre-gl';
@@ -58,9 +59,10 @@ export function accessConnectorDash(width:number,preferred=false):number[]{
 }
 function accessStrokeLayers(map:LibreMap,id:string,width:number,preferredWidth:number,color:string|maplibregl.ExpressionSpecification,
   opacity:number|maplibregl.ExpressionSpecification=1,preferredOnly=false,hover=false){
-  return ['solid','connector','preferred-connector'].map(kind=>{
-    const preferred=kind==='preferred-connector',connector=kind!=='solid';
+  return ['solid','trace','connector','preferred-connector'].map(kind=>{
+    const preferred=kind==='preferred-connector',connector=kind.endsWith('connector');
     const conditions:maplibregl.ExpressionSpecification[]=[['==',['boolean',['get','connector'],false],connector]];
+    if(!connector)conditions.push(['==',['boolean',['get','referenceTrace'],false],kind==='trace']);
     if(connector)conditions.push(['==',['boolean',['get','preferred'],false],preferred]);
     if(preferredOnly)conditions.push(['==',['get','preferred'],true]);
     const filter:maplibregl.ExpressionSpecification=['all',...conditions];
@@ -69,7 +71,7 @@ function accessStrokeLayers(map:LibreMap,id:string,width:number,preferredWidth:n
       filter:hover?['all',filter,['==',['get','lineId'],'']]:filter,
       layout:{'line-cap':'butt','line-join':'round'},paint:{'line-color':color,'line-opacity':opacity,
         'line-width':connector?(preferred?preferredWidth:width):['case',['boolean',['get','preferred'],false],preferredWidth,width],
-        'line-dasharray':connector?accessConnectorDash(preferred?preferredWidth:width,preferred):[1,0]}});
+        'line-dasharray':kind==='trace'?[12/width,6/width]:connector?accessConnectorDash(preferred?preferredWidth:width,preferred):[1,0]}});
     return {id:layer,filter};
   });
 }
@@ -91,7 +93,11 @@ export function readConnectorRanges(value:unknown,vertices:number):[number,numbe
 }
 export function accessLineFeatures(input:ExplorerApproachLine,unverifiedLabel='Unverified',obsoleteLabel='Obsolete',
   endsShortLabel='Ends {metres} m short of the sector',approachLabel='Approach',approachFromLabel='Approach from {parking}'):GeoJSON.Feature[]{
-  const clipped=input.arrival?clipLineAtArrival(input.coordinates,input.arrival):undefined;
+  const journey=input.properties?.journey;
+  const trace=!input.obsolete&&referenceTrace(journey);
+  // Only legacy walks use a sector-border hint. A reviewed line already
+  // ends at its recorded endpoint, even for a complete connected journey.
+  const clipped=input.arrival&&!reviewedJourney(journey)?clipLineAtArrival(input.coordinates,input.arrival):undefined;
   // Ranges are read against the authored vertices, then cut at the arrival vertex.
   const ranges=readConnectorRanges(input.connectorRanges,input.coordinates.length).flatMap(([from,to]):[number,number][]=>
     !clipped?.reached?[[from,to]]:from>=clipped.lastVertex?[]:[[from,Math.min(to,clipped.lastVertex)]]);
@@ -107,7 +113,7 @@ export function accessLineFeatures(input:ExplorerApproachLine,unverifiedLabel='U
   return pieces.flatMap((piece,index):GeoJSON.Feature[]=>{
     const obsolete=line.obsolete===true,own=givenApproachName(line.name)??(line.parkingName?approachFromLabel.replace('{parking}',line.parkingName):approachLabel),
       named=line.unverifiedName?`${own} · ${unverifiedLabel}`:own;
-    const properties={...line.properties,id:line.id,lineId:line.id,preferred:line.preferred===true&&!obsolete,connector:piece.connector,
+    const properties={...line.properties,id:line.id,lineId:line.id,referenceTrace:!!trace,preferred:line.preferred===true&&!obsolete&&!trace,connector:piece.connector,
       ...(piece.unverified?{unverified:true}:{}),...(obsolete?{obsolete:true}:{}),
       ...(line.endsShortMetres!==undefined?{endsShort:true}:{}),
       label:piece.unverified?unverifiedLabel:piece.connector?'':obsolete?`${named} · ${obsoleteLabel}`:
@@ -155,8 +161,9 @@ export function attachAccessPresentation(map:LibreMap){
         const features:GeoJSON.FeatureCollection={type:'FeatureCollection',features:orderedAccessLines(lines).flatMap(line=>accessLineFeatures(line,actions.unverifiedConnectorLabel,actions.obsoleteLabel,actions.endsShortLabel,actions.approachLabel,actions.approachFromLabel))};
         const source=map.getSource(ACCESS_SOURCE) as GeoJSONSource|undefined;
         if(source)setMapSourceData(source,features);else{
-          map.addSource(ACCESS_SOURCE,{type:'geojson',data:features});
+          map.addSource(ACCESS_SOURCE,{type:'geojson',tolerance:0,data:features});
           const color:maplibregl.ExpressionSpecification=['case',['boolean',['get','obsolete'],false],obsoletePresentation.color,
+            ['boolean',['get','referenceTrace'],false],TRACE_COLOR,
             ['boolean',['get','preferred'],false],PREFERRED_APPROACH_COLOR,APPROACH_COLOR];
           const fade:maplibregl.ExpressionSpecification=['case',['boolean',['get','obsolete'],false],obsoletePresentation.lineOpacity,1];
           accessStrokeLayers(map,'rockdev-access-path-casing',8,9,'#ffffff',['*',.95,fade]);
@@ -171,6 +178,16 @@ export function attachAccessPresentation(map:LibreMap){
             // The preferred approach's name is placed first where labels collide; an obsolete one's last.
             'symbol-sort-key':['case',['boolean',['get','obsolete'],false],2,['boolean',['get','preferred'],false],0,1],
             'text-font':[MAP_FONT],'text-allow-overlap':false,'text-ignore-placement':false,'text-padding':4},paint:{'text-color':'#172b36','text-halo-color':'#ffffff','text-halo-width':2}});
+        }
+      }
+      const gapSource=ACCESS_SOURCE+'-gaps',gaps=map.getSource(gapSource) as GeoJSONSource|undefined;
+      if(changed||!gaps){
+        const points:GeoJSON.FeatureCollection<GeoJSON.Point>={type:'FeatureCollection',features:lines.flatMap(gapFeatures)};
+        if(gaps)setMapSourceData(gaps,points);
+        else if(points.features.length){
+          map.addSource(gapSource,{type:'geojson',data:points});
+          map.addLayer({id:gapSource,type:'circle',source:gapSource,paint:{
+            'circle-radius':6,'circle-color':'#ffffff','circle-stroke-width':3,'circle-stroke-color':TRACE_COLOR}});
         }
       }
       // Technical passages (2.8.0): drawn above the walks, a high one (rappel, via ferrata, climbing) red, the others amber.

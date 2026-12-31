@@ -6,6 +6,9 @@ import {readRoots,type GeoTarget} from './geography'
 import {ObjectIcon} from '@topomare/rockexplorer/ObjectIcon'
 import { useMapLocation } from '@topomare/rockexplorer/map/use-map-location'
 import { useDisplayPositions } from './DisplayPositions'
+import { referenceTrace } from '@topomare/rockexplorer/map/walk-display'
+import { isObsolete } from '@topomare/rockexplorer/map/obsolete-presentation'
+import { traceCaption } from './walk-key'
 import { WaitingPlaces } from './WaitingPlaces'
 import { browsePath } from './visibility'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -16,7 +19,7 @@ import { Compass, Copy, Focus, List, MapPinOff, Search, X } from 'lucide-react'
 import { Marker, type Map as LibreMap, type StyleSpecification } from 'maplibre-gl'
 import type { Context } from '@rock/contract'
 import { ExplorerPanelHost, ExplorerProvider, discoveryLegendGroups } from '@topomare/rockexplorer'
-import { ExplorerMap as CatalogMap, mapText, readAppearance, missingAncestorIds, withMatchedAncestors, type ExplorerItemV1, type MapManifest } from '@rock/map'
+import { ExplorerMap as CatalogMap, filterMapItems, mapText, readAppearance, missingAncestorIds, withMatchedAncestors, type ExplorerItemV1, type MapManifest } from '@rock/map'
 import { label, useRead, type Item, type PageData } from './records'
 import { LayerDialog, type LayerSelection } from './layers'
 import { leadTitle } from './leads'
@@ -149,11 +152,21 @@ export default function ExplorerMap({ ctx, browseArea, onVisibility, query, sele
     active:Boolean(active && catalog && !overview && !discoveryOnly && !global && !manifest.data?.offlinePack),
     hiddenKinds:appearance.hiddenKinds,hiddenStages:appearance.hiddenStages
   })
+  // The selected walk can be absent from a viewport or saved page. Its
+  // authorized detail replaces a stale summary, subject to the same map filters.
+  const reviewed = selected?.kind === 'APPROACH' && selected.id === selectedId &&
+    !isObsolete(selected.details.obsolete) && selected.details.journey?.reviewed === true ? selected : undefined
+  const line = reviewed?.geometry?.type === 'LineString' && reviewed.geometry.coordinates.length >= 2 &&
+    appearance.access && filterMapItems([reviewed as ExplorerItemV1], appearance).length ? reviewed : undefined
+  const trace = line && referenceTrace(line.details.journey) ? line : undefined
   // Marker summaries lack the full access chain. Keep the line and click
   // target, leaving advice and preference to the checked record detail.
-  const mapItems=useMemo(()=>display.items.map(item=>
-    item.kind==='PARKING'||item.kind==='APPROACH'
-      ? {...item,description:'',details:{...item.details,preferred:false}} : item),[display.items])
+  const mapItems = useMemo(() => {
+    const rows = reviewed ? display.items.filter(row => row.id !== reviewed.id) : display.items
+    return (line ? [...rows, line as ExplorerItemV1] : rows).map(item =>
+      item.kind === 'PARKING' || item.kind === 'APPROACH'
+        ? { ...item, description: '', details: { ...item.details, preferred: false } } : item)
+  }, [display.items, reviewed, line])
   // Fit only the matches or their matched context, never the whole catalogue.
   const frameItems=useMemo(()=>extent(matches as Item[])?matches as Item[]:markers as Item[],[matches,markers])
   const fitted = useRef('')
@@ -264,7 +277,7 @@ export default function ExplorerMap({ ctx, browseArea, onVisibility, query, sele
   const msg = places.failed ? t('Places unavailable','Locais indisponíveis')
     : places.data && places.data.total > items.length ? t('Only the first results are mapped','Só os primeiros resultados estão no mapa')
     : global && places.data && !extent(frameItems) ? t('No mapped results','Sem resultados no mapa') : null
-  return <section className="rx-map rockexplorer-workspace" aria-label={t('Map','Mapa')}>
+  return <><section className="rx-map rockexplorer-workspace" aria-label={t('Map','Mapa')}>
     {choices.length>0&&<DialogPanel open unmountOnClose title={t('Choose an object','Escolha um objeto')} onDismiss={()=>setChoices([])}>
       <div className="rx-group">{choices.map(hit=><button type="button" className="rx-row" key={hit.kind+':'+hit.id} onClick={()=>openChoice(hit)}>
         <ObjectIcon kind={hit.kind==='place'?hit.target:hit.kind==='lead'?'LEAD':'SEARCH_AREA'} target={hit.target}
@@ -344,4 +357,8 @@ export default function ExplorerMap({ ctx, browseArea, onVisibility, query, sele
         }
       }} />}
   </section>
+  {catalog && tile && trace?.details.journey && <div className="rx-walk-key" role="status">
+    {traceCaption(t, trace.details.journey, trace)}
+  </div>}
+  </>
 }

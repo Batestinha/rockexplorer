@@ -1,0 +1,26 @@
+const { test } = process.env.VITEST ? await import('vitest') : await import('node:test')
+import assert from 'node:assert/strict'
+import {traceCaption} from '../src/walk-key.ts'
+
+const en = english => english, pt = (_, portuguese) => portuguese
+const journey = {reviewed:true, scope:'PARTIAL', start:'GAP', end:'GAP', status:'WITHHELD', blocked:true, navigation:false}
+const item = (...tags) => ({id:'line', view:{record:{id:'line',kind:'APPROACH',
+  spatial:{evidenceIds:['rockingest:walk:v1',...tags]}}}})
+
+test('the map separates basis and both missing links from withheld directions', () => {
+  const line = item('basis:documented')
+  assert.equal(traceCaption(en,journey,line),'Documented line · Gaps at both ends · Directions withheld')
+  assert.equal(traceCaption(pt,journey,line),'Traçado documentado · Faltam os troços inicial e final · Indicações omitidas')
+  assert.match(traceCaption(en,{...journey,start:'TRAILHEAD',status:'CLOSED'},line),/Gap before destination · Closed · Directions withheld/)
+  assert.match(traceCaption(pt,{...journey,end:'DESTINATION',status:'UNKNOWN'},line),/Falta o troço inicial · Acesso desconhecido · Indicações omitidas/)
+})
+
+test('no passage or basis promotion from geometry, unrelated records, sparse or conflicting evidence', () => {
+  const partial = {...journey,status:'OPEN',blocked:false}
+  assert.equal(traceCaption(en,partial,item('basis:field-verified')),'Line checked in the field · Gaps at both ends · Reported open · Not for navigation')
+  for (const line of [{}, {...item('basis:documented'),id:'other'}, item('basis:documented','basis:inferred')]) {
+    assert.equal(traceCaption(en,journey,line),'Reference only · Gaps at both ends · Directions withheld')
+  }
+  assert.equal(traceCaption(en,{...partial,start:'UNKNOWN',end:'UNKNOWN',scope:'UNKNOWN',status:'UNKNOWN'},item('basis:inferred')),
+    'Inferred line · Coverage unknown · Access unknown · Not for navigation')
+})
