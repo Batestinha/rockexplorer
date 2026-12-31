@@ -707,9 +707,9 @@ test('the owner persists, reconciles and reads back the precise decision and wal
       assert(index)
       if(process.env.CHECK_SIGNED_CARTOGRAPHY){
         const {signedCartography}=await import('./guide-cartography-signed.mjs')
-        const plain=uid(),child=uid()
+        const plain=uid(),child=uid(),destination=uid()
         for(const [key,s] of [state(isolated,'AREA',region,'Island'),state(plain,'AREA',region,'Plateau'),
-            state(child,'SECTOR',plain,'Headland')]){
+            state(child,'SECTOR',plain,'Headland'),state(destination,'SECTOR',plain,'Approach fixture')]){
           if(key===plain)citeMap(s)
           await db.query('INSERT INTO climbing.records(id,revision,state) VALUES($1,1,$2)',[key,s])
           await db.query("INSERT INTO climbing.changes(record_id,revision,state,operation,actor,mutation_id,decision_id) VALUES($1,1,$2,'CREATE','service:rockingest',$3,$4)",[key,s,uid(),uid()])
@@ -749,7 +749,7 @@ test('the owner persists, reconciles and reads back the precise decision and wal
         const arrivalLot=uid(),arrivalLine=uid()
         packets.unshift(make('walkingNetwork',[[arrivalLine,areaEvidence(path,plain,parent.revision),0],
           [arrivalLot,areaEvidence(parking,plain,parent.revision),0]],plain),
-          make('walkingNetwork',[[arrivalLot,parkingLink(plain,child,parent.revision)]],plain))
+          make('walkingNetwork',[[arrivalLot,parkingLink(plain,destination,parent.revision)]],plain))
         packets.push(make('walkingNetwork',[[leg,legValue,0]]))
         const part=uid(),prefix=line.coordinates.slice(0,2),prefixProof=sha('prefix')
         await db.query(`INSERT INTO climbing.approach_evidence_receipts(proof_sha256,source_id,request,
