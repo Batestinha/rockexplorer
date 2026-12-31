@@ -198,7 +198,8 @@ def report(db,stalled=()):
     # Only public binding keys and editorial evidence cross the handoff.
     # No image bytes, local paths, command failures, prompts or grants.
     cases=[]
-    for key,raw,stage,reason,updated in db.execute("""select key,source,stage,reason,updated from job
+    for key,raw,stage,reason,updated,observation,retry in db.execute("""select key,source,stage,reason,updated,
+        case when dirty=0 then observation end,retry_after from job left join source_wait using(key)
         where live=1 and stage in ('binding-review','needs-evidence','waiting-owner','owner-hold','partial','deferred',
         'tool-review','readback-review','publication-review') order by updated,key"""):
         data=json.loads(raw)
@@ -208,6 +209,10 @@ def report(db,stalled=()):
             item['evidence']=reason if len(reason)<=600 else reason[:296]+' ... '+reason[-296:]
         elif reason:
             item['cause']=category(reason)
+        if observation:
+            item['readiness']=json.loads(observation)
+        elif retry is not None:
+            item['observationState']='failed' if retry else 'pending'
         cases.append(item)
     for key in stalled:
         row=db.execute('select source,updated from job where live=1 and key=?',(key,)).fetchone()

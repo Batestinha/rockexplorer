@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import pg from 'pg'
 import {ClimbingExplorerIndex} from '../dist/climbing/explorer.js'
 import {ClimbingRecordSchema} from '../dist/climbing/model.js'
-import {authorizeFrames,protectedMedia,frameState,persistFrames,traceIndex} from './trace-store.mjs'
+import {authorizeFrames,protectedMedia,frameState,persistFrames,traceIndex,publicRecord,original,published,sourceBlocker} from './trace-store.mjs'
 import {ClimbingStore} from '../services/climbing-api/dist/store.js'
 import {canonicalHash as hash} from '../services/climbing-api/dist/canonical-hash.js'
 import {editRecord,RecordStateSchema,resolveRecordState} from '../dist/climbing/record-state.js'
@@ -16,7 +16,11 @@ const store=new ClimbingStore(pool)
 const input=JSON.parse(read(0,'utf8'))
 const {action,cursor,batch}=input
 const packets=batch??[input]
-if(batch!==undefined){
+if(action==='readiness'){
+  // Different photos may have exactly the same subjects. Only this
+  // repeatable-read inspection permits overlapping packets in a batch.
+  assert.ok(Array.isArray(batch)&&batch.length>0&&batch.length<=8)
+}else if(batch!==undefined){
   assert.ok(['rehearse','apply','verify'].includes(action))
   assert.ok(Array.isArray(batch)&&batch.length>0&&batch.length<=4)
   const occupied=new Set()
@@ -32,13 +36,6 @@ const c=await pool.connect()
 const scopedIndex=()=>traceIndex(c,store,packets,actor,{hash,ClimbingExplorerIndex,ClimbingRecordSchema})
 const writable=new Set(['apply','rehearse']).has(action)
 const snapshot=async ids=>(await c.query('SELECT id,state FROM climbing.records WHERE id=ANY($1::text[])',[ids])).rows
-const publicRecord=s=>s.record.visibility==='PUBLIC'&&s.record.stage!=='ARCHIVED'&&s.record.review!=='PENDING'&&
-  !s.record.obsolete&&!s.reviewHold&&!s.pendingUpdate&&!s.pendingCorrections&&!s.pendingCompletion&&!s.routeHistory
-const original=m=>m.provider==='CATALOG'&&m.kind==='PHOTO'&&m.status==='READY'&&!m.documentaryPhoto&&!m.preparation&&
-  !m.publication&&!m.imageView&&(!m.visibility||m.visibility==='PUBLIC')&&m.problemIds.length&&
-  ['guide-photo:'+m.sha256,'guide-plate:'+m.sha256].includes(m.id)
-const published=(r,sha)=>r.media.some(m=>m.status==='READY'&&m.publication?.originalSha256===sha)
-
 async function inventory(){
   // Initial bootstrap only. Later polls are bounded by the ordered owner log.
   const changes=cursor==null?[]:(await c.query('SELECT sequence,record_id FROM climbing.changes WHERE sequence>$1 ORDER BY sequence LIMIT 1500',[cursor])).rows
@@ -69,24 +66,11 @@ async function run({source,edition,expected}){
   const raw=new Map((await snapshot(keys)).map(({id,state})=>[id,state]))
   const states=new Map([...raw].map(([id,state])=>[id,RecordStateSchema.parse(state)]))
   const protectedAsset=protectedMedia(raw.values())
-  if(protectedAsset(origin,asset,photo))throw Error('protected source')
-  if(edition&&protectedAsset('guide-frame:'+edition.trace.clean,edition.receipt.assetId,edition.trace.clean))
-    throw Error('protected frame')
-  for(const key of parents){
-    const holder=states.get(key)
-    if(!holder||!publicRecord(holder)||!['CLIFF','BOULDER','SECTOR'].includes(holder.record.kind))throw Error('inactive formation')
-    if(holder.createdByHuman)throw Error('protected holder')
-    if(published(holder.record,photo))throw Error('source already published')
+  const refusal=sourceBlocker(source,states,protectedAsset,edition,hash)
+  if(action==='readiness'){
+    return {key:hash(source),blocker:refusal?.blocker??null}
   }
-  for(const claim of climbs){
-    const state=states.get(claim.id),r=state?.record
-    if(!state||!publicRecord(state)||r.parentId!==(claim.parent??parent)||!['PROBLEM','ROUTE','PITCH'].includes(r.kind)||r.kind!==claim.kind||r.revision!==claim.revision||
-      r.name!==claim.name||r.printedLabel!==claim.label||!claim.label||published(r,photo))
-      throw Error('stale climb binding')
-    const m=r.media.find(m=>original(m)&&m.id===origin&&m.sha256===photo&&m.assetId===asset)
-    if(!m||hash(m.problemIds)!==hash(claim.members??ids))throw Error('stale photograph binding')
-    if(state.createdByHuman||state.suppressedMediaIds?.includes(origin))throw Error('protected source')
-  }
+  if(refusal)throw Error(refusal.error)
   // Shared climb IDs only nominate comparisons. A second photograph can
   // show the exact same climbs. Only a visual decision can consolidate it.
   const media=[...states.values()].flatMap(s=>s.record.media).filter(m=>m.status==='READY'&&

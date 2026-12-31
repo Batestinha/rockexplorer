@@ -10,7 +10,15 @@ Ordinary review has six turns before independent adjudication. An exact repeated
 
 A reduced image is used for navigation on large sources. The reviewer can inspect original or cleaned pixels and request matched crops of both. Inspections retain the current proposal without counting it as a new drawing. The paired-crop upgrade offers one new independent review to earlier visual deferrals with a retained cleanup. Masks and overlapping cleanup tiles operate at native resolution. Memory admission follows available worker headroom. Pillow and OpenCV are available to the reviewer. After repeated tool failures retain diagnostics for independent recovery. Owner holds reopen on affected changes. Reconciliation of a committed mutation is read-only. A readback must name the reviewed version on all expected public pages.
 
-The dispatcher writes a private handoff.json snapshot in state. Open cases include binding conflicts, tool failures, holds, partial results and calls still in flight after 30 minutes. Slow calls retain their claims. A separate list of owner readbacks supports in-app checks by the Rockingest resident. Only public IDs, case keys, state, time and bounded editorial evidence cross that boundary. The owner readback status verified refers to publication. It does not record a browser acceptance. A new source revision is always checked independently.
+The dispatcher writes a private handoff.json snapshot in state. Open cases include binding conflicts, tool failures, holds, partial results and calls still in flight after 30 minutes. Slow calls retain their claims. A separate list of owner readbacks supports in-app checks by the Rockingest resident. Only public IDs, case keys, state, time, source readiness and bounded editorial evidence cross that boundary. The owner readback status verified refers to publication. It does not record a browser acceptance. A new source revision is always checked independently.
+
+## Trace availability
+
+The refusal in `cause` is historical. A public holder can still have a private pending contribution. Development stage alone does not establish trace readiness. The owner checks the original packet with the same source predicate used by publication. Its read-only `readiness` action allows up to eight overlapping sources per repeatable-read batch. Only a fixed first blocker, subject and available public identity and revision cross the boundary. The dispatcher binds each result to the original case digest, observation time and scan cursor. No pending values, private photo identities or commands are returned.
+
+An inactive formation, protected holder or source, stale source binding or prior publication waits for a relevant holder or climb change. An unchanged scan, aged timer, priority request, saved edition or unrelated revision cannot release that wait. Newly observed source refusals go directly to owner-hold. Existing stages and events survive the upgrade. A first observation that is already clear flags a historical refusal for reconciliation and keeps the hold. After an observed block clears, the dispatcher offers the exact case to the existing workflow again. A new binding has its own key. The check grants no authority over a draft or drawing, and all later checks including receipt lookup still apply. Other owner failures such as projection availability and frame authorization retain separate recovery.
+
+Keep the dispatcher, casebook and both mounted owner modules on the same release. Drain before switching. The additive SQLite source_wait table is local to the dispatcher. Preserve it and the job/event history on rollback. Older readers ignore the extra handoff fields. The resident port reads this snapshot with `rock trace` without executing any owner operation.
 
 ## Public guide frames
 
@@ -22,7 +30,7 @@ On first startup with this operation the dispatcher makes prior gallery refusals
 
 ## Testing
 
-Run `python3 -B -m unittest test_workflow test_runtime` here for dispatcher and lock coverage. After building the core and climbing API, run `node test_owner.mjs` as a non-root user with local PostgreSQL tools and PostGIS installed. It creates a private Unix socket cluster, runs the migrations and compares incremental results with the full Explorer projection. It removes its temporary cluster when finished.
+Run `python3 -B -m unittest test_workflow test_runtime test_cases` here for dispatcher and lock coverage. After building the core and climbing API, run `node test_owner.mjs` as a non-root user with local PostgreSQL tools and PostGIS installed. It creates a private Unix socket cluster, runs the migrations and compares incremental results with the full Explorer projection. It removes its temporary cluster when finished.
 
 ## Operation
 

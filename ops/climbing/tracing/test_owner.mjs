@@ -96,6 +96,36 @@ try{
   }
   run('current',{source:{...a.source,asset:'suppressed'}},/protected source/)
   assert.deepEqual(run('current',a).comparisons,[])
+  // One public snapshot can coexist with a private pending contribution.
+  // Readiness and actual preflight must agree, even on overlapping batches.
+  const rock=before.find(r=>r.id==='rockp').state
+  const inspect=(...sources)=>run('readiness',{batch:sources.map(source=>({source}))})
+  const change=async state=>pool.query("UPDATE climbing.records SET state=$1 WHERE id='rockp'",[state])
+  const pending={...rock,pendingUpdate:{requestId:randomUUID(),contribution:rock.contributions[0]}}
+  await change(pending)
+  const held=await snapshot()
+  const refusal={key:hash(a.source),blocker:{subject:'holder',id:'rockp',revision:rock.record.revision,code:'pendingUpdate'}}
+  assert.deepEqual(inspect(a.source,b.source,a.source),[refusal,{key:hash(b.source),blocker:null},refusal])
+  run('current',a,/inactive formation/)
+  assert.deepEqual(await snapshot(),held)
+  for(const [patch,code] of [[{reviewHold:{requestId:randomUUID()}},'reviewHold'],
+                            [{createdByHuman:true},'humanCreated'],
+                            [{pendingCompletion:{requestId:randomUUID()}},'pendingCompletion'],
+                            [{record:{...rock.record,stage:'ARCHIVED'}},'archived']]){
+    await change({...rock,...patch})
+    assert.equal(inspect(a.source)[0].blocker.code,code)
+    run('current',a,/inactive formation|protected holder/)
+  }
+  await change(rock)
+  const old=structuredClone(a.source)
+  old.climbs[0].revision++
+  const swapped={...a.source,asset:'unbound'}
+  const other={...a.source,climbs:[{...a.source.climbs[0],parent:'missing'}]}
+  assert.deepEqual(inspect(a.source,old,swapped,other).map(r=>r.blocker?.code??null),
+    [null,'climbBinding','photoBinding','missing'])
+  run('readiness',{batch:Array(9).fill(a)},/AssertionError/)
+  run('apply',{batch:[a,a]},/overlapping/)
+  console.log('Passed overlapping read-only holds, stale bindings and changed prerequisites')
   run('rehearse',{batch})
   run('apply',{batch:[a,{...b,expected:a.expected}]},/AssertionError/)
   assert.deepEqual(await snapshot(),before)

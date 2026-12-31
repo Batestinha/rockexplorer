@@ -64,6 +64,8 @@ class Workflow(unittest.TestCase):
         action=args.get('action',role)
         self.actions.append(action)
         if action=='scan':return self.page
+        if action=='readiness':
+            return [dict(key=w.digest(p['source']),blocker=getattr(self,'blocker',None)) for p in args['batch']]
         if action=='current':return dict(comparisons=getattr(self,'comparisons',[]))
         if action=='read':return dict(image=base64.b64encode(b'marked').decode())
         if role=='vision':return self.answer
@@ -214,8 +216,11 @@ class Workflow(unittest.TestCase):
         w.scan(self.db)
         self.assertGreater(due(a),0)
         self.assertEqual(w.summary(self.db)['counts']['waiting-owner'],3)
-        w.process(self.db,w.select_job(self.db,w.VISUAL),True)
-        self.assertEqual(w.summary(self.db)['counts']['waiting-owner'],2)
+        # A legacy migration may advance a timer, but cannot lift an
+        # independent source hold, even on a clear initial observation.
+        self.assertIsNone(w.select_job(self.db,w.VISUAL,photo=b['photo'],early=True))
+        w.resume_staged(self.db,set())
+        self.assertEqual(w.summary(self.db)['counts']['waiting-owner'],3)
         self.assertNotIn('apply',self.actions)
         self.assertNotIn('vision',self.actions)
 

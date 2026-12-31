@@ -179,9 +179,32 @@ def connect(file):
       CREATE TABLE IF NOT EXISTS job(key text primary key,photo text,source text,stage text,
         attempts integer default 0,due integer default 0,updated integer,reason text,live integer default 1);
       CREATE INDEX IF NOT EXISTS by_sha ON job(photo,live);
+      CREATE TABLE IF NOT EXISTS source_wait(key text primary key,observation text,dirty integer default 1,
+        retry_after integer default 0);
       CREATE TABLE IF NOT EXISTS event(key text,stage text,reason text,at integer);
     """)
+    # Import historical refusals without resetting their timer, count, stage
+    # or reason. Never infer readiness from the age of an old refusal.
+    with db:
+        # A previous dispatcher may have run between rollback and upgrade.
+        # Never let a cached wait shadow a later committed readback.
+        for key,stage,reason,waiting in db.execute("""select key,stage,reason,dirty from job
+                left join source_wait using(key) where dirty is not null or stage in ('waiting-owner','owner-hold')""").fetchall():
+            if stage in ('waiting-owner','owner-hold') and source_refusal(reason):
+                if waiting is None:
+                    db.execute('insert into source_wait(key) values(?)',(key,))
+            elif waiting is not None:
+                db.execute('delete from source_wait where key=?',(key,))
     return db
+
+
+def source_refusal(reason):
+    # These are deterministic refusals from the shared source predicate.
+    # Record unavailable (projection/authorization) and later frame checks
+    # are distinct. A successful binding check cannot clear either one.
+    return (reason or '').startswith(tuple('owner: Error: '+cause for cause in (
+        'inactive formation','protected holder','protected source','stale climb binding',
+        'stale photograph binding','source already published')))
 
 
 def binding(rows):
@@ -224,6 +247,16 @@ def sync(db,page,refresh=()):
             db.execute("""insert into job(key,photo,source,stage,updated) values(?,?,?,?,unixepoch())
                  on conflict(key) do update set live=1 where live=0""",(key,photo,encode(source or rows),stage))
         db.execute('delete from priority where key not in (select key from job where live=1)')
+        # Invalidate evidence atomically with the change cursor. If we stop
+        # before the owner can answer, no stale result can release a job.
+        changed=set(page['ids'])
+        if changed:
+            for key,raw in db.execute("""select key,source from job join source_wait using(key)
+                    where live=1 and dirty=0""").fetchall():
+                source=json.loads(raw)
+                if source['parent'] in changed or any(c['id'] in changed or c.get('parent') in changed
+                                                      for c in source['climbs']):
+                    db.execute('update source_wait set dirty=1 where key=?',(key,))
         db.execute('delete from cursor')
         db.execute('insert into cursor values(?)',(page['through'],))
 
@@ -232,6 +265,10 @@ def advance(db,key,stage,reason='',delay=0):
     with db:
         db.execute('update job set stage=?,reason=?,updated=unixepoch(),due=unixepoch()+? where key=?',
                    (stage,reason,delay,key))
+        if stage in ('waiting-owner','owner-hold') and source_refusal(reason):
+            db.execute('insert or replace into source_wait(key) values(?)',(key,))
+        else:
+            db.execute('delete from source_wait where key=?',(key,))
         db.execute('insert into event values(?,?,?,unixepoch())',(key,stage,reason))
         if stage=='verified':
             db.execute('delete from priority where key=?',(key,))
@@ -250,6 +287,7 @@ def scan(db,stalled=()):
         if changed:
             with db:
                 for key,raw,stage in db.execute("""select key,source,stage from job where live=1 and
+                        key not in (select key from source_wait) and
                         stage in ('waiting-owner','owner-hold','readback-review','publication-review')""").fetchall():
                     source=json.loads(raw)
                     if source['parent'] in changed or any(c.get('parent') in changed for c in source['climbs']):
@@ -306,7 +344,57 @@ def scan(db,stalled=()):
         rows=json.loads(row[0])
         if binding(rows):
             sync(db,dict(through=page['through'],ids=[],rows=[]),{rows[0]['sha']})
+    inspect_waits(db,page['through'])
     handoff(db,stalled)
+
+
+def inspect_waits(db,through):
+    # Bound one scan's extra work. A private read-only batch may share
+    # holders. It never stages media, looks up a mutation or calls a model.
+    rows=db.execute("""select key,source,observation,retry_after from job join source_wait using(key)
+        where live=1 and dirty=1 and retry_after<=unixepoch() and stage in ('waiting-owner','owner-hold')
+        order by retry_after,updated,key limit 8""").fetchall()
+    if not rows:
+        return
+    # Isolate a failing source on recovery so it cannot starve the
+    # remainder of a previously unsuccessful batch.
+    retry=rows[0][3]
+    rows=[row[:3] for row in rows if not row[3]] if not retry else [rows[0][:3]]
+    try:
+        batch=[]
+        for key,raw,_ in rows:
+            source=json.loads(raw)
+            if digest(source)!=key:
+                raise ValueError('trace source digest mismatch')
+            batch.append(dict(source=source))
+        results=invoke('owner',action='readiness',batch=batch)
+        if not isinstance(results,list) or len(results)!=len(rows):
+            raise ValueError('incomplete owner readiness')
+        for (key,_,_),result in zip(rows,results):
+            if (not isinstance(result,dict) or set(result)!={'key','blocker'} or result['key']!=key
+                    or result['blocker'] is not None and not isinstance(result['blocker'],dict)):
+                raise ValueError('wrong owner readiness')
+    except (RuntimeError,ValueError,OSError) as exc:
+        # Keep the whole batch held. Other cases still make progress and
+        # only failed observations (never a publication) get a timed retry.
+        print('owner readiness unavailable',type(exc).__name__,flush=True)
+        with db:
+            db.executemany('update source_wait set retry_after=unixepoch()+600 where key=?',
+                           [(key,) for key,_,_ in rows])
+        return
+    with db:
+        for (key,_,prior),result in zip(rows,results):
+            observation=dict(**result,checked=int(time.time()),through=through)
+            # A first clear read disproves an old receipt, but is no
+            # authorization to retry. Require an observed transition.
+            if prior and json.loads(prior)['blocker'] and result['blocker'] is None:
+                db.execute("""update job set stage='waiting-owner',due=0,attempts=0,reason=null
+                    where key=?""",(key,))
+                db.execute('insert into event values(?,?,?,unixepoch())',
+                           (key,'waiting-owner','source binding cleared at scan '+str(through)))
+                db.execute('delete from source_wait where key=?',(key,))
+            else:
+                db.execute('update source_wait set dirty=0,retry_after=0,observation=? where key=?',(encode(observation),key))
 
 
 def handoff(db,stalled=()):
@@ -897,6 +985,7 @@ PUBLICATION=('committed','ready')
 def select_job(db,stages,excluded=(),photo=None,early=False):
     params=[*stages]
     query='select * from job where live=1 and stage in ('+','.join('?' for _ in stages)+')'
+    query+=' and key not in (select key from source_wait)'
     if not early:
         query+=' and due<=unixepoch()'
     if photo:
@@ -923,12 +1012,12 @@ def tick(db,photo=None,private=False):
 
 
 def await_owner(db,key,error):
-    # Reopen on an actual change via scan(). The first temporary refusals
-    # get a timed retry without repeatedly polling a permanent decision.
+    # A source refusal is gated by source_wait even if a legacy timer
+    # expires. Other transient owner errors retain their bounded retry.
     with db:
         db.execute('update job set attempts=attempts+1 where key=?',(key,))
     attempts=db.execute('select attempts from job where key=?',(key,)).fetchone()[0]
-    stage='waiting-owner' if attempts<casebook.RETRY_LIMIT else 'owner-hold'
+    stage='owner-hold' if source_refusal(str(error)) or attempts>=casebook.RETRY_LIMIT else 'waiting-owner'
     advance(db,key,stage,str(error).splitlines()[0],3600 if stage=='waiting-owner' else 0)
 
 
@@ -1035,7 +1124,7 @@ def resume_staged(db,claimed):
     # prepare_packet still checks Catalog, lookup still checks any existing
     # commit, and every new write still needs a fresh owner decision.
     waiting=db.execute("""select key,photo from job where live=1 and stage='waiting-owner'
-                          and due<=unixepoch()""").fetchall()
+                          and key not in (select key from source_wait) and due<=unixepoch()""").fetchall()
     for key,photo in waiting:
         root=STATE/key
         if photo not in claimed and (root/'edition.json').is_file() and (root/'approved.json').is_file():

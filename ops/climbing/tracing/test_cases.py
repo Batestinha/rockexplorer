@@ -83,15 +83,82 @@ class Cases(unittest.TestCase):
 
     def test_authority_hold_only_resumes_on_affected_change(self):
         w.scan(self.db)
-        for _ in range(casebook.RETRY_LIMIT):
-            w.await_owner(self.db,self.job()['key'],RuntimeError('owner: Error: inactive formation'))
+        key=self.job()['key']
+        self.blocker=dict(subject='holder',code='pendingUpdate',id='rock',revision=65)
+        w.await_owner(self.db,key,RuntimeError('owner: Error: inactive formation'))
         self.assertEqual(self.job()['stage'],'owner-hold')
+        w.scan(self.db)
+        observed=casebook.report(self.db)['cases'][0]['readiness']
+        self.assertEqual(observed['blocker'],self.blocker)
         self.page.update(through=6,ids=['other'],rows=[])
         w.scan(self.db)
-        self.assertEqual(self.job()['stage'],'owner-hold')
+        self.assertEqual(self.actions.count('readiness'),1)
+        self.assertEqual(casebook.report(self.db)['cases'][0]['readiness'],observed)
         self.page.update(through=7,ids=['rock'])
+        self.blocker['revision']+=1
+        w.tick(self.db,self.photo,True)
+        self.assertEqual(self.job()['stage'],'owner-hold')
+        self.assertEqual(self.job()['attempts'],1)
+        self.assertNotIn('current',self.actions)
+        self.assertNotIn('vision',self.actions)
+        self.blocker=None
+        self.page.update(through=8)
         w.scan(self.db)
         self.assertEqual(self.job()['stage'],'waiting-owner')
+        self.assertEqual(w.select_job(self.db,w.VISUAL)['key'],key)
+        self.assertEqual(self.actions.count('readiness'),3)
+
+    def test_staged_and_legacy_waits_no_replay_on_stale_or_invalid_result(self):
+        jobs=test_workflow.Workflow.publication_jobs(self)
+        for job in jobs:
+            w.advance(self.db,job['key'],'waiting-owner','owner: Error: inactive formation [')
+        # A pre-upgrade queue with expired timers and saved editions.
+        with self.db:
+            self.db.execute('drop table source_wait')
+        self.db.close()
+        self.db=w.connect(self.state/'queue.sqlite')
+        self.addCleanup(self.db.close)
+        self.page.update(through=4,ids=['other'],rows=[])
+        def invalid(role,**args):
+            if args.get('action')=='readiness':
+                return list(reversed(self.invoke(role,**args)))
+            return self.invoke(role,**args)
+        with patch.object(w,'invoke',side_effect=invalid):
+            w.scan(self.db)
+        self.assertTrue(all(row['observationState']=='failed' and 'readiness' not in row
+                            for row in casebook.report(self.db)['cases']))
+        w.resume_staged(self.db,set())
+        self.assertIsNone(w.select_job(self.db,w.VISUAL,early=True))
+        self.assertEqual(w.summary(self.db)['counts'],{'waiting-owner':len(jobs)})
+        with self.db:
+            self.db.execute('update source_wait set retry_after=1')
+        for _ in jobs:
+            w.scan(self.db)
+        for row in casebook.report(self.db)['cases']:
+            self.assertIsNone(row['readiness']['blocker'])
+        w.scan(self.db)
+        w.resume_staged(self.db,set())
+        self.assertEqual(self.actions.count('readiness'),1+len(jobs))
+        self.assertEqual(set(self.actions),{'scan','readiness'})
+        self.assertIsNone(w.select_job(self.db,w.PUBLICATION+w.VISUAL,early=True))
+
+    def test_shared_holder_new_climb_revision_never_inherits_a_clear_result(self):
+        self.row['members']=['p','q']
+        self.page.update(rows=[self.row,{**self.row,'parent':'second','id':'q'}],ids=['p','q'])
+        w.scan(self.db)
+        key=self.job()['key']
+        w.await_owner(self.db,key,RuntimeError('owner: Error: inactive formation'))
+        self.blocker=dict(subject='holder',code='reviewHold',id='second',revision=1)
+        w.scan(self.db)
+        self.page.update(through=4,ids=['second'],rows=[])
+        w.scan(self.db)
+        self.assertEqual(self.actions.count('readiness'),2)
+        self.assertEqual(self.job()['stage'],'owner-hold')
+        self.page.update(through=5,ids=['q'],rows=[{**self.row,'parent':'second','id':'q','revision':6}])
+        w.scan(self.db)
+        self.assertNotEqual(self.job()['key'],key)
+        self.assertEqual(self.job()['stage'],'pending')
+        self.assertEqual(self.db.execute('select stage,live from job where key=?',(key,)).fetchone()[:],('owner-hold',0))
 
     def test_permanent_tool_failure_retains_the_original(self):
         def invoke(role,**data):

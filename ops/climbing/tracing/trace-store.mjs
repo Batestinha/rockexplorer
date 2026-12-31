@@ -21,6 +21,64 @@ export function protectedMedia(states){
   return (id,asset,sha)=>ids.has(id)||ids.has(asset)||hashes.has(sha)
 }
 
+// Keep the diagnostic and publication predicates identical. Only a fixed
+// code and public binding identity leave this adapter, never a draft.
+function unavailable(state){
+  if(!state)return 'missing'
+  const r=state.record
+  if(r.visibility!=='PUBLIC')return 'notPublic'
+  if(r.stage==='ARCHIVED')return 'archived'
+  if(state.reviewHold)return 'reviewHold'
+  if(r.review==='PENDING')return 'pendingReview'
+  if(r.obsolete)return 'obsolete'
+  for(const field of ['pendingUpdate','pendingCorrections','pendingCompletion','routeHistory']){
+    if(state[field])return field
+  }
+  return null
+}
+export const publicRecord=state=>!unavailable(state)
+export const original=m=>m.provider==='CATALOG'&&m.kind==='PHOTO'&&m.status==='READY'&&!m.documentaryPhoto&&!m.preparation&&
+  !m.publication&&!m.imageView&&(!m.visibility||m.visibility==='PUBLIC')&&m.problemIds.length&&
+  ['guide-photo:'+m.sha256,'guide-plate:'+m.sha256].includes(m.id)
+export const published=(r,sha)=>r.media.some(m=>m.status==='READY'&&m.publication?.originalSha256===sha)
+
+export function sourceBlocker(source,states,protectedAsset,edition,hash){
+  const {parent,climbs,photo,asset,origin}=source
+  const ids=climbs.map(m=>m.id)
+  const stop=(error,code,subject,state)=>{
+    const blocker={code,subject}
+    if(state?.record.visibility==='PUBLIC'){
+      blocker.id=state.record.id
+      blocker.revision=state.record.revision
+    }
+    return {error,blocker}
+  }
+  if(protectedAsset(origin,asset,photo))return stop('protected source','protectedSource','source')
+  if(edition&&protectedAsset('guide-frame:'+edition.trace.clean,edition.receipt.assetId,edition.trace.clean))
+    return stop('protected frame','protectedFrame','frame')
+  for(const key of new Set([parent,...climbs.map(m=>m.parent??parent)])){
+    const holder=states.get(key),reason=unavailable(holder)
+    if(reason)return stop('inactive formation',reason,'holder',holder)
+    if(!['CLIFF','BOULDER','SECTOR'].includes(holder.record.kind))
+      return stop('inactive formation','holderKind','holder',holder)
+    if(holder.createdByHuman)return stop('protected holder','humanCreated','holder',holder)
+    if(published(holder.record,photo))return stop('source already published','published','holder',holder)
+  }
+  for(const claim of climbs){
+    const state=states.get(claim.id),r=state?.record
+    const reason=unavailable(state)
+    if(reason)return stop('stale climb binding',reason,'climb',state)
+    if(r.parentId!==(claim.parent??parent)||!['PROBLEM','ROUTE','PITCH'].includes(r.kind)||r.kind!==claim.kind||
+      r.revision!==claim.revision||r.name!==claim.name||r.printedLabel!==claim.label||!claim.label||published(r,photo))
+      return stop('stale climb binding','climbBinding','climb',state)
+    const m=r.media.find(m=>original(m)&&m.id===origin&&m.sha256===photo&&m.assetId===asset)
+    if(!m||hash(m.problemIds)!==hash(claim.members??ids))return stop('stale photograph binding','photoBinding','climb',state)
+    if(state.createdByHuman||state.suppressedMediaIds?.includes(origin))
+      return stop('protected source',state.createdByHuman?'humanCreated':'protectedSource','climb',state)
+  }
+  return null
+}
+
 function correctionBase(raw){
   if(raw.corrections.media)return raw.corrections.media
   // Provider-owned versions stay in the provider snapshot. The first
