@@ -118,6 +118,15 @@ function useAlbum(item: Item, rows?: Item[], preview?: Context['originalPreview'
 
 // Reader links are book entry points and may open on a different formation.
 // Only owner media can open this place's overview. No book or page guessing.
+function mapPagination(m:Slide,t:Context['t']){
+  const s=m.source
+  const sheets=s?.joinedPages ?? m.pages ?? (s?.page?[s.page]:[])
+  // A figure's printedPage identifies only its first leaf. Page offsets
+  // are not constant across inserts, covers and chapter extractions.
+  return [sheets.length?'PDF '+sheets.join('–'):null,
+    s?.printedPage&&t('Printed page','Página impressa')+' '+s.printedPage].filter(Boolean).join(' · ')
+}
+
 export function PlaceMaps({ctx,item}:{ctx:Context;item:Item}) {
   const {t}=ctx
   const views=placeMapViews(item)
@@ -141,10 +150,7 @@ export function PlaceMaps({ctx,item}:{ctx:Context;item:Item}) {
     if(web)return [web, m.attribution].filter(Boolean).join(' · ')
     const figure=s?.role==='FIGURE'||m.pages
     const role=s?.joinedPages?t('Joined figure','Figura unida'):figure?t('Figure','Figura'):s?.role==='PAGE'?t('Full page','Página inteira'):t('Guide map','Mapa do guia')
-    const pages=s?.joinedPages ?? (m.pages || !s?.page ? undefined : [s.page])
-    return [mapPurpose(m,t), m.attribution, role,pages && 'PDF '+pages.join('–'),
-      m.pages && !s?.joinedPages ? t('Pages','Páginas')+' '+m.pages.join('–')
-        : s?.printedPage && t('Printed page','Página impressa')+' '+s.printedPage].filter(Boolean).join(' · ')
+    return [mapPurpose(m,t), m.attribution, role,mapPagination(m,t)].filter(Boolean).join(' · ')
   }
   return <div className="rx-actions">
     <Button icon={<Expand />} onClick={()=>select(0)}>{title}</Button>
@@ -389,7 +395,7 @@ function Photo({ctx,item,rows,guide,album,current,index,stack,setPosition,siblin
     <button className="rx-original" type="button" aria-label={t('Open photo','Abrir foto')+' · '+item.name} onClick={()=>setLarge(true)}>{photo}</button>
     <figcaption>
       <div className="rx-caption">{!versions && <strong>{kind}</strong>}
-        {image.source?.role==='WEB'? <span>{webCaption(image,t)}</span> : image.pages ? <span>{t('Pages','Páginas')} {image.pages.join('–')}</span> : image.source && <span>{t('Page','Página')} {image.source.printedPage ?? image.source.page}</span>}
+        {image.source?.role==='WEB'? <span>{webCaption(image,t)}</span> : image.kind==='SOURCE_MAP' ? <span>{mapPagination(image,t)}</span> : image.pages ? <span>{t('Pages','Páginas')} {image.pages.join('–')}</span> : image.source && <span>{t('Page','Página')} {image.source.printedPage ?? image.source.page}</span>}
         {pager}{!large && versions}{!large && adjustment}
         <Button flat icon={<Expand />} aria-label={t('Enlarge','Ampliar')} onClick={() => setLarge(true)} />
       </div>

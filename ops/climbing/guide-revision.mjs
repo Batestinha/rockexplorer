@@ -3030,6 +3030,30 @@ WHERE (cardinality(t.fields)>0 OR t.revision=t.head)
  AND EXISTS(SELECT FROM events WHERE revision=head AND current_state)
  AND (SELECT count(*)=max(head)-min(revision)+1 FROM events) ORDER BY t.revision`
 
+// Place citations may have been retired independently of a still-live
+// provider map. Bind both halves of the proof without reviving that claim.
+function verifyAssemblyInputs(state,p,documents,doc,inputs){
+  const r=state.record
+  assert(documents?.length&&documents.length<=256&&documents.some(d=>d.active===true&&
+    d.document===doc&&d.digest===p.original)&&!documents.some(d=>(d.document===doc)!==(d.digest===p.original)),
+    'Missing or conflicting active map document')
+  assert(r.sources.filter(s=>s.sourceId===p.sourceId).every(s=>!s.url&&s.guide===p.guide)&&
+    !state.contributions.some(c=>!c.withdrawn&&(c.unverified||c.markedReview)&&
+      c.fields.sources?.some(s=>s.sourceId===p.sourceId)),'Conflicting or unresolved source')
+  for(const m of inputs){
+    assert(m.provider==='CATALOG'&&m.status==='READY'&&(!m.visibility||m.visibility==='PUBLIC')&&
+      m.mimeType==='image/jpeg'&&hex(m.sha256)&&m.source.sourceId===p.sourceId&&m.source.sourceDocumentId===doc&&
+      !m.imageView&&!m.preparation&&!m.publication&&!state.suppressedMediaIds?.includes(m.id)&&
+      (!r.container||r.container.guideMaps.mapIds.includes(m.source.mapId)),'Unavailable or mixed map inputs')
+    const holders=(state.providerMedia??[]).filter(s=>s.assetIds.includes(m.id))
+    assert(holders.length===1&&holders[0].provider==='CATALOG'&&holders[0].placeId.startsWith(p.sourceId+':')&&
+      holders[0].media.some(t=>isDeepStrictEqual(m,t)),'Missing exact map snapshot')
+    const h=sha(JSON.stringify(['rockdb.source-map.v1',holders[0].placeId,m.source.mapId,m.source.role,m.sha256]))
+    assert(m.id===m.assetId&&m.id===[h.slice(0,8),h.slice(8,12),'5'+h.slice(13,16),'a'+h.slice(17,20),h.slice(20,32)].join('-'),
+      'Unverified map role or bytes')
+  }
+}
+
 function replacementPage(state,p,documents,events){
   const {record:r}=state,{replacePage:ref,mapId,adjoin=[],views}=p.edits[0].value
   assert(p.plan.actions[0].decision==='correct'&&uuid(mapId)&&ref&&uuid(ref.id)&&
@@ -3038,9 +3062,8 @@ function replacementPage(state,p,documents,events){
     (!r.container||r.container.guideMaps.status==='PRESENT'),'Protected map repair')
   const value=p.edits[0].value
   const web=value.webMap
-  if(!web)assert(Object.keys(value).every(k=>['areaId','areaRevision','sectorRevision','replacePage','adjoin','views','mapId'].includes(k)),
+  if(!web)assert(Object.keys(value).every(k=>['areaId','areaRevision','sectorRevision','replacePage','adjoin','views','mapId','retainAsFigure'].includes(k)),
     'Unexpected map replacement field')
-  documents=documents?.filter(d=>!d.legacy)
   const prior=r.media.filter(m=>m.kind==='SOURCE_MAP'&&m.source.mapId===ref.source.mapId)
   const page=prior[0]
   assert(prior.length===1&&page.provider==='CATALOG'&&page.source.role==='PAGE'&&page.status==='READY'&&
@@ -3060,7 +3083,11 @@ function replacementPage(state,p,documents,events){
     !r.media.some(m=>m.source?.mapId===mapId)&&!adjoin.includes(ref.source.mapId),'Use a fresh replacement group')
   if(web){
     assert(web.order===page.source.order,'Retain the original web map order')
+  }else if(value.retainAsFigure){
+    verifyAssemblyInputs(state,p,documents,page.source.sourceDocumentId,
+      [page,...r.media.filter(m=>m.kind==='SOURCE_MAP'&&adjoin.includes(m.source.mapId))])
   }else{
+    documents=documents?.filter(d=>!d.legacy)
     assert(Array.isArray(documents)&&documents.length<=256&&documents.some(d=>d.active===true&&
       d.document===page.source.sourceDocumentId&&d.digest===p.original)&&
       !documents.some(d=>(d.document===page.source.sourceDocumentId)!==(d.digest===p.original))&&
@@ -3177,6 +3204,42 @@ function citeEdition(state,p,documents,events,namespace){
     claimIds:[item.assessment,p.original,binding.sourceDocumentId,binding.basis]}
 }
 
+// Keep each inset's original PAGE association intact. Only the exact leaf
+// gets a second reference, scoped to this assembly, never a second upload.
+function sharedMapLeaves(state,p,documents,events,base){
+  const {record:r}=state,value=p.edits[0].value
+  const {sharePages,adjoin=[],views,mapId}=value
+  assert(Object.keys(value).every(k=>['areaId','areaRevision','sectorRevision','sharePages','views','mapId','adjoin'].includes(k))&&
+    p.plan.actions[0].decision==='correct'&&uuid(mapId)&&Array.isArray(sharePages)&&sharePages.length&&
+    !state.beforeArchiveStage&&!state.corrections.sources&&!state.corrections.presentation&&
+    !state.confirmations?.some(c=>['sources','media','presentation','container'].includes(c.field))&&
+    (!r.container||r.container.guideMaps.status==='PRESENT'),'Protected map assembly')
+  const inventory=r.media.concat((state.providerMedia??[]).flatMap(s=>s.media))
+  assert(!inventory.some(m=>m.source?.mapId===mapId),'Use a fresh assembly ID')
+  const doc=base.sourceDocumentId
+  const selected=new Set()
+  const leaves=sharePages.map(ref=>{
+    const group=ref.source.mapId
+    const pair=r.media.filter(m=>m.kind==='SOURCE_MAP'&&m.source.mapId===group)
+    const page=pair.find(m=>m.source.role==='PAGE')
+    assert(uuid(group)&&!adjoin.includes(group)&&pair.length===2&&page&&
+      pair.some(m=>m.source.role==='FIGURE'&&m.source.crop)&&!selected.has(page.id)&&
+      !inventory.some(m=>m.id.startsWith('guide-leaf:'+group+':')),'Select each inset group once')
+    assert.deepEqual(ref,{id:page.id,assetId:page.assetId,revision:page.revision,hash:page.sha256,source:page.source},
+      'Changed shared page reference')
+    for(const m of pair)selected.add(m.id)
+    return {...page,id:'guide-leaf:'+group+':'+mapId,source:{...page.source,mapId,order:base.order}}
+  })
+  for(const m of r.media)if(m.kind==='SOURCE_MAP'&&adjoin.includes(m.source.mapId))selected.add(m.id)
+  verifyAssemblyInputs(state,p,documents,doc,r.media.filter(m=>selected.has(m.id)))
+  assert(events?.length&&events.at(-1).revision===r.revision&&events.every(e=>e.head===r.revision&&
+    (!e.fields.length||e.automated===true&&[...selected].every(id=>e.retained.includes(id))))&&
+    ![r.presentation?.photoId,r.presentation?.documentId].some(id=>selected.has(id)),'Protected map history')
+  assert(views.every(v=>!state.suppressedMediaIds?.includes(v.assetId)&&
+    !inventory.some(m=>m.id===v.assetId||m.assetId===v.assetId||m.sha256===v.hash)),'Stage distinct new views')
+  return leaves
+}
+
 function originalMaps(graph,p,core,documents,events,namespace){
   assert(p.operation==='AMEND'&&p.edits.length===1)
   const [a]=p.plan.actions,[item]=p.edits
@@ -3194,12 +3257,16 @@ function originalMaps(graph,p,core,documents,events,namespace){
   if(witnessed)assert(Object.keys(item.value).every(k=>
     ['areaId','areaRevision','sectorRevision','mapId','views','documentPage'].includes(k))&&uuid(mapId),
     'A document witness is only for a separate new PDF map')
+  const retain=Object.hasOwn(item.value,'retainAsFigure'),share=Object.hasOwn(item.value,'sharePages')
+  if(retain)assert(item.value.replacePage&&item.value.retainAsFigure,'Select the exact legacy page to reclassify')
+  if(share)assert(!item.value.webMap&&!item.value.replacePage&&!claim&&!witnessed,'Use a separate shared assembly')
   if(Object.hasOwn(item.value,'webMap'))return webMap(state,p,events,core)
-  assert(typeof mapId==='string'&&mapId.trim()&&Array.isArray(views)&&views.length>0&&Array.isArray(adjoin))
+  assert(typeof mapId==='string'&&mapId.trim()&&Array.isArray(views)&&(views.length>0||retain)&&Array.isArray(adjoin))
   const group=id=>r.media.filter(m=>m.kind==='SOURCE_MAP'&&m.source.mapId===id)
   const replaced=Object.hasOwn(item.value,'replacePage')?replacementPage(state,p,documents,events):null
   const prior=group(mapId),base=replaced?.source??prior[0]?.source??views[0].source
   assert(base.sourceId===p.sourceId&&uuid(base.sourceDocumentId),'Wrong PDF source or document')
+  const leaves=share?sharedMapLeaves(state,p,documents,events,base):[]
   if(witnessed){
     assert(!prior.length&&!state.providerMedia?.some(s=>s.media.some(m=>m.source?.mapId===mapId)),
       'Use a fresh map group for the witnessed document')
@@ -3211,9 +3278,9 @@ function originalMaps(graph,p,core,documents,events,namespace){
       m.source.sourceDocumentId===base.sourceDocumentId&&(m.sha256===v.hash||
       m.source.role==='PAGE'&&v.source.role==='PAGE'&&m.source.page===v.source.page))),
       'Keep existing pages in their original groups')
-  }else if(!claim)assert(
+  }else if(!claim&&!share&&!retain)assert(
     (prior.length||[sector,area,r].some(t=>t.sources.some(s=>s.guide===p.guide&&s.sourceId===p.sourceId))),'Uncited map')
-  if(!prior.length&&!replaced&&!witnessed&&!claim){
+  if(!prior.length&&!replaced&&!witnessed&&!claim&&!share){
     const witness=[r,area,sector].find(t=>t.sources.some(s=>s.guide===p.guide&&s.sourceId===p.sourceId))
     const binding=mapDocument(graph.get(witness.id),witness.revision,p.sourceId,p.guide,p.original,documents)
     assert.equal(base.sourceDocumentId,binding.sourceDocumentId,'Inspect the current map document before attaching')
@@ -3233,6 +3300,19 @@ function originalMaps(graph,p,core,documents,events,namespace){
     moved.set(page.id,{...page,id:ref,source:{...page.source,mapId,order:base.order}})
   }
   const media=r.media.filter(m=>m.id!==replaced?.id).map(m=>moved.get(m.id)??m)
+  media.push(...leaves)
+  if(retain){
+    const source=item.value.retainAsFigure
+    const {role,page,printedPage,joinedPages,joins}=source
+    assert.deepEqual(source,{sourceId:p.sourceId,sourceDocumentId:base.sourceDocumentId,mapId,order:base.order,
+      role:'FIGURE',page,crop:null,joinedPages,joins,...(printedPage===undefined?{}:{printedPage})})
+    assert(role==='FIGURE'&&Array.isArray(joinedPages)&&joinedPages[0]===page&&
+      Array.isArray(joins)&&views.every(v=>v.source.role==='PAGE'),'Supply full leaves and exact joins')
+    const id='guide-figure:'+sha(JSON.stringify([replaced.id,mapId]))
+    assert(!state.suppressedMediaIds?.includes(id)&&!media.some(m=>m.id===id||m.assetId===replaced.assetId)&&
+      !replaced.problemIds.length&&!replaced.versionId,'Ambiguous figure reference')
+    media.push({...replaced,id,source})
+  }
   for(const {hash,source,crop,receipt,assetId,byteSize} of views){
     assert(hex(hash)&&hex(crop)&&hex(receipt)&&uuid(assetId)&&Number.isSafeInteger(byteSize)&&byteSize>0)
     assert(source.mapId===mapId&&source.sourceId===p.sourceId&&source.sourceDocumentId===base.sourceDocumentId)
@@ -3244,7 +3324,7 @@ function originalMaps(graph,p,core,documents,events,namespace){
   const members=media.filter(m=>m.kind==='SOURCE_MAP'&&m.source.mapId===mapId)
   const pages=members.filter(m=>m.source.role==='PAGE').map(m=>m.source.page).sort((a,b)=>a-b)
   const figure=members.find(m=>m.source.role==='FIGURE')?.source
-  if(replaced){
+  if(replaced||share){
     assert(pages.length>=2&&members.length===pages.length+1&&
       new Set(members.map(m=>m.sha256)).size===members.length&&new Set(views.map(v=>v.crop)).size===views.length,
       'Bind distinct originals and one joined figure')
@@ -3293,15 +3373,15 @@ function originalMaps(graph,p,core,documents,events,namespace){
     const stable=({revision,media,presentation,container,...rest})=>rest
     assert.deepEqual(stable(next.record),stable(claim?{...r,sources:next.record.sources}:r),'Unexpected record change during map addition')
   }
-  if(replaced){
+  if(replaced||share){
     assert.deepEqual(next.providerMedia,state.providerMedia)
-    assert.deepEqual(new Set(next.suppressedMediaIds),new Set([...state.suppressedMediaIds??[],replaced.id,
+    assert.deepEqual(new Set(next.suppressedMediaIds),new Set([...state.suppressedMediaIds??[],...replaced?[replaced.id]:[],
       ...[...moved.keys()].filter(id=>state.providerMedia.some(s=>s.assetIds.includes(id)))]))
     const stable=({revision,media,presentation,container,...rest})=>rest
     assert.deepEqual(stable(next.record),stable(r),'Unexpected record change during map repair')
     const presentation=({mediaOrder,...rest}={})=>rest
     assert.deepEqual(presentation(next.record.presentation),presentation(r.presentation))
-    const kept=order=>order.filter(id=>id!==replaced.id&&!moved.has(id)&&!members.some(m=>m.id===id))
+    const kept=order=>order.filter(id=>id!==replaced?.id&&!moved.has(id)&&!members.some(m=>m.id===id))
     assert.deepEqual(kept(next.record.presentation?.mediaOrder??[]),kept(r.presentation?.mediaOrder??[]))
   }
   if(patch.container)assert.deepEqual(next.record.container,patch.container)
@@ -3976,7 +4056,7 @@ async function run(){
     }
     if(p.plan.subject==='sourceMapSpread'&&p.edits[0].value.edition)
       histories.set('mapEdition',(await query(mapEditionSQL,[p.sourceId,p.original])).rows)
-    if(p.plan.subject==='sourceMapSpread'&&(p.edits[0].value.replacePage||p.edits[0].value.webMap||p.edits[0].value.edition))
+    if(p.plan.subject==='sourceMapSpread'&&(p.edits[0].value.replacePage||p.edits[0].value.sharePages||p.edits[0].value.webMap||p.edits[0].value.edition))
       histories.set('mapRepair',(await query(mapRepairSQL,[ids[0]])).rows)
     if(p.plan.subject==='sourceMapSpread')
       histories.set(p.sourceId,(await query(mapDocumentSQL,[p.sourceId])).rows)

@@ -1,0 +1,22 @@
+--- a/authorize.py
++++ b/authorize.py
+@@ -315 +315 @@
+-        if 'replacePage' in packet['edits'][0]['value']:
++        if {'replacePage','sharePages'}.intersection(packet['edits'][0]['value']):
+@@ -765,2 +765,11 @@
+             done[-1]['mapViews']=views
++            if 'sharePages' in e['value']:
++                check(digest(after[rid])==projected[rid]['afterRecord'] and all(
++                    any(m['assetId']==ref['assetId'] and m['hash']==ref['hash'] and m['source']['role']=='PAGE' for m in views)
++                    for ref in e['value']['sharePages']),'Shared map leaf readback drift')
++                done[-1]['sharePages']=e['value']['sharePages']
++            if 'retainAsFigure' in e['value']:
++                ref=e['value']['replacePage']
++                check(dict(assetId=ref['assetId'],hash=ref['hash'],source=e['value']['retainAsFigure']) in views,
++                      'Reclassified figure readback drift')
+             if 'edition' in e['value']:
+--- a/project.py
++++ b/project.py
+@@ -239 +239 @@
+-    if not map_inspect and {'replacePage','webMap','edition'}.intersection(p['edits'][0]['value']):
++    if not map_inspect and {'replacePage','sharePages','webMap','edition'}.intersection(p['edits'][0]['value']):

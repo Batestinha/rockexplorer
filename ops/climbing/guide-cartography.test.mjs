@@ -715,7 +715,8 @@ test('the owner persists, reconciles and reads back the precise decision and wal
         extra.edition={basis:'EDITION_DELIVERY',sourceDocumentId:witnessed.doc.document,purpose:'HISTORICAL'}
         for(const v of extra.views)Object.assign(v.source,{sourceId:witnessed.namespace,sourceDocumentId:witnessed.doc.document,order:2})
         packets.push(make('sourceMapSpread',[[plain,extra,3]],child,witnessed.namespace))
-        for(const repair of [legacyMap(),webExample(),witnessed]){
+        for(const repair of [legacyMap(),retainedMap(),mixedMap(),webExample(),witnessed]){
+        if(repair.isAssembly)await seedPageProof(db,url,repair)
         const seeds=[[repair.target,repair.before],[repair.anchor,repair.g.get(repair.anchor)]]
         if(repair.before.record.kind==='SECTOR')seeds.reverse()
         for(const [key,seed] of seeds){
@@ -885,6 +886,87 @@ function legacyMap(reuse=false){
   const apply=()=>revise(g,packet(),core,audit).get(target)
   return {target,anchor,g,packet,apply,before,value,events,doc,extra}
 }
+function providerAssembly(x,originals){
+  const {before,value,g,target,anchor,events}=x
+  const namespace=uid(),placeId=namespace+':'+target
+  const doc={...x.doc,legacy:true}
+  for(const m of originals){
+    m.source.sourceId=namespace
+    const h=digest(['rockdb.source-map.v1',placeId,m.source.mapId,m.source.role,m.sha256])
+    m.id=m.assetId=[h.slice(0,8),h.slice(8,12),'5'+h.slice(13,16),'a'+h.slice(17,20),h.slice(20,32)].join('-')
+  }
+  for(const v of value.views)v.source.sourceId=namespace
+  before.providerMedia=[{provider:'CATALOG',placeId,revision:'3',media:structuredClone(originals),assetIds:originals.map(m=>m.id)}]
+  before.contributions[0].withdrawn=true
+  before.corrections={name:'Holder',stage:'DEVELOPMENT_ADVANCED'}
+  before.record={...core.resolveRecordState(before),revision:1}
+  const pin=m=>({id:m.id,assetId:m.assetId,revision:m.revision,hash:m.sha256,source:structuredClone(m.source)})
+  if(value.retainAsFigure){
+    value.retainAsFigure.sourceId=namespace
+    value.replacePage=pin(originals[0])
+  }else value.sharePages=originals.filter(m=>m.source.role==='PAGE').map(pin)
+  const packet=()=>make('sourceMapSpread',[[target,value,1]],anchor,namespace)
+  const documents=[doc,{...doc,legacy:false,active:false}]
+  const apply=()=>revise(g,packet(),core,new Map([[namespace,documents],['mapRepair',events]])).get(target)
+  return {...x,apply,packet,namespace,doc,documents,isAssembly:true}
+}
+function retainedMap(){
+  const x=legacyMap()
+  x.value.retainAsFigure=x.value.views.pop().source
+  return providerAssembly(x,x.before.record.media)
+}
+function mixedMap(bare=false){
+  const x=legacyMap(true),{value,before,extra}=x
+  delete value.replacePage
+  const originals=[...extra,...extra.map(m=>({...m,id:uid(),assetId:uid(),sha256:sha(uid()),
+    source:{...m.source,role:'FIGURE',crop:[0,0,.5,.5]}}))]
+  value.adjoin=bare?[extra[1].source.mapId]:[]
+  if(bare)originals.pop()
+  const result=providerAssembly(x,originals)
+  if(bare)value.sharePages.pop()
+  return result
+}
+test('retained joined figure reuses the served bytes with two full original leaves',()=>{
+  const {before,apply,value}=retainedMap(),old=before.record.media[0]
+  const next=apply(),figure=next.record.media.find(m=>m.source.role==='FIGURE')
+  assert.deepEqual(figure,{...old,id:figure.id,source:value.retainAsFigure})
+  assert.notEqual(figure.id,old.id)
+  assert.deepEqual(next.suppressedMediaIds,[old.id])
+  assert.deepEqual(next.providerMedia,before.providerMedia)
+  assert.deepEqual(core.resolveRecordState(next).media,next.record.media)
+})
+test('mixed pages retain each original inset and share only explicitly pinned leaves',()=>{
+  const {before,apply,value}=mixedMap(),next=apply()
+  assert.deepEqual(next.record.media.filter(m=>m.source.mapId!==value.mapId),before.record.media)
+  assert.deepEqual(next.record.media.filter(m=>m.id.startsWith('guide-leaf:')).map(m=>m.sha256).sort(),
+    value.sharePages.map(m=>m.hash).sort())
+  assert.deepEqual(core.resolveRecordState(next).media,next.record.media)
+})
+test('adjoin a bare provider sheet beside a shared inset leaf',()=>{
+  const {before,apply,value}=mixedMap(true),next=apply()
+  const assembled=next.record.media.filter(m=>m.source.mapId===value.mapId)
+  assert.equal(assembled.length,3)
+  assert.equal(assembled.filter(m=>m.id.startsWith('guide-leaf:')).length,1)
+  assert.equal(assembled.filter(m=>m.id.startsWith('guide-page:')).length,1)
+  assert.deepEqual(next.providerMedia,before.providerMedia)
+  assert.deepEqual(next.record.media.filter(m=>m.source.mapId!==value.mapId),
+    before.record.media.filter(m=>m.source.mapId!==value.adjoin[0]))
+})
+test('reclassification and shared leaves reject drift, holds, ambiguous scope and incomplete joins',()=>{
+  for(const create of [retainedMap,mixedMap]){
+    for(const change of [x=>x.before.reviewHold={},x=>x.doc.active=false,x=>x.documents[1].digest=sha('other'),
+      x=>x.before.providerMedia[0].placeId=x.namespace+':'+uid(),x=>x.events[0].fields=['media'],
+      x=>x.value.areaRevision++,x=>x.value.unexpected=true,x=>x.value.views.pop(),
+      x=>x.value.retainAsFigure?x.value.retainAsFigure.joins=[]:x.value.sharePages[0].hash=sha('other'),
+      x=>x.value.retainAsFigure?x.value.retainAsFigure.sourceDocumentId=uid():x.value.sharePages.push(x.value.sharePages[0])]){
+      const x=create()
+      change(x)
+      const before=structuredClone(x.before)
+      assert.throws(x.apply)
+      assert.deepEqual(x.before,before)
+    }
+  }
+})
 for(const reuse of [false,true])test('replace one provider card and keep original links, reuse '+reuse,()=>{
   const {before,apply,extra,value}=legacyMap(reuse)
   const frozen=structuredClone(before),next=apply()

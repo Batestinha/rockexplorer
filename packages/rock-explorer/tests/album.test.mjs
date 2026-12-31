@@ -706,3 +706,30 @@ test('a direct owner selection precedes a shared fallback without borrowing its 
   selection.members[0].head=1
   assert(!photos(input).some(m=>m.reviewed))
 })
+
+test('authored spread survives stale recipes, inset aliases and competing catalogue crops',()=>{
+  const map=(id,role,page,sha256,mapId='new')=>({...original,id,kind:'SOURCE_MAP',sha256,
+    source:{role,page,mapId,order:1}})
+  const page=map('guide-leaf:inset:new','PAGE',7,raw)
+  const right=map('page','PAGE',8,output)
+  const figure=map('joined','FIGURE',7,published)
+  figure.source.joinedPages=[7,8]
+  const inset=map('crop','FIGURE',7,'8'.repeat(64),'inset')
+  const legacy=map('old','PAGE',7,raw,'inset')
+  const generated={...original,id:'derived',sha256:'9'.repeat(64)}
+  const crop=map('auto','FIGURE',7,'7'.repeat(64))
+  for(const maps of [['new','old'],['new'],['inset']]){
+    const guideVisuals=[{kind:'spread',inputs:[raw,output],sha:generated.sha256,pages:[7,8],maps}]
+    const item={kind:'AREA',details:{guideVisuals},media:[legacy,inset,right,figure,crop,page,generated]}
+    for(const entry of [item,JSON.parse(JSON.stringify({...item,media:[...item.media].reverse()}))]){
+      assert.deepEqual(guideAlbum(entry,[]).map(v=>v.id),['joined'])
+      assert.deepEqual(guideAlbum(entry,[],new Set([published])).map(v=>v.sha256),[raw,output])
+      const views=placeMapViews(entry)
+      assert.equal(views[0].id,'joined')
+      assert.ok(views.some(m=>m.id==='crop'))
+      assert.equal(views.filter(m=>m.source.role==='PAGE').length,3)
+    }
+  }
+  const entry={kind:'SECTOR',details:{},view:{media:[inset,legacy]},media:[inset,legacy,{...crop,source:inset.source}]}
+  assert.deepEqual(guideAlbum(entry,[]).map(v=>v.id),['crop'])
+})

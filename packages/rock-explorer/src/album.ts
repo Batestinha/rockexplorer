@@ -70,6 +70,19 @@ export function photos(item: Item, failed = new Set<string>()): Slide[] {
 export function guideAlbum(item: Item, rows: Item[], failed = new Set<string>()): Slide[] {
   item=cited(item)
   const available = new Map(item.media.filter(m=>eligible(m)&&!m.documentaryPhoto).map(m=>[m.sha256!,m]))
+  // The same scan can support an inset and a second signed assembly.
+  // Keep reference identities here, even when the image hashes are equal.
+  const references=item.media.filter(m=>eligible(m)&&!m.documentaryPhoto&&m.kind==='SOURCE_MAP')
+  const ownerFigure=(m:Media)=>m.source?.role==='FIGURE'&&
+    (!!m.source.joinedPages||!!item.view?.media?.some(v=>v.id===m.id&&v.sha256===m.sha256))
+  const authored=new Set(references.filter(ownerFigure).map(m=>m.source!.mapId))
+  const supplements=new Set<string>()
+  for(const leaf of references){
+    const link=/^guide-leaf:([^:]+):([^:]+)$/.exec(leaf.id)
+    if(!link||leaf.source?.role!=='PAGE'||link[2]!==leaf.source.mapId||!authored.has(link[2]))continue
+    if(references.some(m=>m.source?.mapId===link[1]&&m.source.role==='PAGE'&&
+      m.source.page===leaf.source?.page&&m.sha256===leaf.sha256))supplements.add(link[1])
+  }
   const visuals = item.details.guideVisuals ?? []
   const hidden = new Set(visuals.map(v=>v.sha))
   const joined = new Set<string>()
@@ -86,6 +99,11 @@ export function guideAlbum(item: Item, rows: Item[], failed = new Set<string>())
     if (!source || !v.inputs.every(h=>available.has(h))) continue
     if (v.kind==='spread') {
       if (!asset || failed.has(v.sha) || source.kind!=='SOURCE_MAP') continue
+      // Cached catalogue recipes can still match both scan hashes after
+      // an owner has regrouped the pages or selected a joined original.
+      if(v.maps.some(id=>authored.has(id)||supplements.has(id)||
+        !references.some(m=>m.source?.mapId===id&&v.inputs.includes(m.sha256!)))||
+        v.inputs.some(h=>references.some(m=>m.sha256===h&&authored.has(m.source?.mapId))))continue
       v.maps.forEach(id=>joined.add(id))
       maps.set(v.sha,{...asset,kind:'SOURCE_MAP',pages:v.pages,
         source:source.source ?? {page:v.pages[0]}})
@@ -109,10 +127,11 @@ export function guideAlbum(item: Item, rows: Item[], failed = new Set<string>())
   // One owner map can bind several full pages to a single joined figure.
   // Keep the originals in page order when the figure cannot be loaded.
   const originals=new Map<string,Slide[]>()
-  for (const m of available.values()) {
-    if (m.kind!=='SOURCE_MAP' || failed.has(m.sha256!)) continue
+  for (const m of references) {
+    if (failed.has(m.sha256!)) continue
     const id=m.source?.mapId ?? m.id
-    if (joined.has(id)) continue
+    if (joined.has(id)||supplements.has(id)) continue
+    if (m.source?.role==='FIGURE'&&authored.has(id)&&!ownerFigure(m))continue
     if (m.source?.role==='PAGE' && m.source.mapId) {
       const pages=originals.get(id) ?? []
       pages.push(m)
