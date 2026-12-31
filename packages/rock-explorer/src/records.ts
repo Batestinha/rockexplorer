@@ -176,7 +176,7 @@ export interface Item extends Entry {
     ancestors: Entry[]
     located?: boolean
     counts: { climbs: number; problems: number; routes: number; pitches: number }
-    walks?: Record<string, { legs: Array<{ instruction: string; metres: number; basis?: string }> }>
+    walks?: Record<string, { coordinates?: Point[]; legs: Array<{ instruction: string; metres: number; basis?: string }> }>
     credits: Array<{ label: string; url?: string }>
   }
 }

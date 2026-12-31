@@ -1,4 +1,4 @@
-import type { Entry, Observation, Translate } from './records'
+import type { Entry, Observation, Point, Shape, Translate } from './records'
 
 // A citation or observation timestamp does not end a restriction.
 export function accessDates(t: Translate, rule: Pick<Observation,'sourceDate'|'observedAt'|'validFrom'|'validUntil'>) {
@@ -15,7 +15,7 @@ export interface AccessRecord extends Entry {
   stage?: string
   obsolete?: unknown
   information?: {accessRules?:Observation[]}
-  spatial?: { evidenceIds?: string[]; horizontalUncertaintyMetres?: number | null }
+  spatial?: { evidenceIds?: string[]; horizontalUncertaintyMetres?: number | null; point?: Shape | null }
   parkingId?: string | null
   sectorId?: string | null
   sectorIds?: string[]
@@ -138,7 +138,7 @@ function evidence(record: AccessRecord) {
   }
 }
 /** Only the owner's assembled walk is navigable. A source line or a parking pin is insufficient. */
-export function approachMode(record: AccessRecord, walk?: { legs: Leg[] }, parking?: AccessRecord, journey?: Journey): ApproachMode {
+export function approachMode(record: AccessRecord, walk?: { legs: Leg[]; coordinates?: Point[] }, parking?: AccessRecord, journey?: Journey): ApproachMode {
   if (fragment(record) || journey?.scope === 'PARTIAL') return 'partial'
   const path = evidence(record), start = parking && evidence(parking)
   if (path.unknown || start?.unknown || journey?.status === 'UNKNOWN') return 'unknown'
@@ -150,6 +150,15 @@ export function approachMode(record: AccessRecord, walk?: { legs: Leg[] }, parki
       journey.end !== 'DESTINATION' || journey.start !== (record.parkingId ? 'PARKING' : 'TRAILHEAD'))) return 'unverified'
   if (!record.segmentIds?.length || !walk?.legs.length)
     return record.description?.trim() ? 'written' : 'unmapped'
-  return record.approachTerminal?.outcome === 'UNREACHED' || record.approachTerminal?.outcome === 'STARTS_INSIDE' ||
-    walk.legs.some(l => l.instruction === 'ESTIMATED' || l.instruction === 'UNVERIFIED') ? 'partial' : 'mapped'
+  if (record.approachTerminal?.outcome === 'UNREACHED' || record.approachTerminal?.outcome === 'STARTS_INSIDE' ||
+      walk.legs.some(l => l.instruction === 'ESTIMATED' || l.instruction === 'UNVERIFIED')) return 'partial'
+  if (path.reviewed && record.parkingId) {
+    // Match walkingState's exact origin check. The owner has already oriented the saved line.
+    const point = parking?.spatial?.point
+    const from = walk.coordinates?.[0]
+    if (point?.type !== 'Point' || !point.coordinates || !from || !walk.coordinates?.[1] ||
+        !Number.isFinite(from[0]) || !Number.isFinite(from[1]) ||
+        point.coordinates[0] !== from[0] || point.coordinates[1] !== from[1]) return 'unverified'
+  }
+  return 'mapped'
 }

@@ -68,6 +68,8 @@ test('written access never uses source geometry, cached walks or parking as a ma
   assert.equal(approachMode(traced,walk,parking('other',['s'])),'unverified')
   const reviewed = (r,...tags) => ({...r,spatial:{evidenceIds:['rockingest:walk:v1','basis:field-verified',...tags]}})
   const open = reviewed(lot,'access:OPEN')
+  open.spatial.point = {type:'Point',coordinates:[1,2]}
+  walk.coordinates = [[1,2],[3,4]]
   const route = reviewed(traced,'access:OPEN','scope:COMPLETE','start:PARKING','end:DESTINATION')
   assert.equal(approachMode(route,walk,open),'mapped')
   assert.equal(approachMode(route,walk,reviewed(lot,'access:UNKNOWN')),'unknown')
@@ -81,6 +83,25 @@ test('written access never uses source geometry, cached walks or parking as a ma
   for (const instruction of ['UNVERIFIED','ESTIMATED']) {
     assert.equal(approachMode(traced,{legs:[...walk.legs,{instruction,metres:4}]},lot),'partial')
   }
+})
+
+test('a saved reviewed walk must still start at the current parking point, even when both IDs match', () => {
+  const tags = ['rockingest:walk:v1','basis:field-verified','access:OPEN']
+  const route = walk('a','s','p',{segmentIds:['leg'],spatial:{evidenceIds:[...tags,'scope:COMPLETE','start:PARKING','end:DESTINATION']}})
+  const at = coordinates => ({...parking('p',['s']),spatial:{evidenceIds:tags,point:{type:'Point',coordinates}}})
+  const saved = {coordinates:[[1,2],[3,4]],legs:[{from:0,to:1,instruction:'FOLLOW',metres:250}]}
+  assert.deepEqual(parkingWalks([route],'p','s'),[route])
+  assert.equal(approachMode(route,saved,at([1,2])),'mapped')
+  for (const point of [[1.00001,2],[1,2.00001],[3,4],null]) {
+    assert.equal(approachMode(route,saved,at(point)),'unverified')
+  }
+  for (const coordinates of [undefined,[],[[1,2]]]) {
+    assert.equal(approachMode(route,{...saved,coordinates},at([1,2])),'unverified')
+  }
+  const reversed = {...route,spatial:{evidenceIds:[...route.spatial.evidenceIds,'reverse:leg']}}
+  // The owner's projected walk is already in travel order.
+  assert.equal(approachMode(reversed,saved,at([1,2])),'mapped')
+  assert.equal(approachMode(reversed,saved,at([3,4])),'unverified')
 })
 
 test('one parking can have a traced route, an incomplete path and a written alternative', () => {
