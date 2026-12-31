@@ -13,7 +13,7 @@ if [[ "$1" == owner || "$1" == catalog ]];then
 fi
 case "$1" in
   vision)
-    exec "${common[@]}" --network topomare-rockingest-codex-subscription-egress-v1 --user 0:0 --cap-add CHOWN --cap-add SETUID --cap-add SETGID --cap-add KILL --memory 1400m --memory-swap 1400m -e OPENBLAS_NUM_THREADS=1 -e OMP_NUM_THREADS=1 -e OPENCV_IO_MAX_IMAGE_PIXELS=12000000 -v /etc/topomare/rockingest/secrets/reader-intake:/login:ro -w /trace --entrypoint /usr/local/bin/python "$VISION" -IBu -c 'import signal;signal.pause()';;
+    exec "${common[@]}" --network topomare-rockingest-codex-subscription-egress-v1 --user 0:0 --cap-add CHOWN --cap-add SETUID --cap-add SETGID --cap-add KILL --memory 1400m --memory-swap 1400m -e OPENBLAS_NUM_THREADS=1 -e OMP_NUM_THREADS=1 -v /etc/topomare/rockingest/secrets/reader-intake:/login:ro -w /trace --entrypoint /usr/local/bin/python "$VISION" -IBu -c 'import signal;signal.pause()';;
   catalog)
     exec "${common[@]}" --network topomare-rockdb-database-v1 --user 62006:62006 --memory 420m --memory-swap 420m -v /etc/topomare/rockdb/secrets/api-database-url:/run/read:ro -v /etc/topomare/rockdb/secrets/publisher-database-url:/run/stage:ro -v "$code/assets.mjs:/app/services/api/trace-assets.mjs:ro" -w /app/services/api --entrypoint sleep "$CATALOG" infinity;;
   owner)

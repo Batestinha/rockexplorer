@@ -1,6 +1,9 @@
 """Pixel operations requested by the visual reviewer. It can supply arbitrary paths and masks."""
 import base64
 import hashlib
+import io
+from pathlib import Path
+from PIL import Image
 import json
 import math
 import sys
@@ -27,6 +30,38 @@ def pixels(path,w,h):
     return np.rint(arr).astype(np.int32)
 
 
+def headroom():
+    cgroup=Path('/sys/fs/cgroup')
+    try:
+        return int((cgroup/'memory.max').read_text())-int((cgroup/'memory.current').read_text())
+    except (OSError,ValueError):
+        return 768*1024**2
+
+
+def restore(image,stencil):
+    # Bound OpenCV's distance fields and work queue. Read overlapping
+    # tiles from the immutable original, committing only the inner region.
+    h,w=stencil.shape
+    side=max(256,min(1536,math.isqrt(max(0,headroom())//128)))
+    if max(h,w)<=side:
+        return cv.inpaint(image,stencil,3,cv.INPAINT_TELEA)
+    base=image.copy()
+    for y in range(0,h,side):
+        for x in range(0,w,side):
+            inside=stencil[y:y+side,x:x+side]
+            if not np.any(inside):
+                continue
+            rows,cols=inside.shape
+            pad=64
+            top,left=max(0,y-pad),max(0,x-pad)
+            box=np.s_[top:y+rows+pad,left:x+cols+pad]
+            if np.all(stencil[box]):
+                raise ValueError('mask covers entire tile, use localized cleanup')
+            patch=cv.inpaint(image[box],stencil[box],3,cv.INPAINT_TELEA)
+            base[y:y+rows,x:x+cols]=patch[y-top:y-top+rows,x-left:x-left+cols]
+    return base
+
+
 def prepare(image, plan):
     h,w = image.shape[:2]
     stencil = np.zeros((h,w),np.uint8)
@@ -35,8 +70,16 @@ def prepare(image, plan):
         raise ValueError('mask count')
     for mask in plan['erase']:
         pts = pixels(mask['points'],w,h)
-        region = np.zeros_like(stencil)
         width = int(mask['width'])
+        grow = int(mask.get('grow',0))
+        if not 0<=grow<=32:
+            raise ValueError('mask expansion')
+        x,y,r,b=cv.boundingRect(pts)
+        pad=max(0,width)+grow+2
+        left,top=max(x-pad,0),max(y-pad,0)
+        box=np.s_[top:y+b+pad,left:x+r+pad]
+        region=np.zeros(stencil[box].shape,np.uint8)
+        pts-=np.array([left,top],np.int32)
         if width==0 and len(pts)>=3:
             cv.fillPoly(region,[pts],255)
         elif 1<=width<=max(w,h):
@@ -51,11 +94,8 @@ def prepare(image, plan):
             for rgb in mask['rgb']:
                 if len(rgb)!=6 or not all(0<=v<=255 for v in rgb):
                     raise ValueError('invalid RGB range')
-                selected |= cv.inRange(image,tuple(rgb[0:3][::-1]),tuple(rgb[3:6][::-1]))
+                selected |= cv.inRange(image[box],tuple(rgb[0:3][::-1]),tuple(rgb[3:6][::-1]))
             region &= selected
-        grow = int(mask.get('grow',0))
-        if not 0<=grow<=32:
-            raise ValueError('mask expansion')
         if grow:
             region = cv.dilate(region,cv.getStructuringElement(cv.MORPH_ELLIPSE,(2*grow+1,)*2))
         texture='textureFrom' in mask
@@ -64,18 +104,21 @@ def prepare(image, plan):
         if texture or 'copyFrom' in mask:
             dx,dy=mask['textureFrom' if texture else 'copyFrom']
             x,y,r,b=cv.boundingRect(region)
+            patch=region[y:y+b,x:x+r].copy()
+            x+=left
+            y+=top
             if not (type(dx) is int and type(dy) is int and 0<=x+dx<=w-r and 0<=y+dy<=h-b):
                 raise ValueError('copy offset leaves original')
             feather=mask.get('feather',0)
             if type(feather) is not int or not 0<=feather<=64:
                 raise ValueError('feather must be 0 to 64 pixels')
-            clones.append((x,y,r,b,dx,dy,texture,feather,region[y:y+b,x:x+r].copy()))
+            clones.append((x,y,r,b,dx,dy,texture,feather,patch))
         elif 'feather' in mask:
             raise ValueError('feather needs a clone or texture source')
-        stencil |= region
+        stencil[box] |= region
     if not np.any(stencil) or np.all(stencil):
         raise ValueError('empty mask or missing background')
-    base = cv.inpaint(image,stencil,3,cv.INPAINT_TELEA)
+    base = restore(image,stencil)
     for x,y,r,b,dx,dy,texture,feather,region in clones:
         if not r or not b:
             continue
@@ -94,14 +137,14 @@ def prepare(image, plan):
             weight=np.minimum(distance/(feather+1),1)
             donor=cv.blendLinear(donor,target,weight,1-weight)
         cv.copyTo(donor,region,target)
-    return jpeg(base),hashlib.sha256(stencil.tobytes()).hexdigest()
+    return jpeg(base),hashlib.sha256(stencil).hexdigest()
 
 
 def preview(base, lines,solid=False):
     # Same fractions of the shorter side and dash pattern as GuideOverlay.tsx.
     h,w = base.shape[:2]
-    k = min(3,max(1,round(960/max(w,h))))
-    out = cv.resize(base,(w*k,h*k))
+    k = min(3,max(1,round(960/max(w,h))),1920/max(w,h))
+    out = cv.resize(base,(max(1,round(w*k)),max(1,round(h*k))),interpolation=cv.INTER_AREA if k<1 else cv.INTER_LINEAR)
     u = min(w,h)*k/100
     def mark(a,b,color,size):
         cv.line(out,tuple(np.rint(np.asarray(a)*16).astype(int)),tuple(np.rint(np.asarray(b)*16).astype(int)),color,max(1,round(size*u)),cv.LINE_AA,shift=4)
@@ -109,7 +152,7 @@ def preview(base, lines,solid=False):
     for line in lines:
         pixels(line['points'],w,h)
         pts = np.asarray(line['points'],dtype=float)*k
-        x,y = pixels([line['badge']],w,h)[0]*k
+        x,y = np.rint(pixels([line['badge']],w,h)[0]*k).astype(int)
         if not 0<=line['anchor']<len(pts) or len(pts)<2 or np.all(pts==pts[0]):
             raise ValueError('invalid leader index or line')
         anchors.append(((x,y),pts[line['anchor']],line['label']))
@@ -157,26 +200,85 @@ def preview(base, lines,solid=False):
     return jpeg(out)
 
 
+def native(raw,decoder='auto'):
+    # No EXIF rotation. The guide and all stored geometry use file coordinates.
+    if decoder not in ('auto','pillow','opencv'):
+        raise ValueError('unknown decoder')
+    if decoder!='pillow':
+        try:
+            image=cv.imdecode(np.frombuffer(raw,np.uint8),cv.IMREAD_COLOR|cv.IMREAD_IGNORE_ORIENTATION)
+            if image is not None:
+                return image
+        except cv.error:
+            if decoder=='opencv':
+                raise
+    with Image.open(io.BytesIO(raw)) as im:
+        rgb=im if im.mode=='RGB' else im.convert('RGB')
+        return np.frombuffer(rgb.tobytes('raw','BGR'),np.uint8).reshape(rgb.height,rgb.width,3)
+
+
+def detail(image,request):
+    h,w=image.shape[:2]
+    x,y,width,height=request.get('box',[0,0,w,h])
+    angle=request.get('rotate',0)
+    zoom=request.get('zoom',1)
+    if not (all(type(v) is int for v in [x,y,width,height]) and 0<=x<x+width<=w and
+            0<=y<y+height<=h and angle in (0,90,180,270) and 0<zoom<=16):
+        raise ValueError('choose an in-bounds box, clockwise quarter-turns and zoom up to 16')
+    scale=min(zoom,2048/max(width,height))
+    crop=cv.resize(image[y:y+height,x:x+width],(max(1,round(width*scale)),max(1,round(height*scale))),
+                   interpolation=cv.INTER_AREA if scale<1 else cv.INTER_CUBIC)
+    if angle:
+        crop=np.ascontiguousarray(np.rot90(crop,-int(angle//90)))
+    samples=request.get('pixels',[])
+    if not isinstance(samples,list) or len(samples)>128:
+        raise ValueError('sample up to 128 pixels per inspection')
+    rgb=[image[b,a,::-1].tolist() for a,b in pixels(samples,w,h)] if samples else []
+    result=dict(view=jpeg(crop),rgb=rgb,box=[x,y,width,height],scale=scale,rotate=angle)
+    if request.get('histogram'):
+        region=image[y:y+height,x:x+width]
+        result['histogramRGB']=[cv.calcHist([region],[c],None,[16],[0,256]).ravel().astype(int).tolist()
+                                for c in (2,1,0)]
+    return result
+
+
 def artwork(data):
     raw=base64.b64decode(data['image'],validate=True)
     if hashlib.sha256(raw).hexdigest()!=data['photo']:
         raise ValueError('source changed')
-    decode=lambda b:cv.imdecode(np.frombuffer(b,np.uint8),cv.IMREAD_COLOR|cv.IMREAD_IGNORE_ORIENTATION)
-    image=decode(raw)
-    h,w=image.shape[:2]
-    result=dict(width=w,height=h)
+    with Image.open(io.BytesIO(raw)) as header:
+        w,h=header.size
+        result=dict(width=w,height=h,seeds=[])
+        if 'plan' not in data and 'inspect' not in data and max(w,h)>1920:
+            # Use decoder subsampling for navigation only. A model can
+            # request any native pixel or tile, and edits use full resolution.
+            header.draft('RGB',(1400,1400))
+            header.thumbnail((1920,1920))
+            view=io.BytesIO()
+            header.convert('RGB').save(view,'JPEG',quality=96)
+            result['overview']=base64.b64encode(view.getvalue()).decode()
+            return result
+    if headroom()<w*h*(11 if 'plan' in data else 8)+64*1024**2:
+        raise MemoryError('native image needs a quieter pixel worker')
+    image=native(raw,data.get('decoder','auto'))
+    if image.shape[:2]!=(h,w):
+        raise ValueError('decoder changed the source coordinate system')
+    if 'inspect' in data:
+        return detail(image,data['inspect'])
     if 'plan' in data:
         plan=data['plan']
         clean,mask=prepare(image,plan)
-        base=decode(base64.b64decode(clean))
+        del image
+        base=native(base64.b64decode(clean))
         result.update(clean=clean,mask=mask,overlay=preview(base,plan['lines']),solid=preview(base,plan['lines'],True))
+        if max(w,h)>1920:
+            result['cleanView']=detail(base,{})['view']
     else:
-        # Optional seeds only. Failure cannot veto model tracing.
         try:
             from detect import detect
             result['seeds']=detect(image)['paths']
         except Exception:
-            result['seeds']=[]
+            pass
     return result
 
 

@@ -33,6 +33,13 @@ class HostLocks(unittest.TestCase):
                     self.fail()
 
 
+def verified(packet):
+    source=packet['source']
+    ids={source['parent'],*(c['id'] for c in source['climbs']),
+         *(c.get('parent',source['parent']) for c in source['climbs'])}
+    return dict(version=packet['edition']['trace']['version'],pages=[dict(id=i) for i in ids])
+
+
 class Workflow(unittest.TestCase):
     def setUp(self):
         tmp=tempfile.TemporaryDirectory()
@@ -66,6 +73,7 @@ class Workflow(unittest.TestCase):
         if action=='apply':
             self.committed=True
             raise OSError('lost acknowledgement')
+        if action=='verify':return verified(args)
         if action=='lookup':return dict(committed=self.committed)
         return {}
 
@@ -97,7 +105,7 @@ class Workflow(unittest.TestCase):
                 batch=data['batch']
                 actions.append((action,len(batch)))
                 if action=='verify':
-                    return [dict(version=p['edition']['trace']['version']) for p in batch]
+                    return [verified(p) for p in data['batch']]
                 for packet in batch:
                     self.assertEqual(packet['expected'],'same')
                 if action=='apply':
@@ -126,7 +134,7 @@ class Workflow(unittest.TestCase):
                 passes.append(action)
                 self.assertEqual([p['source']['photo'] for p in data['batch']],expected)
                 if action=='verify':
-                    return [dict(version=photo) for photo in expected]
+                    return [verified(p) for p in data['batch']]
                 if action=='apply':
                     self.committed=True
                 return [dict(seal='same') for _ in expected]
@@ -512,7 +520,7 @@ class Workflow(unittest.TestCase):
         self.assertEqual(len(requests[0].kwargs['images']),4)
         self.assertIn('feather',requests[0].kwargs['prompt'])
         self.assertIn('edge damage',requests[0].kwargs['prompt'])
-        self.assertEqual(w.summary(self.db)['counts'],{'deferred':1})
+        self.assertEqual(w.summary(self.db)['counts'],{'needs-evidence':1})
         self.assertNotIn('apply',self.actions)
 
     def test_targeted_repair_keeps_geometry_and_requires_new_visual_review(self):

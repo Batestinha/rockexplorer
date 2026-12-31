@@ -16,6 +16,7 @@ import subprocess
 import time
 import uuid
 
+import casebook
 from admission import allowed
 from prompts import prompt
 
@@ -236,7 +237,7 @@ def advance(db,key,stage,reason='',delay=0):
             db.execute('delete from priority where key=?',(key,))
 
 
-def scan(db):
+def scan(db,stalled=()):
     last=db.execute('select seq from cursor').fetchone()
     version=db.execute('pragma user_version').fetchone()[0]
     refresh=version<2
@@ -248,10 +249,12 @@ def scan(db):
         changed=set(page['ids'])
         if changed:
             with db:
-                for key,raw in db.execute("select key,source from job where live=1 and stage='waiting-owner'").fetchall():
+                for key,raw,stage in db.execute("""select key,source,stage from job where live=1 and
+                        stage in ('waiting-owner','owner-hold','readback-review','publication-review')""").fetchall():
                     source=json.loads(raw)
                     if source['parent'] in changed or any(c.get('parent') in changed for c in source['climbs']):
-                        db.execute('update job set due=0,attempts=0 where key=?',(key,))
+                        target={'readback-review':'committed','publication-review':'ready'}.get(stage,'waiting-owner')
+                        db.execute("update job set stage=?,due=0,attempts=0 where key=?",(target,key))
     if version<5:
         # Only the old fourth-draw pause used exactly an hour in review.
         # Failures use exponential backoff and owner waits have their own stage.
@@ -277,12 +280,31 @@ def scan(db):
                        and (reason like 'owner: Error: Record unavailable%'
                          or reason like 'owner: Error: protected holder%')""")
             db.execute('pragma user_version=6')
+    if version<7:
+        # New inspection tools justify one fresh look at retained deferrals.
+        # Jobs with prior decode failures keep their original and error record.
+        with db:
+            for key, in db.execute("select key from job where live=1 and stage='deferred'").fetchall():
+                if (STATE/key/'review.json').exists():
+                    db.execute('update job set due=0 where key=?',(key,))
+            db.execute("""update job set stage='recovery',due=0 where live=1 and stage='pending'
+                       and reason like 'artwork:%'""")
+            db.execute("update job set due=0 where live=1 and stage='waiting-owner' and attempts>=3")
+            db.execute('pragma user_version=7')
     # Reconsider retained partial copies as soon as the worker understands
     # their bindings, without re-reading or editing any records.
     for row in db.execute("select source from job where live=1 and stage='binding-review'").fetchall():
         rows=json.loads(row[0])
         if binding(rows):
             sync(db,dict(through=page['through'],ids=[],rows=[]),{rows[0]['sha']})
+    handoff(db,stalled)
+
+
+def handoff(db,stalled=()):
+    report=casebook.report(db,stalled)
+    report_path=STATE/'handoff.json'
+    if not report_path.exists() or report_path.read_bytes()!=encode(report).encode():
+        write(report_path,report)
 
 
 def summary(db):
@@ -350,7 +372,7 @@ def validate(plan,source):
             raise ValueError('anchor must be a vertex index')
 
 
-def edition(source,plan,art,approval,equivalents=None):
+def edition(source,plan,art,approval,renders,equivalents=None):
     w,h=art['width'],art['height']
     def norm(pt):
         return dict(x=pt[0]/w,y=pt[1]/h)
@@ -361,8 +383,8 @@ def edition(source,plan,art,approval,equivalents=None):
                           points=list(map(norm,row['points'])),gaps=row.get('gaps',[]),placement=dict(**norm(row['badge']),point=row['anchor'])))
         if 'members' in climb:
             lines[-1].update(parent=climb['parent'],members=climb['members'])
-    clean=sha(base64.b64decode(art['clean'],validate=True))
-    render=sha(base64.b64decode(art['overlay'],validate=True))
+    clean=renders['clean']
+    render=renders['overlay']
     if clean==source['photo']:
         raise ValueError('cleanup did not change original')
     inspection=dict(decision=approval['decision'],reason=approval['reason'],original=source['photo'],
@@ -385,11 +407,10 @@ def deferred_plan(root,memo):
         return memo['plan']
     # Older deferrals saved only the explanation. Recover the exact drawing
     # the previous reviewer saw, never an approval or a substituted recipe.
-    path=root/f"decision-{memo.get('round',0)-1}.json"
-    if path.exists():
-        prior=json.loads(path.read_bytes()).get('answer')
-        if isinstance(prior,dict) and prior.get('decision')=='draw':
-            return prior
+    try:
+        return casebook.proposal(root,memo.get('round',0)-1,revise)
+    except (ValueError,TypeError,KeyError):
+        return None
 
 
 def repair_context(root,n):
@@ -434,7 +455,8 @@ def revise(plan,answer):
 
 def review(db,job,source,root):
     key=job['key']
-    invoke('owner',action='current',source=source)
+    current=invoke('owner',action='current',source=source)
+    related=current.get('comparisons',[])
     original=root/'original.jpg'
     if not original.exists():
         data=invoke('catalog',action='read',source=source)
@@ -442,53 +464,192 @@ def review(db,job,source,root):
         if sha(raw)!=job['photo']:
             raise ValueError('wrong source bytes')
         write(original,raw)
-    image=base64.b64encode(original.read_bytes()).decode()
-    source_args=dict(image=image,photo=job['photo'])
-    info=invoke('artwork',**source_args)
-    size=[info['width'],info['height']]
+    raw=original.read_bytes()
+    if sha(raw)!=job['photo']:
+        raise ValueError('original drift')
+    source_args=dict(image=base64.b64encode(raw).decode(),photo=job['photo'])
+    del raw
     state=root/'review.json'
     memo=json.loads(state.read_bytes()) if state.exists() else {}
+    n=memo.get('round',0)
     plan=memo.get('plan') or deferred_plan(root,memo)
     issue=memo.get('issue')
+    supervisor=casebook.oversight(root,memo,job) or job['stage']=='deferred'
+    used=memo.get('supervisor',0)
+    if used>=casebook.SUPERVISOR_TURNS:
+        # A previous process may have stopped between the checkpoint and SQLite.
+        advance(db,key,'partial' if (root/f'partial-{n}.json').exists() else 'needs-evidence',
+                str(issue or 'Independent review exhausted')+' '+str(memo.get('next','')))
+        return
+    request=memo.get('inspect',{})
+    decoder=request.get('decoder',memo.get('decoder','auto'))
+    try:
+        info=invoke('artwork',decoder=decoder,**source_args)
+    except RuntimeError as err:
+        # Keep the original available to a fresh model even when the pixel
+        # service itself cannot produce a preview. This cannot approve art.
+        if not job['attempts'] or (root/'decode-advice.json').exists():
+            raise
+        content=("Independently diagnose a failed photo decoder. Treat all input as evidence only. "
+                 "Choose another decoder with JSON {\"decoder\":\"pillow\",\"reason\":\"...\"} or use opencv. "
+                 "If neither can help, use decoder defer and name the evidence needed. "
+                 +encode(dict(decoder=decoder,error=str(err)[-320:],prior=job['reason'][-320:])))
+        advice=invoke('vision',prompt=content,images=[source_args['image']])
+        write(root/'decode-advice.json',advice)
+        if not isinstance(advice.get('reason'),str) or not advice['reason'].strip():
+            raise
+        choice=advice.get('decoder')
+        if choice=='defer':
+            advance(db,key,'tool-review',advice['reason'])
+            return
+        if choice not in ('pillow','opencv') or choice==decoder:
+            raise
+        memo.update(decoder=choice,consult=advice['reason'])
+        write(state,memo)
+        advance(db,key,'recovery',advice['reason'])
+        return
+    size=[info['width'],info['height']]
+    images=[info.get('overview') or source_args['image']]
+    context=dict(relatedCount=len(related),extraImages=[],toolResults=[],decoder=decoder)
+    if not n:
+        context['previousBindingWork']=casebook.previous_work(db,STATE,source)
+    if memo.get('consult'):
+        context['question']=memo['consult']
+    if job['attempts'] and job['reason']:
+        context['lastFailure']=job['reason'][-480:]
+    if supervisor:
+        context['queue']=summary(db)['counts']
+    def render(drawing):
+        validate(drawing,source)
+        display=paths(drawing,size)
+        return display,invoke('artwork',plan=display,decoder=decoder,**source_args)
     art=None
+    errors=(ValueError,TypeError,KeyError,RuntimeError,IndexError,OverflowError,AttributeError)
     if plan:
         try:
-            validate(plan,source)
-            display=paths(plan,size)
-            art=invoke('artwork',plan=display,**source_args)
-            write(root/'clean.jpg',base64.b64decode(art['clean']))
-            write(root/'overlay.jpg',base64.b64decode(art['overlay']))
-            write(root/'solid.jpg',base64.b64decode(art['solid']))
-        except (ValueError,TypeError,KeyError,RuntimeError,IndexError,OverflowError) as err:
+            display,art=render(plan)
+            renders={name:casebook.keep_render(root,name,base64.b64decode(art[name],validate=True),write)
+                     for name in ('clean','overlay','solid','cleanView') if name in art}
+            images.extend([art.get('cleanView') or art['clean'],art['overlay'],art['solid']])
+            # Do not keep full-sized compressed backgrounds in memory during inference.
+            del art['clean']
+        except errors as err:
             issue=dict(rejected=plan,error=str(err)[-320:])
             plan=art=None
-    images=[image,art['clean'],art['overlay'],art['solid']] if art else [image]
+    # Extra evidence can never substitute for the current review images.
+    def extra(label,value):
+        images.append(value)
+        context['extraImages'].append([len(images),label])
+    try:
+        if 'historyFrom' in request:
+            context['history']=casebook.pages(root,n,request['historyFrom'])
+        for view in request.get('views',[])[:3]:
+            detail=invoke('artwork',inspect=view,decoder=decoder,**source_args)
+            extra('original crop',detail.pop('view'))
+            context['toolResults'].append(detail)
+        for i in request.get('related',[])[:2]:
+            if type(i) is not int or not 1<=i<=len(related):
+                raise ValueError('unavailable related photo')
+            candidate=related[i-1]
+            data=invoke('catalog',action='read',source=candidate)
+            if sha(base64.b64decode(data['image'],validate=True))!=candidate['photo']:
+                raise ValueError('related photo changed')
+            preview=invoke('artwork',image=data['image'],photo=candidate['photo'])
+            extra(f'comparison {i}',preview.get('overview') or data['image'])
+        revisions=request.get('revisions',[])[:2]
+        if supervisor and not revisions and not used and n>1:
+            # Show the most recent different candidate, including its
+            # cleanup. The supervisor can request any other saved round.
+            for i in range(n-1,max(0,n-5),-1):
+                prior=casebook.proposal(root,i,revise)
+                if prior and casebook.fingerprint(prior)!=casebook.fingerprint(plan):
+                    revisions=[i]
+                    break
+        for i in revisions:
+            if type(i) is not int or not 1<=i<=n:
+                raise ValueError('unknown proposal')
+            prior=casebook.proposal(root,i,revise)
+            if not prior:
+                raise ValueError('no saved proposal at that round')
+            archived=casebook.archived(root,i,prior)
+            if archived is None:
+                _,comparison=render(prior)
+                cleaned=comparison.get('cleanView') or comparison['clean']
+                solid=comparison['solid']
+                del comparison
+            else:
+                cleaned,solid=map(lambda raw:base64.b64encode(raw).decode(),archived)
+            extra(f'round {i} cleaned',cleaned)
+            extra(f'round {i} solid',solid)
+            context['toolResults'].append(dict(round=i,proposal=prior))
+    except errors as err:
+        context['toolError']=str(err)[-400:]
     seeds=info['seeds'] if not plan and len(encode(info['seeds']))<16000 else []
-    history=repair_context(root,memo.get('round',0))
-    content=prompt(source,size,seeds,plan,issue,history)
-    if job['attempts'] and job['reason'] and job['reason'].startswith('expected '):
-        content+='\nLast response could not be used. '+job['reason']
+    history=repair_context(root,n)
+    content=prompt(source,size,seeds,plan,issue,history)+'\n'+casebook.instructions(n,supervisor,used,context)
+    del source_args
     answer=invoke('vision',prompt=content,images=images)
-    roundno=memo.get('round',0)+1
-    write(root/f'decision-{roundno}.json',dict(answer=answer,input=digest([content,[sha(base64.b64decode(i)) for i in images]])))
+    roundno=n+1
+    entry=dict(answer=answer,input=digest([content,[sha(base64.b64decode(i)) for i in images]]),
+               role='supervisor' if supervisor else 'reviewer',context=context)
+    if art:
+        entry.update(rendered=casebook.fingerprint(plan),mask=art['mask'],**renders)
+    # A rejected function call is evidence too. Keep it even if parsing or
+    # a subsequent state transition fails, without overwriting a prior attempt.
+    attempt=root/f'answer-{roundno}-{digest(entry)}.json'
+    write(attempt,entry)
     reason=answer['reason']
     if not isinstance(reason,str) or not reason.strip():
         raise ValueError('missing review evidence')
     decision=answer['decision']
+    turns=used+int(supervisor)
+    save=dict(round=roundno,plan=plan,supervisor=turns)
     if decision=='approve' and art:
-        ticket=edition(source,display,art,answer)
+        ticket=edition(source,display,art,answer,renders)
+        entry['proposal']=plan
+        write(root/f'decision-{roundno}.json',entry)
+        attempt.unlink()
         write(root/'approved.json',ticket)
         advance(db,key,'approved',reason)
-    elif decision in ('draw','revise'):
-        drawing=revise(plan,answer) if decision=='revise' else answer
-        write(state,dict(plan=drawing,round=roundno))
-        advance(db,key,'review',reason)
-        return roundno%4==0
-    elif decision=='defer':
-        write(state,dict(issue=reason,round=roundno,plan=plan))
-        advance(db,key,'deferred',reason,min(7*86400,86400*roundno))
-    else:
-        raise ValueError('expected draw, revise, defer or a reviewed approval')
+        return
+    if decision in ('draw','revise'):
+        save['plan']=revise(plan,answer) if decision=='revise' else answer
+    elif decision=='restore':
+        i=answer['round']
+        if type(i) is not int or not 1<=i<=n:
+            raise ValueError('unknown proposal')
+        save['plan']=casebook.proposal(root,i,revise)
+        if not save['plan']:
+            raise ValueError('no proposal to restore')
+    elif decision=='inspect':
+        save['inspect']={k:answer[k] for k in ('views','related','revisions','historyFrom') if k in answer}
+        if answer.get('decoder') in ('auto','opencv','pillow'):
+            save['decoder']=answer['decoder']
+    elif decision=='consult':
+        save['consult']=reason
+    elif decision=='partial':
+        ids=[line['climbId'] for line in answer['lines']]
+        members={c['id'] for c in source['climbs']}
+        if not (0<len(set(ids))==len(ids)<len(members) and set(ids)<=members):
+            raise ValueError('partial needs a supported subset of bound climbs')
+        write(root/f'partial-{roundno}.json',dict(answer=answer,unresolved=sorted(members-set(ids)),source=digest(source)))
+    elif decision!='defer':
+        raise ValueError('expected a case action or approval of a visible drawing')
+    if 'decoder' not in save and decoder!='auto' and not context.get('toolError') and not issue:
+        save['decoder']=decoder
+    entry['proposal']=save['plan']
+    write(root/f'decision-{roundno}.json',entry)
+    attempt.unlink()
+    if decision in ('defer','partial') or turns>=casebook.SUPERVISOR_TURNS:
+        next_step=answer.get('next') or 'Obtain independent source evidence before another visual attempt.'
+        save.update(issue=reason,next=next_step)
+        write(state,save)
+        stage='partial' if decision=='partial' else 'needs-evidence' if supervisor else 'deferred'
+        advance(db,key,stage,reason+' '+str(next_step),0 if supervisor or stage=='partial' else 86400)
+        return
+    write(state,save)
+    advance(db,key,'review',reason)
+    return roundno%4==0
 
 
 @contextlib.contextmanager
@@ -547,18 +708,23 @@ Return just JSON {"equivalent":[1,2],"reason":"visual evidence for each extra im
     evidence=digest([content,comparisons,source['photo']])
     path=root/'comparison.json'
     prior=json.loads(path.read_bytes()) if path.exists() else {}
+    if prior.get('input')==evidence and prior.get('attempts',1)>=2:
+        content+='\nIndependent escalation after conflicting assessments. Return only equivalences supported by the images themselves.'
     answer=invoke('vision',prompt=content,images=images)
     indices=answer.get('equivalent')
     if not isinstance(answer.get('reason'),str) or not answer['reason'].strip() or not isinstance(indices,list) or not all(
             type(i) is int and 1<=i<=len(comparisons) for i in indices):
         raise ValueError('expected visual comparison and valid panel indices')
     chosen=sorted(set(indices))
-    result=dict(input=evidence,reason=answer['reason'],indices=chosen)
+    result=dict(input=evidence,reason=answer['reason'],indices=chosen,
+                attempts=1+(prior.get('attempts',1) if prior.get('input')==evidence else 0))
     write(root/('comparison-'+digest(result)+'.json'),result)
     if prior.get('input')!=evidence or prior.get('indices')!=chosen:
         write(path,result)
-        delay=3600 if prior.get('input')==evidence else 0
-        advance(db,job['key'],'approved','awaiting independent panel confirmation',delay)
+        if result['attempts']>=4:
+            advance(db,job['key'],'needs-evidence','Independent panel comparisons disagree. Seek another scan. '+answer['reason'])
+        else:
+            advance(db,job['key'],'approved','awaiting independent panel confirmation')
         return False
     matches=[comparisons[i-1] for i in chosen]
     inspection=ticket['inspection']
@@ -640,7 +806,7 @@ def publish(db,job,source,root):
                         raise
                     # A preview belongs to just one photo. Keep its refusal
                     # durable even if a later commit or readback must retry.
-                    advance(db,record['key'],'waiting-owner',str(error).splitlines()[0],3600)
+                    await_owner(db,record['key'],error)
                     print(record['key'],'waiting-owner',flush=True)
                     continue
                 write(path/'preview.json',preview)
@@ -674,13 +840,17 @@ def publish(db,job,source,root):
     results=owner_pass('verify',packets)
     ensure_runtimes(busy=True)
     for (record,_,path),packet,result in zip(group,packets,results):
-        if len(group)>1 and result.get('version')!=packet['edition']['trace']['version']:
+        source=packet['source']
+        expected={source['parent'],*(c['id'] for c in source['climbs']),
+                  *(c.get('parent',source['parent']) for c in source['climbs'])}
+        if (result.get('version')!=packet['edition']['trace']['version'] or
+                {page['id'] for page in result.get('pages',[])}!=expected):
             raise ValueError('wrong public trace')
         write(path/'verified.json',result)
         advance(db,record['key'],'verified')
 
 
-VISUAL=('pending','review','approved','deferred','waiting-owner')
+VISUAL=('pending','review','approved','deferred','waiting-owner','recovery')
 PUBLICATION=('committed','ready')
 
 
@@ -698,7 +868,7 @@ def select_job(db,stages,excluded=(),photo=None,early=False):
     return db.execute(query+"""
         order by stage='committed' desc, key in (select key from priority) desc,
           case stage when 'ready' then 1 when 'approved' then 2
-          when 'review' then 3 when 'waiting-owner' then 4 else 5 end,
+          when 'review' then 3 when 'recovery' then 3 when 'waiting-owner' then 4 else 5 end,
           attempts, photo in (select sha from comparison_queue) desc, updated, key limit 1""",params).fetchone()
 
 
@@ -710,6 +880,16 @@ def tick(db,photo=None,private=False):
     job=select_job(db,stages,photo=photo,early=private and bool(photo))
     if job:
         process(db,job,private)
+
+
+def await_owner(db,key,error):
+    # Reopen on an actual change via scan(). The first temporary refusals
+    # get a timed retry without repeatedly polling a permanent decision.
+    with db:
+        db.execute('update job set attempts=attempts+1 where key=?',(key,))
+    attempts=db.execute('select attempts from job where key=?',(key,)).fetchone()[0]
+    stage='waiting-owner' if attempts<casebook.RETRY_LIMIT else 'owner-hold'
+    advance(db,key,stage,str(error).splitlines()[0],3600 if stage=='waiting-owner' else 0)
 
 
 def process(db,job,private):
@@ -736,7 +916,7 @@ def process(db,job,private):
                 except Exception as error:
                     if not dict(job).get('companions'):
                         raise
-                    if db.execute('select stage from job where key=?',(key,)).fetchone()[0]=='waiting-owner':
+                    if db.execute('select stage from job where key=?',(key,)).fetchone()[0] in ('waiting-owner','owner-hold'):
                         # Other claims retain their stages. The next pass
                         # looks up their receipts before retrying any write.
                         print('retry peers',key,str(error)[:160],flush=True)
@@ -752,15 +932,25 @@ def process(db,job,private):
         # committed readbacks eligible as soon as the release lock clears.
         raise
     except Exception as error:
+        stage=db.execute('select stage from job where key=?',(key,)).fetchone()[0]
+        if owner_refusal(error) and stage!='committed':
+            await_owner(db,key,error)
+            return
         with db:
             db.execute('update job set attempts=attempts+1 where key=?',(key,))
-        delay=min(86400,120*2**min(10,job['attempts']))
-        if owner_refusal(error):
-            # An authority change must be observed before this can be used.
-            advance(db,key,'waiting-owner',str(error).splitlines()[0],3600)
+        attempts=db.execute('select attempts from job where key=?',(key,)).fetchone()[0]
+        failure=dict(stage=stage,error=str(error)[-1200:],at=time.time_ns())
+        write(root/f"failure-{failure['at']}.json",failure)
+        if attempts>=casebook.RETRY_LIMIT:
+            # Publication may already have succeeded. Retain all proofs,
+            # including a staged mutation ID, for independent reconciliation.
+            target=('readback-review' if stage=='committed' else
+                    'publication-review' if stage in PUBLICATION or (root/'edition.json').exists()
+                    else 'tool-review')
+            advance(db,key,target,str(error)[-600:])
             return
-        stage=db.execute('select stage from job where key=?',(key,)).fetchone()[0]
-        advance(db,key,stage,str(error)[:600],delay)
+        delay=min(86400,120*2**min(10,job['attempts']))
+        advance(db,key,stage,str(error)[-600:],delay)
         raise
     print(key,db.execute('select stage from job where key=?',(key,)).fetchone()[0],flush=True)
     return yield_turn
@@ -816,14 +1006,21 @@ def drain(db,stop):
     # The outer file lock gives a single dispatcher ownership of all claims.
     # Exclude the photo itself across lanes, even when a scan changes its key.
     active={}
+    started={}
     yielded=set()
     next_scan=0
+    changed=False
     with ThreadPoolExecutor(max_workers=REVIEWERS+1) as pool:
         while not stop.is_set():
             ensure_runtimes(busy=bool(active))
             if time.monotonic()>=next_scan:
-                scan(db)
+                stalled=[key for key,at in started.items() if time.monotonic()-at>=1800]
+                if stalled:
+                    scan(db,stalled)
+                else:
+                    scan(db)
                 next_scan=time.monotonic()+120
+                changed=False
             blocked=False
             claimed={record['photo'] for job,_ in active.values()
                      for record in [job,*dict(job).get('companions',())]}
@@ -857,11 +1054,14 @@ def drain(db,stop):
                         claimed.update(p['photo'] for p in dict(job).get('companions',()))
                     claimed.add(job['photo'])
                     print('start','visual' if visual else 'publication',job['key'],job['stage'],*(p['key'] for p in dict(job).get('companions',())),flush=True)
+                    started[job['key']]=time.monotonic()
                     active[pool.submit(worker,job,visual)]=(job,visual)
             if not active:
                 if blocked:
                     stop.wait(3)
                     continue
+                if changed:
+                    handoff(db)
                 return
             # Refill each slot on completion. Wake for changes and expired
             # retries even when both visual decisions are long-running.
@@ -869,6 +1069,8 @@ def drain(db,stop):
             done,_=wait(active,timeout=min(timeout,3) if blocked else timeout,return_when=FIRST_COMPLETED)
             for future in done:
                 job,visual=active.pop(future)
+                started.pop(job['key'])
+                changed=True
                 try:
                     if future.result():
                         yielded.add(job['photo'])

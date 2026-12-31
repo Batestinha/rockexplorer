@@ -71,3 +71,41 @@ class Artwork(unittest.TestCase):
         self.assertGreater(solid[140:640,400,2].min(),205)
         dashed=decoded(preview(base,[line]))
         self.assertLess(dashed[140:158,400,1].max(),90)
+
+class Inspection(unittest.TestCase):
+    def packet(self,image):
+        import hashlib
+        ok,raw=cv.imencode('.jpg',image)
+        self.assertTrue(ok)
+        return dict(image=base64.b64encode(raw).decode(),photo=hashlib.sha256(raw).hexdigest())
+
+    def test_native_inspection_rotation_rgb_and_alternate_decoder(self):
+        from artwork import artwork
+        frame=np.zeros((80,120,3),np.uint8)
+        frame[:,:,2]=224
+        packet=self.packet(frame)
+        view=artwork({**packet,'decoder':'pillow','inspect':dict(box=[15,13,30,20],rotate=90,zoom=2,histogram=True,pixels=[[25,25]])})
+        self.assertEqual(decoded(view['view']).shape,(60,40,3))
+        self.assertGreater(view['rgb'][0][0],215)
+        self.assertEqual(list(map(sum,view['histogramRGB'])),[600]*3)
+        self.assertEqual(view['histogramRGB'][2][0],600)
+        with self.assertRaises(ValueError):
+            artwork({**packet,'inspect':dict(box=[110,0,20,20])})
+
+    def test_oversized_guide_preserves_native_dimensions(self):
+        from artwork import artwork
+        frame=np.full((3100,4000,3),120,np.uint8)
+        frame[1500:1600,1520:1548]=220
+        packet=self.packet(frame)
+        del frame
+        self.assertLessEqual(max(decoded(artwork(packet)['overview']).shape),1920)
+        plan=dict(lines=[dict(points=[[1530,1500],[1530,1599]],badge=[1300,1450],label='2',anchor=0)],
+                  erase=[dict(points=[[1534,1490],[1534,1610]],width=40)])
+        result=artwork({**packet,'plan':plan,'decoder':'pillow'})
+        from PIL import Image
+        import io
+        with Image.open(io.BytesIO(base64.b64decode(result['clean']))) as clean:
+            self.assertEqual(clean.size,(4000,3100))
+            self.assertLess(max(clean.getpixel((1536,1536))),150)
+        for key in ('cleanView','overlay','solid'):
+            self.assertLessEqual(max(decoded(result[key]).shape),2048)
