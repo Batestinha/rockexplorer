@@ -487,6 +487,9 @@
 .rx-pitch-readings { margin:2px 0 8px; padding-inline-start:10px; border-inline-start:2px solid currentColor }
 .rx-pitch-readings p { white-space:pre-wrap }
 
+.rx-map-group { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-bottom:8px }
+.rx-map-group > button { max-width:100%; white-space:normal; overflow-wrap:anywhere; height:auto }
+.rx-map-group > button[aria-pressed=true] { outline:2px solid currentColor; outline-offset:-2px }
 .rx-ink-select.rx-map-select { display:grid; grid-template-columns:minmax(0,1fr); margin:0 0 6px }
 /* Let the selected edition and page wrap. Keep a native select over the entire
    visible value for the platform picker, keyboard and assistive technology. */
