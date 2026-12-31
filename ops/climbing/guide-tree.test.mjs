@@ -258,6 +258,39 @@ test('locating an existing area can retain a withheld partial walk over a new le
   assert.throws(()=>projectTree(next,make([move(rock,'BOULDER',ref(other))],dest),core),/partial destination/)
   for(const key of ['access:WITHHELD','scope:PARTIAL','start:GAP','end:GAP'])assert(approach.spatial.evidenceIds.includes(key))
 })
+test('a moved sector can share an existing compared leg in its destination area',()=>{
+  const edge=uid(),walk=uid(),sibling=uid(),proofSha256=sha('shared'),graphSha256=sha('comparison')
+  const g=new Map([...graph,state(newArea,'AREA',region),state(sibling,'SECTOR',newArea)])
+  const common={mode:'walk',stage:'SCOUTED',name:'Partial',description:'Partial trace',
+    status:'WITHHELD',sectorRevision:1,basis:'documented',precision:'APPROXIMATE',horizontalUncertaintyMetres:40}
+  const line={type:'LineString',coordinates:[[10,20],[10,21]]}
+  const histories=new Map([[proofSha256,{proof_sha256:proofSha256,source_id:sourceId,coverage:'INSIDE',
+    graph_sha256:graphSha256,request:{trace:line.coordinates},trace:{status:'MATCHED'}}]])
+  const seed=make([[edge,{...common,kind:'PATH_SEGMENT',line,proofSha256,graphSha256,direction:'BOTH',status:'UNKNOWN'},0]])
+  seed.plan.sectorId=sibling
+  seed.review=digest(seed.plan)
+  seed.plan.context.seal=projectTree(g,seed,core,histories).tree.seal
+  seed.review=digest(seed.plan)
+  g.set(edge,revise(g,packet(Buffer.from(JSON.stringify(seed))),core,histories).get(edge))
+  const journey={scope:'PARTIAL',start:'GAP',end:'GAP',from:line.coordinates[1],to:line.coordinates[0]}
+  const plan=segment=>make([move(sectorId,'SECTOR',ref(newArea)),
+    [walk,{...common,kind:'APPROACH',parking:null,segments:[segment],journey},0]])
+  assert.throws(()=>projectTree(g,plan({...ref(edge),reverse:true}),core),/explicit sharing/)
+  const p=plan({...ref(edge),shared:true,reverse:true})
+  const result=apply(g,p)
+  assert.equal(result.get(sectorId).record.parentId,newArea)
+  assert(!result.has(edge))
+  assert(g.get(edge).record.spatial.evidenceIds.includes('access:UNKNOWN'))
+  const approach=result.get(walk).record
+  assert.equal(approach.parentId,newArea)
+  assert.deepEqual(approach.segmentIds,[edge])
+  for(const key of ['shared:'+edge,'reverse:'+edge,'access:WITHHELD'])assert(approach.spatial.evidenceIds.includes(key))
+  const held=structuredClone(g)
+  held.get(edge).reviewHold={requestId:uid()}
+  assert.throws(()=>revise(held,p,core),/hold/)
+  g.get(edge).record.revision++
+  assert.throws(()=>revise(g,p,core),/Stale walking reference/)
+})
 test('unreviewed or explicit unknown, multipolygon, protected and tampered geometry',()=>{
   const v={mode:'locate',kind:'AREA',geometry}
   const unknown={...empty,basis:'unknown'}
