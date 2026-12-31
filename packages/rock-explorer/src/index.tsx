@@ -73,6 +73,7 @@ export default function Explorer({ tool, visible=true, ...ctx }: Context & { vis
   const item = empty ? undefined : detail.data
   const detailsPane = useRef<HTMLDivElement>(null)
   const detailsScroll = useRef(0)
+  const clampedScroll = useRef<number | undefined>(undefined)
   const [pastIntro,setPastIntro]=useState(false)
   const [showControls,setShowControls]=useState<boolean>()
   const guideOpen=narrow && (list||full) && item?.kind==='SECTOR' && visible && !tool && !searching && !dialog
@@ -80,15 +81,23 @@ export default function Explorer({ tool, visible=true, ...ctx }: Context & { vis
   const currentRock=reading && highlight ? item?.view?.children?.find(c=>c.id===highlight) : undefined
   useLayoutEffect(()=>{setPastIntro(false);setShowControls(undefined)},[selected])
 
-  useLayoutEffect(() => { detailsScroll.current = 0 }, [selected])
+  const scrollScope = JSON.stringify([selected,ctx.access.user.id,ctx.access.actions,ctx.access.development])
   useLayoutEffect(() => {
-    if (item && detailsPane.current) detailsPane.current.scrollTop = detailsScroll.current
-  }, [item])
-  // A hidden pane loses its scroll offset with its box. Put the reader back where they were when the tool closes.
+    detailsScroll.current = 0
+    clampedScroll.current = undefined
+  }, [scrollScope])
+  // The pane can reopen before the inherited access check finishes. Keep the
+  // requested offset separate from the temporary limit of the shorter pane.
   const toolOpen = !!tool
-  useLayoutEffect(() => {
-    if (!toolOpen && detailsPane.current) detailsPane.current.scrollTop = detailsScroll.current
-  }, [toolOpen])
+  const restoreDetails = useCallback((checkingAccess:boolean) => {
+    const pane = detailsPane.current
+    if (toolOpen || !pane || !item) return
+    pane.scrollTop = detailsScroll.current
+    const applied = pane.scrollTop
+    const pending = (checkingAccess || detail.loading) && applied !== detailsScroll.current
+    clampedScroll.current = pending ? applied : undefined
+    if (!pending) detailsScroll.current = applied
+  }, [toolOpen,item,detail.loading])
   const location = useMemo<ReturnType<typeof placement>>(() => item ? placement(item) : {}, [item])
   const hostId = location.hostId
   const host = useRead<Item>(ctx, hostId ? '/v1/explorer/detail?' + new URLSearchParams({ id: hostId }) : null, { acrossRefresh: true })
@@ -256,6 +265,9 @@ export default function Explorer({ tool, visible=true, ...ctx }: Context & { vis
             // A scroll event can arrive after a tool has hidden the pane; its offset then reads zero and must not be kept.
             const pane=event.currentTarget
             if (!item || pane.closest('[hidden]'))return
+            // Ignore the browser's own clamp. A reader scrolling elsewhere wins.
+            if (pane.scrollTop===clampedScroll.current)return
+            clampedScroll.current=undefined
             detailsScroll.current=pane.scrollTop
             if(item.kind==='SECTOR' && narrow){
               if(pane.scrollTop<=1){
@@ -268,7 +280,7 @@ export default function Explorer({ tool, visible=true, ...ctx }: Context & { vis
           {detail.failed && <AdwaitaStatusPage title={t('Record unavailable','Registo indisponível')}
             action={<Button onClick={detail.retry}>{t('Retry','Repetir')}</Button>} />}
           {empty && <AdwaitaStatusPage title={t('No problems recorded yet','Ainda sem problemas registados')} />}
-          {item && <Detail ctx={ctx} item={item} guide={{jump,highlight:setHighlight,locate:rock=>{
+          {item && <Detail ctx={ctx} item={item} restoreScroll={restoreDetails} guide={{jump,highlight:setHighlight,locate:rock=>{
             const target=placement(rock).pin
             if(!target)return
             setFull(false)

@@ -1,3 +1,4 @@
+import { useLayoutEffect } from 'react'
 import { browseFrame } from './cartography'
 import {Disciplines} from './disciplines'
 import {RopedSymbol} from '@topomare/rockexplorer/RopedSymbol'
@@ -186,11 +187,14 @@ function PitchSummary({pitch,ctx,own,loading}:{pitch:Entry;ctx:Context;own:Item|
   </li>
 }
 
-export function Detail({ ctx, item, showMap, guide }: { guide:GuideActions; ctx: Context; item: Item; showMap?: () => void }) {
+export function Detail({ ctx, item, showMap, guide, restoreScroll }: {
+  guide:GuideActions; ctx: Context; item: Item; showMap?: () => void; restoreScroll:(checkingAccess:boolean)=>void
+}) {
   const { t, navigate, access, development } = ctx
   const { id, kind, details, view } = item
   const history=details.routeHistory
   const scope = useAccessScope(ctx,item)
+  useLayoutEffect(() => restoreScroll(scope.loading), [restoreScroll,scope.loading])
   const may = (key: string) => development && access.actions.includes(key)
   const owner = view?.ancestors.at(-1)
   const tools = contextualActions({ id, kind, parentId: item.parentId, lifecycle: item.lifecycle,
