@@ -1,0 +1,14 @@
+
+### First citation and first original from a different PDF edition
+
+For an existing public SECTOR, AREA or REGION without a citation to that edition, inspect the **target itself** with the read-only map inspection above. Use the actual authorized PDF digest, its unique registered guide label, the source UUID for that edition and a fresh inspection UUID. The owner checks the target revision. No other place supplies a citation, page, location or match.
+
+When `requiresAssessment` is true, the result establishes document identity only. `EDITION_DELIVERY` requires a consistent active owner delivery. `TREE_NAMESPACE` requires no delivery history and a signed, still active placeTree creation for that exact source, document digest and guide. It uses the owner's content-addressed PDF UUID. An old arbitrary UUID or a matching title alone cannot establish this identity. If the result has a reason, resolve it before proceeding. Use the existing cited or provider PAGE procedure for those other bindings.
+
+Only after independently assessing that this exact edition depicts the existing target, retain the assessment evidence and bind its SHA256 to the edit's `assessment`. Use the one-action AMEND `sourceMapSpread` example above, decision `correct`, with current target, sector and area revisions. Use a fresh group UUID and reviewed order. Include the following additional member inside the edit's value.
+
+    "edition":{"basis":"<returned basis>","sourceDocumentId":"<returned UUID>","purpose":"HISTORICAL"}
+
+Choose one of HISTORICAL, OVERVIEW or ACCESS_DRAWING. Purpose describes the source illustration and conveys no current access, navigation or safety statement. Keep the exact authorized original, guide and sourceId on the packet. Stage only that PDF's reviewed views with `rock stage`. Each view must use the inspected document UUID and the same new group. Include a full PAGE and any corresponding FIGURE with its own staged proof. Preserve distinct PDF and printed numbers. Omit documentPage, adjoin, replacePage and webMap. Include edition and all views in the finding and use the current mounted importer digest.
+
+Check `projection.rows[0].edition` for the file citation, assessment, digest, document identity and purpose. Compare mapViews to the staged hashes, roles, pages and order. The owner rechecks under lock and adds the citation and map together in one revision. Missing proof, a changed head, a protected correction, withdrawn citation, suppression or explicit absence stops the operation. Only the resident decides on publication. Reconcile the original ticket and confirmed edition and mapViews before any further action. Verify fresh owner sources, prior maps, attribution, current geography and access, then check the online and refreshed saved guide. Later drawings from this cited edition use the ordinary new-group path with the same exact document. Never reuse the first-citation option for a second group.

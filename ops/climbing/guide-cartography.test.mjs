@@ -711,6 +711,10 @@ test('the owner persists, reconciles and reads back the precise decision and wal
         packets.push(make('sourceMapSpread',[[plain,firstMap(plain,2,2),2]],child))
         const witnessed=pageExample()
         await seedPageProof(db,url,witnessed)
+        const extra=firstMap(plain,3,2)
+        extra.edition={basis:'EDITION_DELIVERY',sourceDocumentId:witnessed.doc.document,purpose:'HISTORICAL'}
+        for(const v of extra.views)Object.assign(v.source,{sourceId:witnessed.namespace,sourceDocumentId:witnessed.doc.document,order:2})
+        packets.push(make('sourceMapSpread',[[plain,extra,3]],child,witnessed.namespace))
         for(const repair of [legacyMap(),webExample(),witnessed]){
         const seeds=[[repair.target,repair.before],[repair.anchor,repair.g.get(repair.anchor)]]
         if(repair.before.record.kind==='SECTOR')seeds.reverse()
@@ -1148,3 +1152,49 @@ async function seedPageProof(db,url,{namespace,doc}){
   await db.query('INSERT INTO climbing.source_heads VALUES ($1,$2,$3,$4)',[sourceSystem,namespace,observationId,revisionId])
   assert.deepEqual(await rows(),[doc])
 }
+
+test('uncited authorized edition binds a new citation and map, preserves legacy media and fails closed',()=>{
+  for(const id of [region,area,sectorId]){
+    const g=structuredClone(graph),s=citeMap(g.get(id))
+    const old=revise(g,make('sourceMapSpread',[[id,firstMap(area,1,1)]]),core,new Map([[sourceId,[]]])).get(id)
+    const namespace=uid(),original=sha('guide'),proof=[{guide:'Example'}],guide='Example'
+    const inventory=new Map([[namespace,[]],['mapEdition',proof],['mapRepair',[
+      {head:2,revision:2,fields:['media'],imported:true,automated:false}]]])
+    const inspect=()=>mapDocument(old,2,namespace,guide,original,[],proof)
+    assert.deepEqual(inspect(),{basis:'TREE_NAMESPACE',sourceDocumentId:exampleDocument(),requiresAssessment:true})
+    const value=firstMap(area,id===area?2:1,id===sectorId?2:1)
+    value.edition={basis:'TREE_NAMESPACE',sourceDocumentId:exampleDocument(),purpose:'HISTORICAL'}
+    for(const v of value.views)Object.assign(v.source,{sourceId:namespace,order:2})
+    // Simulate a distinct legacy PDF, including the corrected media snapshot.
+    const former=uid()
+    for(const m of [...old.record.media,...old.corrections.media])m.source.sourceDocumentId=former
+    g.set(id,old)
+    const apply=()=>revise(g,make('sourceMapSpread',[[id,value,2]],sectorId,namespace),core,inventory).get(id)
+    const before=structuredClone(old),next=apply()
+    assert.equal(next.record.revision,3)
+    assert.equal(next.record.sources.length,s.record.sources.length+1)
+    assert.deepEqual(next.record.spatial,old.record.spatial)
+    assert.deepEqual(next.contributions.at(-1).claimIds,[sha(id),original,exampleDocument(),'TREE_NAMESPACE'])
+    assert.equal(mapDocument(next,3,namespace,guide,original,[]).sourceDocumentId,exampleDocument())
+    assert.throws(()=>mapDocument(next,3,namespace,guide,sha('wrong'),[]))
+    for(const mutate of [
+      ()=>proof[0].guide='Other',()=>inventory.get('mapRepair')[0].imported=false,
+      ()=>value.edition.purpose='PERMISSION',()=>value.views[0].source.sourceDocumentId=uid(),
+      ()=>value.edition.sourceDocumentId=uid(),()=>value.adjoin=[],()=>value.areaRevision++,
+      ()=>old.reviewHold=true,()=>old.createdByHuman=true,()=>old.record.revision++,
+      ()=>inventory.set(namespace,[{active:false,digest:original,document:exampleDocument()}]),
+      ()=>old.corrections.presentation={mediaOrder:[],numberingRevision:0,numberingPending:false,stableCode:null,photoId:null,documentId:null}]){
+      const saved=structuredClone([proof,inventory,value,old])
+      mutate()
+      assert.throws(apply)
+      const [docs,history,v,state]=saved
+      proof.splice(0,proof.length,...docs)
+      for(const [k,h] of history)inventory.set(k,k==='mapEdition'?proof:h)
+      for(const [a,b] of [[value,v],[old,state]]){
+        for(const k of Object.keys(a))delete a[k]
+        Object.assign(a,b)
+      }
+    }
+    assert.deepEqual(old,before)
+  }
+})

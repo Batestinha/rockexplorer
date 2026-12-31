@@ -7,7 +7,7 @@ import {writeFileSync} from 'node:fs'
 import {execFile,execFileSync} from 'node:child_process'
 import {promisify} from 'node:util'
 import {canonicalValue} from '../../dist/climbing/record-state.js'
-import {gradeDeliverySQL,mapDocumentSQL,mapRepairSQL,inspectSpatialSQL,spatialSQL,treeSQL,treePhotoSQL} from './guide-revision.mjs'
+import {gradeDeliverySQL,mapEditionSQL,mapDocumentSQL,mapRepairSQL,inspectSpatialSQL,spatialSQL,treeSQL,treePhotoSQL} from './guide-revision.mjs'
 
 const digest=x=>createHash('sha256').update(canonicalValue(x)).digest('hex')
 export async function signedCartography(db,store,url,packets){
@@ -38,7 +38,8 @@ export async function signedCartography(db,store,url,packets){
       const proof=fixture?Object.fromEntries(p.edits.map(e=>[e.value.id,e.value])):plan.subject==='sourceMapSpread'
         ? {[p.sourceId]:(await db.query(mapDocumentSQL,[p.sourceId])).rows} : {[id]:history}
       const v=p.edits[0].value
-      if(v.replacePage||v.webMap)proof.mapRepair=(await db.query(mapRepairSQL,[id])).rows
+      if(v.edition)proof.mapEdition=(await db.query(mapEditionSQL,[p.sourceId,p.original])).rows
+      if(v.replacePage||v.webMap||v.edition)proof.mapRepair=(await db.query(mapRepairSQL,[id])).rows
       if(plan.subject==='placeTree'){
         const ids=before.map(s=>s.record.id)
         for(const sql of [treeSQL,treePhotoSQL])for(const event of (await db.query(sql,[ids])).rows)
@@ -143,6 +144,30 @@ export async function signedCartography(db,store,url,packets){
           const {asset,subjectId,purpose,order,caption}=v.webMap
           assert.deepEqual(row.mapViews,[{assetId:asset.assetId,hash:asset.sha256,source:{role:'WEB',sourceId:p.sourceId,
             subjectId,purpose,order,caption,mapId:v.mapId,receipt:asset.receipt,web:asset.web}}])
+        }
+        if(v.edition){
+          const old=before.find(s=>s.record.id===id)
+          const {citation,...binding}=row.edition
+          assert.deepEqual(binding,{...v.edition,assessment:p.edits[0].assessment,original})
+          assert.equal(citation.sourceId,p.sourceId)
+          assert.deepEqual(stored.contributions.slice(0,-1),old.contributions)
+          assert.deepEqual(stored.record.spatial,old.record.spatial)
+          assert.deepEqual(stored.record.media.filter(m=>m.source.mapId!==v.mapId),old.record.media)
+          assert.deepEqual(row.mapViews,views.map(({assetId,hash,source})=>({assetId,hash,source})))
+          await new Promise(resolve=>setTimeout(resolve,store.constructor.WARM.quietMs+100))
+          await store.refreshExplorer()
+          for(const reader of [await store.explorer(['PUBLIC']),await store.explorer(['PUBLIC'],'live')]){
+            for(const page of [reader.item(id),reader.exportPage({within:id}).items.find(s=>s.id===id)]){
+              assert.equal(page.revision,revision+1)
+              assert.deepEqual(page.provenance.sources.find(s=>s.sourceId===p.sourceId),citation)
+              assert.deepEqual(page.media.map(m=>m.source),stored.record.media.map(m=>m.source))
+              assert(page.media.filter(m=>m.source.mapId===v.mapId).every(m=>m.attribution.includes(v.edition.purpose)))
+            }
+          }
+          assert.deepEqual((await run('publish-machine',preview.after,env)).actions,plan.actions)
+          assert.deepEqual(await snapshot(),after)
+          console.log('PASS signed edition, retained originals, both audiences, saved export and replay')
+          continue
         }
         if(v.documentPage){
           const old=before.find(s=>s.record.id===id)

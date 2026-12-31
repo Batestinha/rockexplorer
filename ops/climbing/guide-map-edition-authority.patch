@@ -1,0 +1,38 @@
+--- a/project.py
++++ b/project.py
+@@ -233,3 +233,8 @@
+     history[source]=query("SELECT coalesce(json_agg(g),'[]') FROM ("+sql.replace('$1',literal(source))+") g")
+-    if not map_inspect and {'replacePage','webMap'}.intersection(p['edits'][0]['value']):
++    if map_inspect or 'edition' in p['edits'][0]['value']:
++        import re
++        check(re.fullmatch('[0-9a-f]{64}',p['original']),'Use a PDF digest')
++        audit=Path('ops/guide-revision.mjs').read_text().split('export const mapEditionSQL=`',1)[1].split('`',1)[0]
++        history['mapEdition']=query("SELECT coalesce(json_agg(g),'[]') FROM ("+audit.replace('$1',literal(source)).replace('$2',"'"+p['original']+"'")+") g")
++    if not map_inspect and {'replacePage','webMap','edition'}.intersection(p['edits'][0]['value']):
+         target=literal(p['plan']['actions'][0]['recordId'])
+--- a/ops/project.mjs
++++ b/ops/project.mjs
+@@ -17,3 +17,3 @@
+   try{
+-    evidence=mapDocument(graph.get(id),revision,mapSourceId,guide,original,origins.get(mapSourceId))
++    evidence=mapDocument(graph.get(id),revision,mapSourceId,guide,original,origins.get(mapSourceId),origins.get('mapEdition'))
+   }catch(error){
+@@ -68,2 +68,5 @@
+         {replacedPage:p.edits[i].value.replacePage}:{}),
++      ...(p.plan.subject==='sourceMapSpread'&&p.edits[i].value.edition?
++        {edition:{...p.edits[i].value.edition,assessment:p.edits[i].assessment,original:p.original,
++          citation:next.record.sources.find(s=>s.sourceId===p.sourceId&&s.subjectId===a.recordId&&s.guide===p.guide)}}:{}),
+       ...(p.plan.subject==='sourceMapSpread'?{mapViews:next.record.media
+--- a/authorize.py
++++ b/authorize.py
+@@ -765,2 +765,10 @@
+             done[-1]['mapViews']=views
++            if 'edition' in e['value']:
++                edition=projected[rid]['edition']
++                citation=edition['citation']
++                check(edition==dict(e['value']['edition'],assessment=e['assessment'],original=packet['original'],citation=citation)
++                      and citation in after[rid]['sources'] and citation not in before[rid]['sources']
++                      and all(s in after[rid]['sources'] for s in before[rid]['sources'])
++                      and digest(after[rid])==projected[rid]['afterRecord'],'Edition reference or record changed after publication')
++                done[-1]['edition']=edition
+             if 'webMap' in e['value']:
