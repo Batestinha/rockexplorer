@@ -496,3 +496,21 @@
 .rx-map-select select:focus-visible + .rx-map-caption { outline:2px solid currentColor; outline-offset:2px }
 .rx-map-select .rx-map-caption::after { content:''; position:absolute; right:12px; top:calc(50% - 5px); width:7px; height:7px; border:solid currentColor; border-width:0 2px 2px 0; transform:rotate(45deg) }
 .rx-map-caption,.rx-caption + small,.rx-lightbox + small { display:block; white-space:normal; overflow-wrap:anywhere }
+
+/* Give the fitted artwork the remaining viewport, keeping the title and
+   controls outside the pan surface. Inline galleries keep their own limit. */
+.rx-media-dialog[data-ui=modal] { width:96vw; height:96dvh; max-height:96dvh }
+.rx-media-dialog [data-ui=modal-title] { overflow-wrap:anywhere; max-height:22dvh; overflow:auto }
+.rx-media-title { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 12px }
+.rx-media-title > span:not(:only-child) { font-size:var(--ui-text-body-small); font-weight:normal }
+.rx-media-dialog [data-ui=modal-body] { display:flex; flex-direction:column; padding:8px 0; gap:8px }
+.rx-media-dialog [data-ui=modal-body] > :not(.rx-lightbox) { flex:none; margin-inline:16px; overflow-wrap:anywhere }
+.rx-media-dialog .rx-lightbox { flex:1; min-height:24dvh; max-height:none; outline-offset:-3px }
+.rx-lightbox[data-zoom=false] { display:flex; align-items:center; container-type:size }
+.rx-lightbox[data-zoom=false] > .rx-frame { --rx-fit-height:100cqh }
+.rx-lightbox[data-zoom=false] > img { height:100%; max-height:none }
+@media (max-width:767px) {
+  .rx-media-dialog[data-ui=modal] { width:100vw; height:100dvh; max-height:100dvh; border-radius:0;
+    padding-block:env(safe-area-inset-top) env(safe-area-inset-bottom) }
+  .rx-media-dialog [data-ui=modal-footer] { padding-inline:8px; gap:4px }
+}

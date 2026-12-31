@@ -2,6 +2,7 @@ import {ObjectIcon} from '@topomare/rockexplorer/ObjectIcon'
 import {GuideOverlay} from './GuideOverlay'
 import {toneQuery} from './photo-tone'
 import { createContext, useContext, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { Button, DialogPanel, Segmented } from '@topomare/ui'
 import { ChevronLeft, ChevronRight, Expand, ImageOff, Pencil, ZoomIn, ZoomOut } from 'lucide-react'
 import type { Context } from '@rock/contract'
@@ -110,7 +111,7 @@ function useAlbum(item: Item, rows?: Item[], preview?: Context['originalPreview'
       }} />
     if (!box || !sheet) return img
     const ratio=sheet.width*box.width/(sheet.height*box.height)
-    return <span className="rx-frame" style={{aspectRatio:ratio,maxWidth:'min(100%,'+(60*ratio)+'dvh)'}}>{img}
+    return <span className="rx-frame" style={{aspectRatio:ratio,maxWidth:'min(100%, calc(var(--rx-fit-height, 60dvh) * '+ratio+'))'}}>{img}
       {layer && <GuideOverlay lines={layer} crop={box} size={image.size!} active={active}/>}
     </span>
   }
@@ -164,7 +165,7 @@ export function PlaceMaps({ctx,item}:{ctx:Context;item:Item}) {
   }
   return <div className="rx-actions">
     <Button icon={<Expand />} onClick={()=>select(0)}>{title}</Button>
-    {image && index!==undefined && <DialogPanel open unmountOnClose width="96vw" title={title+' · '+item.name}
+    {image && index!==undefined && <DialogPanel open unmountOnClose className="rx-media-dialog" width="100vw" title={title+' · '+item.name}
       closable={false} onDismiss={()=>select()} actions={<>
         <Button flat icon={zoom?<ZoomOut/>:<ZoomIn/>} aria-label={zoom?t('Fit','Ajustar'):t('Zoom','Ampliar')} onClick={()=>setZoom(!zoom)} />
         <Button onClick={()=>select()}>{t('Close','Fechar')}</Button>
@@ -195,10 +196,16 @@ type Route = {climbId:string; number?:string|number; color:string}
 // Legend summaries reuse descriptions outside the detail disclosure.
 export const ReferenceOnly=createContext(false)
 
-function LegendRow({ctx, image, item, route, note, lookup,highlighted,onFocusLine}: {
-  ctx: Context; image?: Slide; item: Item; route: Route; note?: Note | undefined; lookup: boolean; highlighted?:boolean; onFocusLine?:(id?:string)=>void
+// The mounted inline row owns resolution of the exact mark and climb. Only
+// mirror its text in this figure's dialog. Never duplicate controls or fetch
+// a second legend, and drop the selection if that row leaves the current view.
+const FigureSelection=createContext<{active:string;focus:(id?:string)=>void;title:HTMLSpanElement|null}|null>(null)
+
+function LegendRow({ctx, image, item, route, note, lookup,highlighted}: {
+  ctx: Context; image?: Slide; item: Item; route: Route; note?: Note | undefined; lookup: boolean; highlighted?:boolean
 }) {
   const { t, navigate } = ctx
+  const selection=useContext(FigureSelection)
   const referenceOnly=useContext(ReferenceOnly)
   const id = route.climbId
   // A large cliff can have more climbs than the first page. Only request
@@ -216,13 +223,17 @@ function LegendRow({ctx, image, item, route, note, lookup,highlighted,onFocusLin
   const inline=item.kind==='BOULDER' && (!record?.kind||record.kind==='PROBLEM') && ctx.renderProblem
   const entry=record && 'kind' in record ? record as Entry : undefined
   return <li className="rx-legend-row">
+    {selection?.title && selection.active===id && createPortal(<>
+      <strong>{number!=null && number+' · '}{name}{entry&&marked(entry,'name')&&<Mark t={t}/>}</strong>
+      {difficulty && <strong className="rx-grade">{difficulty}{entry&&marked(entry,'grade')&&<Mark t={t}/>}</strong>}
+    </>,selection.title)}
     <button className="rx-row" type="button" aria-current={id === item.id || undefined}
       aria-expanded={inline?expanded:undefined}
       onClick={event => {
         if(!inline){if(id!==item.id)navigate('explore',{selected:id});return}
         if(expanded && event.currentTarget.parentElement?.querySelector('[data-unsaved=true]') &&
            !window.confirm(t('Discard unsaved changes?', 'Descartar alterações por guardar?')))return
-        onFocusLine?.(expanded?undefined:id)
+        selection?.focus(expanded?undefined:id)
         expand(!expanded)
       }}>
       {number!=null && <strong className="rx-num" style={image?.layer && (highlighted||id===item.id) ? {background:'#fff46b',borderColor:'#161819',color:'#141414'} : {borderColor:route.color}}>{number}</strong>}
@@ -354,6 +365,7 @@ function Photo({ctx,item,rows,guide,album,current,index,stack,setPosition,siblin
     ? splitPhoto(item,replacement,sheet).find(m=>sameNumbering(m,current)) ?? current
     : replacement ?? current
   const [focused,setFocused]=useState<string>()
+  const [title,setTitle]=useState<HTMLSpanElement|null>(null)
   const key=JSON.stringify([item.id,selected.sha256,selected.background?.sha256,selected.crop])
   const [ink,setInk]=useState<{key:string;sha:string}>()
   const variant=selected.originals?.find(v=>v.photo.sha256===(ink?.key===key?ink.sha:selected.originalPhoto?.sha256))
@@ -388,8 +400,6 @@ function Photo({ctx,item,rows,guide,album,current,index,stack,setPosition,siblin
     !original||!variant||variant.climbIds.includes(r.climbId)).sort((a,b) =>
     image.reviewed ? 0 : image.layer ? lineLabel(a.climbId)!.localeCompare(lineLabel(b.climbId)!,undefined,{numeric:true}) : a.number-b.number)
   const active=focused??item.id
-  const currentLine=legend?.find(l=>l.climbId===active)
-  const currentName=notes.get(active)?.name??image.presentation?.routes.find(l=>l.problemId===active)?.name
   const printed=printedPhoto(image)
   const kind = image.documentaryPhoto ? t('Documentary photo','Fotografia documental') : image.frame || image.beforeCleanup ? t('Guide reference','Referência do guia') : original ? originalLabel : image.id==='guide-plate:'+image.sha256 ? t('Marked illustration','Ilustração marcada') : printed ? t('Guide photo','Foto do guia') : label(t, image.kind)
   const references=guideKey(item,image,rows)
@@ -419,22 +429,25 @@ function Photo({ctx,item,rows,guide,album,current,index,stack,setPosition,siblin
       </div>
       {(picture.attribution||image.attribution) && <small>{mapAttribution(image,picture.attribution||image.attribution)}</small>}
       {!large && mapLinks}
+      <FigureSelection.Provider value={{active,focus:setFocused,title:large && image.kind!=='SOURCE_MAP' && !image.documentaryPhoto ? title : null}}>
       {bound.length>0 && <ol className="rx-group">{bound.map(id=><LegendRow key={id} ctx={ctx} item={item}
         image={image} route={{climbId:id,color:'currentColor'}} note={notes.get(id)} lookup={!siblings.loading && !siblings.failed}/>)}</ol>}
       {printed && <PrintedLegend ctx={ctx} item={item} image={image} />}
       {legend && <ol className="rx-group">{legend.map(route =>
-        <LegendRow key={route.climbId} ctx={ctx} item={item} image={image} route={route} highlighted={route.climbId===active} onFocusLine={setFocused}
+        <LegendRow key={route.climbId} ctx={ctx} item={item} image={image} route={route} highlighted={route.climbId===active}
           note={notes.get(route.climbId)} lookup={!siblings.loading && !siblings.failed} />
       )}</ol>}
+      </FigureSelection.Provider>
     </figcaption>
-    {large && ctx.page === 'explore' && <DialogPanel open unmountOnClose width="96vw" title={currentLine && currentName ? [lineLabel(active)??currentLine.number,currentName].join(' · ') : kind} closable={false}
+    {large && ctx.page === 'explore' && <DialogPanel open unmountOnClose className="rx-media-dialog" width="100vw" title={
+      <span className="rx-media-title" ref={setTitle} aria-live="polite" aria-atomic="true"><span>{kind}</span></span>} closable={false}
       onDismiss={() => setLarge(false)} actions={<>
         {pager}
         <Button flat icon={zoom ? <ZoomOut /> : <ZoomIn />} aria-label={zoom ? t('Fit','Ajustar') : t('Zoom','Ampliar')}
           onClick={() => setZoom(value => !value)} />
         <Button onClick={() => setLarge(false)}>{t('Close','Fechar')}</Button>
       </>}>
-      {versions}{adjustment}
+      {(versions||adjustment) && <div className="rx-caption">{versions}{adjustment}</div>}
       <div className="rx-lightbox" data-zoom={zoom} tabIndex={0}>{photo}</div>
       {mapLinks}
       {(picture.attribution||image.attribution) && <small>{picture.attribution||image.attribution}</small>}
