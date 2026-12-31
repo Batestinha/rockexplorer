@@ -52,9 +52,14 @@ def oversight(root,memo,job):
     if memo.get('supervisor') or n>=REVIEW_TURNS or memo.get('consult') or job['attempts']>=2:
         return True
     mark=fingerprint(memo.get('plan'))
-    if mark and n>=3:
+    # An inspection carries the current drawing unchanged. It is not a
+    # proposal to return to that drawing. The overall turn budget still
+    # handles repeated inspection requests, including malformed ones.
+    if mark and n>=2 and 'inspect' not in memo:
         for i in range(1,n):
             old=decision(root,i)
+            if old.get('answer',{}).get('decision')=='inspect':
+                continue
             if mark==fingerprint(old.get('proposal') or old.get('answer')):
                 return True
     return False
@@ -86,7 +91,7 @@ A marginal difference unsupported by the image is not a reason to oscillate. Nev
 On your last turn approve only a faithful current preview or preserve progress and defer."""
     return role+"""
 You can use these tools through your JSON response. No shell, external services or publication tools.
-* {"decision":"inspect","reason":"...","views":[{"box":[left,top,width,height],"zoom":3,"rotate":0,"pixels":[[x,y]]}]} requests up to three original crops. Use native coordinates, clockwise 0/90/180/270 and zoom up to 16. Optional pixels return exact original RGB. Add histogram:true inside a view to obtain the 16-bin RGB channel counts for that native rectangle. Large images are overviews. Use native crops to check detail.
+* {"decision":"inspect","reason":"...","views":[{"box":[left,top,width,height],"zoom":3,"rotate":0,"pixels":[[x,y]]}]} requests up to three native regions. Set "source":"both" inside a view to compare matching original and clean crops, or "source":"clean" for the current cleanup alone. Default is original. Clean crops require a visible current drawing. Use native coordinates, clockwise 0/90/180/270 and zoom up to 16. Optional pixels return exact original RGB. Add histogram:true inside a view to obtain the 16-bin RGB channel counts for that native rectangle. Large images are overviews. Use native crops to check detail.
 * In inspect, optional historyFrom (one-based) retrieves four saved decisions, revisions lists up to two round numbers to render, related lists up to two authorized comparison indices (one-based). Choose decoder auto, opencv or pillow. Inspect can combine these. Every original decision remains accessible. Use small requests.
 * {"decision":"restore","round":2,"reason":"..."} reopens the exact saved proposal for another visual check. Approval always applies only to the current four images, never a comparison or a new drawing.
 * {"decision":"partial","lines":[...],"erase":[...],"reason":"...","next":"..."} preserves the exact subset you can support, keyed by climbId. Do not invent missing lines or erase unsupported markings. An incomplete shared image cannot replace the original. Specify needed views or evidence. Defer also accepts next.

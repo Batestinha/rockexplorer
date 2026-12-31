@@ -210,3 +210,39 @@ class Cases(unittest.TestCase):
             w.tick(self.db)
         self.assertEqual(self.job()['stage'],'needs-evidence')
         self.assertNotIn('apply',self.actions)
+
+    def test_distinct_inspections_of_one_drawing_do_not_signal_oscillation(self):
+        w.tick(self.db)
+        def invoke(role,**data):
+            if 'inspect' in data:
+                import base64
+                self.assertEqual(w.sha(base64.b64decode(data['image'])),data['photo'])
+                return dict(view=data['image'],rgb=[])
+            return self.invoke(role,**data)
+        with patch.object(w,'invoke',side_effect=invoke):
+            for x in range(3):
+                self.answer=dict(decision='inspect',views=[dict(source='both',box=[x,0,9,6])],
+                                 reason=f'check region {x}')
+                w.tick(self.db)
+        root=self.state/self.job()['key']
+        entry=casebook.decision(root,4)
+        self.assertEqual(entry['role'],'reviewer')
+        self.assertEqual(entry['context']['inspectionRequest'],'check region 1')
+        self.assertEqual(entry['context']['extraImages'],[[5,'original crop'],[6,'clean crop']])
+        self.assertEqual([r['source'] for r in entry['context']['toolResults']],['original','clean'])
+
+    def test_new_tool_can_reopen_exhausted_drawing_once(self):
+        w.tick(self.db)
+        root=self.state/self.job()['key']
+        w.write(root/'review.json',dict(round=1,plan=self.answer,supervisor=4,issue='need cleanup detail'))
+        w.write(root/'clean.jpg',b'a')
+        w.advance(self.db,self.job()['key'],'needs-evidence','look closer')
+        self.db.execute('pragma user_version=7')
+        self.answer=dict(decision='defer',reason='need original unmarked face')
+        w.tick(self.db)
+        entry=casebook.decision(root,2)
+        self.assertEqual(entry['role'],'supervisor')
+        self.assertIn('Matched original',entry['context']['newEvidence'])
+        w.tick(self.db)
+        self.assertEqual(self.job()['stage'],'needs-evidence')
+        self.assertEqual(self.actions.count('vision'),2)

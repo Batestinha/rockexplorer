@@ -291,6 +291,15 @@ def scan(db,stalled=()):
                        and reason like 'artwork:%'""")
             db.execute("update job set due=0 where live=1 and stage='waiting-owner' and attempts>=3")
             db.execute('pragma user_version=7')
+    if version<8:
+        # Offer paired native crops once to earlier visual deferrals.
+        # This does not reopen a panel comparison or any publication.
+        with db:
+            for key, in db.execute("select key from job where live=1 and stage='needs-evidence'").fetchall():
+                root=STATE/key
+                if (root/'clean.jpg').exists() and (root/'review.json').exists() and not (root/'approved.json').exists():
+                    db.execute("update job set stage='reinspect',due=0 where key=?",(key,))
+            db.execute('pragma user_version=8')
     # Reconsider retained partial copies as soon as the worker understands
     # their bindings, without re-reading or editing any records.
     for row in db.execute("select source from job where live=1 and stage='binding-review'").fetchall():
@@ -474,8 +483,9 @@ def review(db,job,source,root):
     n=memo.get('round',0)
     plan=memo.get('plan') or deferred_plan(root,memo)
     issue=memo.get('issue')
-    supervisor=casebook.oversight(root,memo,job) or job['stage']=='deferred'
-    used=memo.get('supervisor',0)
+    supervisor=casebook.oversight(root,memo,job) or job['stage'] in ('deferred','reinspect')
+    paired=job['stage']=='reinspect' and not memo.get('pairedTools')
+    used=0 if paired else memo.get('supervisor',0)
     if used>=casebook.SUPERVISOR_TURNS:
         # A previous process may have stopped between the checkpoint and SQLite.
         advance(db,key,'partial' if (root/f'partial-{n}.json').exists() else 'needs-evidence',
@@ -511,6 +521,11 @@ def review(db,job,source,root):
     size=[info['width'],info['height']]
     images=[info.get('overview') or source_args['image']]
     context=dict(relatedCount=len(related),extraImages=[],toolResults=[],decoder=decoder)
+    if paired:
+        context['newEvidence']='Matched original and clean native crops are now available. If still insufficient, defer with specifics.'
+        context['previousNeed']=memo.get('next')
+    if 'inspect' in memo:
+        context['inspectionRequest']=casebook.decision(root,n).get('answer',{}).get('reason')
     if not n:
         context['previousBindingWork']=casebook.previous_work(db,STATE,source)
     if memo.get('consult'):
@@ -544,9 +559,20 @@ def review(db,job,source,root):
         if 'historyFrom' in request:
             context['history']=casebook.pages(root,n,request['historyFrom'])
         for view in request.get('views',[])[:3]:
-            detail=invoke('artwork',inspect=view,decoder=decoder,**source_args)
-            extra('original crop',detail.pop('view'))
-            context['toolResults'].append(detail)
+            target=view.get('source','original')
+            if target not in ('original','clean','both'):
+                raise ValueError('choose original, clean or both for a native crop')
+            if target in ('original','both'):
+                detail=invoke('artwork',inspect=view,decoder=decoder,**source_args)
+                extra('original crop',detail.pop('view'))
+                context['toolResults'].append(dict(detail,source='original'))
+            if target in ('clean','both'):
+                if not art:
+                    raise ValueError('a clean crop requires a rendered proposal')
+                detail=invoke('artwork',inspect=view,decoder=decoder,photo=renders['clean'],
+                              image=base64.b64encode((root/'clean.jpg').read_bytes()).decode())
+                extra('clean crop',detail.pop('view'))
+                context['toolResults'].append(dict(detail,source='clean'))
         for i in request.get('related',[])[:2]:
             if type(i) is not int or not 1<=i<=len(related):
                 raise ValueError('unavailable related photo')
@@ -603,7 +629,7 @@ def review(db,job,source,root):
         raise ValueError('missing review evidence')
     decision=answer['decision']
     turns=used+int(supervisor)
-    save=dict(round=roundno,plan=plan,supervisor=turns)
+    save=dict(round=roundno,plan=plan,supervisor=turns,pairedTools=True)
     if decision=='approve' and art:
         ticket=edition(source,display,art,answer,renders)
         entry['proposal']=plan
@@ -850,7 +876,7 @@ def publish(db,job,source,root):
         advance(db,record['key'],'verified')
 
 
-VISUAL=('pending','review','approved','deferred','waiting-owner','recovery')
+VISUAL=('pending','review','approved','deferred','waiting-owner','recovery','reinspect')
 PUBLICATION=('committed','ready')
 
 
