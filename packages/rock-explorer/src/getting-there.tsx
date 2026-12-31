@@ -220,11 +220,13 @@ export function Restrictions({ ctx, item, scope }: Scoped) {
     }
     return !place||!rules(place).some(rule=>rule.text===n.text)
   })
+  // The guide identifies the catalogue record. It may predate the notice.
+  const catalogue=(name:string)=>t('Catalogue reference','Referência do catálogo')+' · '+name
   const render=({rule,owners}:Row,i:number)=><p key={'rule'+i} style={{overflowWrap:'anywhere'}}>
     <strong>{owners.map((o,j)=><span key={j}>{j>0&&' / '}{label(t,o.kind)} · {o.name}
-      {owners.length>1&&o.guide&&' · '+o.guide}{o.unverified&&<Mark t={t}/>}</span>)} · {ruleLabel(t,rule)}</strong><br/>
+      {owners.length>1&&o.guide&&' · '+catalogue(o.guide)}{o.unverified&&<Mark t={t}/>}</span>)} · {ruleLabel(t,rule)}</strong><br/>
     {rule.text}{rule.reason && rule.reason!==rule.text && ' · '+rule.reason}
-    {owners.length===1&&owners[0]?.guide&&<><br/><small>{owners[0].guide}</small></>}</p>
+    {owners.length===1&&owners[0]?.guide&&<><br/><small>{catalogue(owners[0].guide)}</small></>}</p>
   return <>
     {!scope.complete&&<div className="rx-scope-status" role="status">
       {scope.loading?t('Checking access notices…','A verificar avisos de acesso…'):
