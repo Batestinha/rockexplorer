@@ -499,6 +499,20 @@
 .rx-map-select select:focus-visible + .rx-map-caption { outline:2px solid currentColor; outline-offset:2px }
 .rx-map-select .rx-map-caption::after { content:''; position:absolute; right:12px; top:calc(50% - 5px); width:7px; height:7px; border:solid currentColor; border-width:0 2px 2px 0; transform:rotate(45deg) }
 .rx-map-caption,.rx-caption + small,.rx-lightbox + small { display:block; white-space:normal; overflow-wrap:anywhere }
+/* Wrap every choice before selection where the browser supports styling
+   the open picker. Keep the platform select and keyboard controls elsewhere. */
+@supports (appearance:base-select) and selector(select::picker(select)) {
+  .rx-map-select select,.rx-map-select select::picker(select) { appearance:base-select }
+  .rx-map-select select::picker(select) {
+    box-sizing:border-box; width:anchor-size(width); max-width:calc(100vw - 16px);
+    max-height:50dvh; overflow:auto; overscroll-behavior:contain;
+    color:inherit; background:var(--ui-popover-bg); border:1px solid var(--ui-divider); border-radius:8px
+  }
+  .rx-map-select option {
+    white-space:normal; overflow-wrap:anywhere;
+    box-sizing:border-box; padding:10px 8px; min-height:44px; cursor:pointer
+  }
+}
 
 /* Give the fitted artwork the remaining viewport, keeping the title and
    controls outside the pan surface. Inline galleries keep their own limit. */
