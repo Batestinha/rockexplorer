@@ -7,8 +7,8 @@ type Options = {parent?: string | null | undefined; within?: string | null | und
  * of the requested branch go over the wire. Missing ancestors in a saved pack are skipped. */
 export function treeLevel<T extends TreeItem>(items: readonly T[], lookup: (id:string) => T | undefined, options: Options) {
   const children = new Map<string,{row:T; count:number; expandable:boolean}>()
-  // A matching route and its pitches count once. An independently matching pitch
-  // still leads to its route, even when the route itself missed the filter.
+  // Filtered trees can match pitches independently. Keep the existing rollup
+  // for paths that actually contain a matching route.
   const routes = new Set(items.filter(row => row.kind === 'ROUTE').map(row => row.id))
   let matches = 0, unplaced = 0
   const parent = options.parent ?? null
@@ -18,9 +18,8 @@ export function treeLevel<T extends TreeItem>(items: readonly T[], lookup: (id:s
     if (parent && row.parentId !== parent && !row.path?.some(n => n.id === parent)) continue
     const included = row.kind === 'PITCH' && options.kind !== 'PITCH' &&
       row.path?.some(n => n.kind === 'ROUTE' && routes.has(n.id) && n.id !== parent)
-    const count = (options.filtered || climb) && !included
     if (placeNotKnown(row)) {
-      if (climb && count) unplaced++
+      if (climb && !included) unplaced++
       continue
     }
     const path = (row.path ?? []).filter(n => n.id !== row.id && !isMachinePlace(n))
@@ -41,6 +40,11 @@ export function treeLevel<T extends TreeItem>(items: readonly T[], lookup: (id:s
     if (!child) continue
     const branch = children.get(child.id) ?? {row:child,count:0,expandable:false}
     if (index + 1 < visible.length) branch.expandable = true
+    // Ordinary place totals count problems and routes. Native pitches can
+    // share the cliff's path with their route or outlive it in a partial pack.
+    // Keep every visible row even when it adds nothing to the climb total.
+    const count = options.filtered ? !included :
+      row.kind === 'PROBLEM' || row.kind === 'ROUTE' || (row.kind === 'PITCH' && options.kind === 'PITCH')
     if (count) { branch.count++; matches++ }
     children.set(child.id,branch)
   }
