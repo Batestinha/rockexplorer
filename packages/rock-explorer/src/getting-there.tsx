@@ -10,7 +10,7 @@ import { shownPreferred } from '@topomare/rockexplorer/climbing/access-presentat
 import { accessSections, approachMode, type ApproachMode, credibleSeconds, orderWalks, readableLegs, shownMetres, type AccessRecord, type AccessSection, type Leg, type Place, type Walk } from './access'
 import { useRead, ancestors, label, marked, type Item, type Observation, type Translate } from './records'
 import { Mark, Name, Row } from './entries'
-import { currentAccess, fragment, linkedParking, parkingWalks } from './access'
+import { accessDates, currentAccess, fragment, linkedParking, parkingWalks } from './access'
 
 function gapLabel(t: Translate, start: boolean, end: boolean) {
   if (start && end) return t('Gaps at both ends','Faltam os troços inicial e final')
@@ -226,8 +226,7 @@ function ruleLabel(t:Translate,r:Observation){
     r.mandatory===true?t('Mandatory','Obrigatório'):r.mandatory===false?t('Advisory','Recomendação'):null,
     r.capacity && r.capacity.maximum+' '+units[r.capacity.unit],
     r.recurrence && t('Every year (MM-DD)','Todos os anos (MM-DD)')+' '+r.recurrence.start+' – '+r.recurrence.end,
-    r.validFrom && t('From','Desde')+' '+r.validFrom,r.validUntil && t('Until','Até')+' '+r.validUntil,
-    r.sourceDate || r.observedAt?.slice(0,10)].filter(Boolean).join(' · ')
+    accessDates(t,r)].filter(Boolean).join(' · ')
 }
 
 type LegacyNotice = NonNullable<Item['details']['accessNotices']>[number]

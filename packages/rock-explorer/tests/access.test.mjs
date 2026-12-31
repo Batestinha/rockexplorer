@@ -1,6 +1,6 @@
 const { test } = process.env.VITEST ? await import('vitest') : await import('node:test')
 import assert from 'node:assert/strict'
-import {credibleSeconds, accessSections, orderWalks, readableLegs, shownMetres } from '../src/access.ts'
+import {accessDates, credibleSeconds, accessSections, orderWalks, readableLegs, shownMetres } from '../src/access.ts'
 
 const parking = (id, sectorIds, name = id) => ({ id, kind: 'PARKING', name, sectorIds })
 const walk = (id, sectorId, parkingId, extra = {}) => ({ id, kind: 'APPROACH', name: id, sectorId, parkingId, ...extra })
@@ -92,4 +92,15 @@ test('one parking can have a traced route, an incomplete path and a written alte
     mode:approachMode(r,{legs:[{instruction:'FOLLOW',metres:250}]},linkedParking(r,records)),preferred:false,seconds:null,metres:null
   }))
   assert.deepEqual(sections[0].parkings[0].walks.map(w=>w.mode),['mapped','partial','written'])
+})
+
+test('source and observation dates cannot look like the end of a restriction', () => {
+  const en = a => a, pt = (_, b) => b
+  const rule = { validFrom: '2025-03-10', sourceDate: '2025-03-08', observedAt: '2025-03-09T14:30:00Z' }
+  assert.equal(accessDates(en, rule), 'From 2025-03-10 · Source date 2025-03-08')
+  assert.equal(accessDates(pt, { ...rule, validUntil: '2025-03-14' }),
+    'Desde 2025-03-10 · Até 2025-03-14 · Data da fonte 2025-03-08')
+  assert.equal(accessDates(en, { observedAt: rule.observedAt }), 'Observed on 2025-03-09')
+  assert.equal(accessDates(pt, { observedAt: rule.observedAt }), 'Observado em 2025-03-09')
+  assert.equal(accessDates(en, {}), '')
 })

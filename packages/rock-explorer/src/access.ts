@@ -1,4 +1,14 @@
-import type { Entry, Observation } from './records'
+import type { Entry, Observation, Translate } from './records'
+
+// A citation or observation timestamp does not end a restriction.
+export function accessDates(t: Translate, rule: Pick<Observation,'sourceDate'|'observedAt'|'validFrom'|'validUntil'>) {
+  return [
+    rule.validFrom && t('From','Desde')+' '+rule.validFrom,
+    rule.validUntil && t('Until','Até')+' '+rule.validUntil,
+    rule.sourceDate ? t('Source date','Data da fonte')+' '+rule.sourceDate :
+      rule.observedAt && t('Observed on','Observado em')+' '+rule.observedAt.slice(0,10)
+  ].filter(Boolean).join(' · ')
+}
 
 /** A parking or approach as its owner sends it in a record's access list. */
 export interface AccessRecord extends Entry {
