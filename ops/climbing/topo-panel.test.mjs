@@ -292,3 +292,32 @@ test('inspection stays read-only and respects exact scope, drafts, holds and bef
     assert.throws(f.inspect)
   }
 })
+
+test('signed exposure does not promote an unattested native image to a camera upload',()=>{
+  const {graph,value,frame,project}=direct()
+  const records=new Map([...graph,...project()].map(([id,s])=>[id,s.record]))
+  const layer=(id,d=value)=>{
+    const r=records.get(id),visible=media.mediaForRecord(r,records)
+    assert(!visible.some(m=>m.id==='legacy'))
+    return media.guideLayers(r,visible,records,[d])[0]
+  }
+  for(const id of ['h','a','b']){
+    assert.deepEqual(layer(id).frames[0].lines,frame.lines)
+    assert.equal(layer(id).selection.sheetId,'legacy')
+    assert.equal(layer(id).selection.basis,value.direct.basis)
+    assert.equal(layer(id,{...value,direct:undefined}),undefined)
+  }
+  const b=records.get('b')
+  b.revision+=2
+  assert.equal(layer('h'),undefined)
+  const continued=[{id:'b',pinned:b.revision-2,head:b.revision}]
+  assert.deepEqual(layer('a',{...value,continued}).selection.members.find(m=>m.id==='b'),continued[0])
+  b.printedLabel='changed'
+  assert.equal(layer('h',{...value,continued}),undefined)
+  b.printedLabel='6'
+  b.revision++
+  assert.equal(layer('h',{...value,continued}),undefined)
+  b.revision-=3
+  records.get('h').media[0].status='ARCHIVED'
+  assert.equal(layer('h'),undefined)
+})

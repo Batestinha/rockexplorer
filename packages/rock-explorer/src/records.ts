@@ -71,7 +71,7 @@ type Facts = {
   openingBounds?: [Point, Point]
   uploadedPhotos?: Array<{id:string;sha256:string}>
   originalPhotoTopos?: Array<{documentId:string;photoId:string;revisionId:string;photoSha256:string;imageSha256:string}>
-  guideLayers?: Array<{direct?:boolean;imageSha256:string;revisionId:string;photoSha256:string;lines:GuideLine[];frames?:Array<{clean:string;original:string;size:Point;lines:GuideLine[]}>;reviewed?:{box:number[];imageSize:number[];legacy:string;order:string[];placements?:Record<string,GuidePlacement>}[];cropSources?:Record<string,string>}>
+  guideLayers?: Array<{direct?:boolean;selection?:{holderId:string;sheetId:string;basis:string;members:Array<{id:string;pinned:number;head:number}>;ordered?:boolean};imageSha256:string;revisionId:string;photoSha256:string;lines:GuideLine[];frames?:Array<{clean:string;original:string;size:Point;lines:GuideLine[]}>;reviewed?:{box:number[];imageSize:number[];legacy:string;order:string[];placements?:Record<string,GuidePlacement>}[];cropSources?:Record<string,string>}>
   ownerTraces?: Array<{contract:'rockexplorer.trace.v2';version:string;origin:string;original:string;clean:string;size:Point;memberIds?:string[];lines:GuideLine[];equivalents?:Array<{photo:string;asset:string;background:string;render:string;revision:string}|{photo:string;asset:string;origin:string}>}>
   guidePanels?: Array<{imageSha256:string;box:number[];imageSize:number[];links:{id:string;number:number}[];duplicates?:string[]}>
   disciplineMix?: unknown

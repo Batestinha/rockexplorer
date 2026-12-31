@@ -478,7 +478,45 @@ function standardPhotos(item: Item, failed: Set<string>): Slide[] {
       }
     }
   }
-  return distinctPanels(resolved.filter(m=>!replaced.has(m)))
+  return selectedExposures(item,distinctPanels(resolved.filter(m=>!replaced.has(m))),failed)
+}
+
+// A signed direct pair stands on its own. The old drawing may be ineligible
+// for public display. Never synthesize a publication, camera receipt or
+// cleanup for that drawing. Older snapshots still use the bound sheet path.
+function selectedExposures(item:Item,slides:Slide[],failed:Set<string>) {
+  const selected:Slide[]=[],later:Slide[]=[]
+  const framePhoto=(sha:string)=>item.media.find(m=>m.id==='guide-frame:'+sha&&hash(sha)&&m.sha256===sha&&
+    m.kind==='PHOTO'&&m.provider==='CATALOG'&&m.status==='READY'&&!failed.has(sha)&&
+    !m.documentaryPhoto&&!m.preparation&&!m.publication&&!m.imageView)
+  for(const layer of item.details.guideLayers??[]){
+    const ref=layer.selection
+    if(!layer.direct||!ref||!hash(ref.basis)||!hash(layer.imageSha256)||!hash(layer.photoSha256)||
+      !ref.sheetId||!layer.revisionId||layer.frames?.length!==1)continue
+    const frame=layer.frames[0],ids=new Set(ref.members.map(m=>m.id))
+    const holder=item.kind==='BOULDER'||item.kind==='CLIFF'
+    if(holder?item.id!==ref.holderId:ref.holderId!==item.parentId||!ids.has(item.id))continue
+    if(!ids.size||ref.members.length!==ids.size||ids.size!==frame.lines.length||ids.size!==layer.lines.length||
+      !ref.members.every(({id,pinned,head},i)=>Number.isSafeInteger(pinned)&&Number.isSafeInteger(head)&&head>=pinned&&
+        id===frame.lines[i].climbId&&layer.lines.some(l=>l.climbId===id&&l.label===frame.lines[i].label))||
+      frame.lines.some(l=>l.originalSha256)||frame.clean===frame.original||
+      !frame.size.every(n=>Number.isSafeInteger(n)&&n>0))continue
+    const crop={x:0,y:0,width:1,height:1}
+    const background=framePhoto(frame.clean),originalPhoto=framePhoto(frame.original)
+    if(!background||!originalPhoto||!linesFor(frame.lines,layer.lines,crop))continue
+    const bound=slides.find(m=>m.id===ref.sheetId&&m.sha256===layer.imageSha256&&m.revisionId===layer.revisionId&&
+      m.background?.sha256===frame.clean&&m.originalPhoto?.sha256===frame.original)
+    if(bound){
+      if(!ref.ordered)selected.push(bound)
+      continue
+    }
+    if(item.media.some(m=>m.id===ref.sheetId))continue
+    const slide:Slide={...originalPhoto,kind:'TOPO',revisionId:layer.revisionId,originalPhoto,background,
+      layer:frame.lines,reviewed:true,size:frame.size,crop}
+    if(ref.ordered)later.push(slide)
+    else selected.push(slide)
+  }
+  return [...selected,...slides.filter(m=>!selected.includes(m)),...later]
 }
 
 // Scanned photo tables have broad, light gutters and repeated textured cells.
@@ -799,7 +837,7 @@ function guideViews(item:Item,slides:Slide[],failed:Set<string>) {
   return views.filter(m=>m.id==='guide-plate:'+m.sha256||m.kind!=='PHOTO'||m.documentaryPhoto||!hidden.has(m.sha256!))
 }
 
-function linesFor(lines:GuideLine[],routes:NonNullable<Media['publication']>['routes'],crop:Panel){
+function linesFor(lines:GuideLine[],routes:{climbId:string}[],crop:Panel){
   const found=lines.filter(l=>routes.some(r=>r.climbId===l.climbId))
   if(found.length!==routes.length||new Set(found.map(l=>l.climbId)).size!==routes.length||
     new Set(found.map(l=>l.label)).size!==routes.length)return

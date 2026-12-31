@@ -547,7 +547,7 @@ export class ClimbingStore{
         return new Map<string,string>();
       }):new Map<string,string>();
       const revision=canonicalHash({sequence,originalPhotos:[...originals],visibilities:[...visibilities].sort(),includeArchived,
-        panels:'signed-gallery-v5',projection:'source-attribution-v1',access:'getting-there-v1',browse:'owner-geometry-v2',names:recordViewNameProjection()});
+        panels:'signed-gallery-v6',projection:'source-attribution-v1',access:'getting-there-v1',browse:'owner-geometry-v2',names:recordViewNameProjection()});
       // The service's immutable AMEND and its matching owner change are the
       // receipt. Never promote provider or client-supplied presentation JSON.
       const holders=projected.filter(r=>['BOULDER','CLIFF'].includes(r.kind)&&
@@ -559,7 +559,9 @@ export class ClimbingStore{
           (SELECT record_id,revision,mutation_id,decision_id,actor,operation FROM climbing.changes
            WHERE record_id=ids.id ORDER BY revision DESC LIMIT 128) changes
         ) SELECT DISTINCT ON(c.record_id,m.request#>>'{p,edits,0,field}',coalesce(m.request#>>'{p,edits,0,value,legacyId}',m.request#>>'{p,edits,0,value,sheetId}'))
-          c.record_id,m.request#>'{p,edits,0,value}' decision
+          c.record_id,c.revision,m.request#>'{p,edits,0,value}' decision,
+          EXISTS(SELECT 1 FROM climbing.records r WHERE r.id=c.record_id AND
+            jsonb_array_length(coalesce(r.state#>'{corrections,presentation,mediaOrder}','[]'::jsonb))>0) ordered
           FROM recent c CROSS JOIN LATERAL (
             SELECT request,request_sha256 FROM climbing.mutations
             WHERE actor=c.actor AND mutation_id=c.mutation_id LIMIT 1
@@ -572,7 +574,48 @@ export class ClimbingStore{
           AND (m.request#>>'{p,plan,subject}',m.request#>>'{p,edits,0,field}') IN
             (('topoRevision','topoPanel'),('geography','guideGallery'))
           ORDER BY c.record_id,m.request#>>'{p,edits,0,field}',coalesce(m.request#>>'{p,edits,0,value,legacyId}',m.request#>>'{p,edits,0,value,sheetId}'),c.revision DESC`,[holders]);
-        for(const row of decisions.rows)panels.set(row.record_id,[...panels.get(row.record_id)??[],row.decision]);
+        // A later descriptive amendment need not retire an approved exposure.
+        // Prove the entire interval, including corrections and source state.
+        // Missing history, a different actor or any other edit fails closed.
+        const heads=new Map(projected.map(r=>[r.id,r.revision]));
+        const pins=decisions.rows.flatMap(({decision:d})=>d?.direct&&Array.isArray(d.frames?.[0]?.lines)?
+          d.frames[0].lines.flatMap(({climbId:id,revision:pinned}:{climbId:string;revision:number})=>{
+            const head=heads.get(id);
+            return head&&Number.isSafeInteger(pinned)&&head>pinned&&head-pinned<=32?[{id,pinned,head}]:[];
+          }):[]);
+        const continued=pins.length?(await client.query(`WITH pins AS (
+          SELECT DISTINCT * FROM jsonb_to_recordset($1::jsonb) AS p(id text,pinned int,head int)
+        )
+        SELECT p.id,p.pinned,p.head FROM pins p
+        JOIN climbing.changes c ON c.record_id=p.id AND c.revision>p.pinned AND c.revision<=p.head
+        JOIN climbing.changes prev ON prev.record_id=p.id AND prev.revision=c.revision-1
+        JOIN climbing.mutations m ON (m.actor,m.mutation_id)=(c.actor,c.mutation_id)
+        WHERE c.actor='service:rockingest' AND c.operation='EDIT'
+          AND m.request#>>'{grant,id}'=c.decision_id AND m.request#>>'{grant,manifest}'=m.request_sha256
+          AND m.request#>>'{grant,operation}'='AMEND' AND m.request#>>'{grant,kind}'='SERVICE'
+          AND m.request#>>'{p,contract}'='rockingest.guide-revision.v1'
+          AND m.request#>>'{p,plan,actions,0,recordId}'=p.id
+          AND (m.request#>>'{p,plan,subject}',m.request#>>'{p,edits,0,field}') IN
+            (('climbing','description'),('placeAccess','locationHint'))
+          AND NOT c.state ?| ARRAY['reviewHold','pendingUpdate','pendingCompletion','pendingCorrections']
+          AND CASE WHEN m.request#>>'{p,edits,0,field}'='description' THEN
+            (c.state #- '{record,revision}' #- '{record,description}' #- '{corrections,description}') =
+            (prev.state #- '{record,revision}' #- '{record,description}' #- '{corrections,description}')
+          ELSE
+            -- The first location hint materializes the complete climb as a
+            -- correction. Require exact identity with the effective facts.
+            c.state#>'{corrections,climb}'=c.state#>'{record,climb}'
+            AND (prev.state#>'{corrections,climb}' IS NULL OR
+              prev.state#>'{corrections,climb}'=prev.state#>'{record,climb}')
+            AND (c.state #- '{record,revision}' #- '{record,climb,locationHint}' #- '{corrections,climb}') =
+              (prev.state #- '{record,revision}' #- '{record,climb,locationHint}' #- '{corrections,climb}')
+          END
+        GROUP BY p.id,p.pinned,p.head HAVING count(DISTINCT c.revision)=p.head-p.pinned`,[JSON.stringify(pins)])).rows:[];
+        for(const row of decisions.rows.sort((a,b)=>b.revision-a.revision)){
+          const d=row.decision;
+          panels.set(row.record_id,[...panels.get(row.record_id)??[],d?.direct?{...d,continued,
+            ordered:row.ordered}:d]);
+        }
       }
       // A frame is never proof of a trace. Resolve only exact, committed
       // owner mutations. UUID lookups keep older views independent of log age.

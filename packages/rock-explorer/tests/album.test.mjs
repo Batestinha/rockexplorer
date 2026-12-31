@@ -682,3 +682,27 @@ test('replacement spread has one card and each original keeps its public media l
     }
   }
 })
+
+test('a direct owner selection precedes a shared fallback without borrowing its rendering or hiding alternatives',()=>{
+  const [bg,ink]=['d','e'].map(c=>({...original,id:'guide-frame:'+c.repeat(64),sha256:c.repeat(64)}))
+  const lines=[{climbId:item.id,label:'5',points:[{x:.3,y:.1},{x:.7,y:.9}]}]
+  const selection={holderId:'holder',sheetId:'old',basis:'7'.repeat(64),members:[{id:item.id,pinned:2,head:4}]}
+  const layer={direct:true,selection,lines,imageSha256:'8'.repeat(64),photoSha256:'9'.repeat(64),revisionId:'native',
+    frames:[{clean:bg.sha256,original:ink.sha256,lines,size:[800,620]}]}
+  const input={...item,parentId:'holder',media:[...item.media,bg,ink],details:{guideLayers:[layer]}}
+  for(const page of [input,{...input,id:'holder',kind:'BOULDER'},JSON.parse(JSON.stringify(input))]){
+    const [selected,other]=photos(page)
+    assert.equal(selected.background.sha256,bg.sha256)
+    assert.equal(pairedOriginal(selected).sha256,ink.sha256)
+    assert.deepEqual(selected.layer,lines)
+    assert.equal(selected.publication,undefined)
+    assert.equal(other.id,'render')
+    for(const missing of [bg,ink])assert.deepEqual(photos(page,new Set([missing.sha256])).map(m=>m.id),['render'])
+  }
+  assert(!photos({...input,id:'one'}).some(m=>m.reviewed))
+  assert(!photos({...input,parentId:'other'}).some(m=>m.reviewed))
+  selection.ordered=true
+  assert.equal(photos(input)[0].id,'render')
+  selection.members[0].head=1
+  assert(!photos(input).some(m=>m.reviewed))
+})

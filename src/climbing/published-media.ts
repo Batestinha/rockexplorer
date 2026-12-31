@@ -149,6 +149,9 @@ const galleryAsset=z.object({assetId:z.string(),sha256:z.string().regex(/^[a-f0-
   width:pixel.positive(),height:pixel.positive(),byteSize:pixel.positive()});
 const galleryDecision=z.object({
   direct:z.object({basis:z.string().regex(/^[a-f0-9]{64}$/u)}).optional(),
+  // Supplied by the owner from the amendment journal, never from a record.
+  ordered:z.boolean().optional(),
+  continued:z.array(z.object({id:z.string(),pinned:pixel,head:pixel})).optional(),
   sheetId:z.string(),imageSha256:z.string(),revisionId:z.string(),backgroundSha256:z.string(),
   frames:z.array(z.object({clean:galleryAsset,original:galleryAsset,lines:z.array(z.object({
     climbId:z.string(),label:z.string().min(1),revision:pixel,points:z.array(panelPoint).min(2).max(4096),
@@ -213,24 +216,38 @@ export function ownerTraces(item:ClimbingRecord,media:ClimbingRecord['media'],re
 export function guideLayers(item:ClimbingRecord,media:ClimbingRecord['media'],records:ReadonlyMap<string,ClimbingRecord>,decisions:unknown[]=[]){
   const index=publicationIndex(records);
   const photos=new Set(media.filter(m=>m.kind==='PHOTO'&&m.status==='READY'&&!m.documentaryPhoto).map(m=>m.sha256));
-  return media.flatMap(m=>{
+  const holder=item.climb?records.get(item.parentId??''):item;
+  // A legacy guide upload can be a signed tracing witness without being an
+  // attested camera photo. Keep it out of publishedMedia and the media API.
+  const witnesses=decisions.length&&holder?holder.media.filter(m=>m.kind==='TOPO'&&m.provider==='ROCKDEV'&&
+    m.publication&&!media.some(v=>v.id===m.id)):[];
+  return [...media,...witnesses].flatMap(m=>{
     const p=m.publication;
     if(!p)return [];
+    const witness=witnesses.includes(m);
     const prepared=m.preparation&&m.preparation.outputSha256===p.photoSha256&&
       m.preparation.verificationId===p.preparationEvidenceId;
-    const holder=item.climb?records.get(item.parentId??''):item;
     // A native upload remains an upload. Only the exact signed frame can
     // supply replacement pixels and geometry. Never infer cleanup for it.
     const direct=decisions.flatMap(raw=>{
       const parsed=galleryDecision.safeParse(raw);
       if(!parsed.success||!parsed.data.direct||!holder)return [];
       const g=parsed.data;
+      if(!TopoPublicationV2Schema.safeParse(p).success||m.preparation||p.preparationEvidenceId!==null||
+        p.originalSha256!==p.photoSha256||index.documentary.has(p.photoSha256)||
+        !holder.media.some(v=>v.id===p.viewId&&v.kind==='PHOTO'&&v.provider==='ROCKDEV'&&v.status==='READY'&&
+          !v.documentaryPhoto&&v.sha256===p.photoSha256)||
+        p.routes.some(route=>{
+          const r=records.get(route.climbId);
+          return !r||r.stage==='ARCHIVED'||r.kind!==route.kind||r.parentId!==holder.id||
+            r.climb?.sectorId!==holder.parentId||pendingSourceLine(r,m);
+        }))return [];
       return g.sheetId===m.id&&g.revisionId===p.revisionId&&g.imageSha256===p.imageSha256&&
         g.backgroundSha256===p.photoSha256&&g.frames.length===1&&holder.media.some(v=>v.id===m.id&&
           v.provider==='ROCKDEV'&&v.status==='READY'&&v.sha256===p.imageSha256&&v.versionId===p.revisionId)
         ?[g]:[];
     });
-    if(!prepared&&direct.length!==1)return [];
+    if((witness||!prepared)&&direct.length!==1)return [];
     const frame=direct.length===1?direct[0]!.frames[0]:undefined;
     const lines=p.routes.flatMap(({climbId})=>{
       const r=records.get(climbId);
@@ -270,7 +287,9 @@ export function guideLayers(item:ClimbingRecord,media:ClimbingRecord['media'],re
           f.lines.every(l=>!l.original||(l.original.sha256!==f.clean.sha256&&matches(l.original)))&&
           new Set(f.lines.map(l=>l.climbId)).size===f.lines.length&&
           new Set(f.lines.map(l=>l.label)).size===f.lines.length)||
-        !all.every(l=>records.get(l.climbId)?.parentId===holder.id&&records.get(l.climbId)?.revision===l.revision&&
+        !all.every(l=>records.get(l.climbId)?.parentId===holder.id&&
+          (records.get(l.climbId)?.revision===l.revision||frame&&g.continued?.some(c=>c.id===l.climbId&&
+            c.pinned===l.revision&&c.head===records.get(l.climbId)?.revision&&c.head>c.pinned))&&
           lines.some(v=>v.climbId===l.climbId&&v.label===l.label)&&
           (l.placement?.point===undefined||l.placement.point<l.points.length)))return [];
       return g.frames.map(f=>{
@@ -296,7 +315,9 @@ export function guideLayers(item:ClimbingRecord,media:ClimbingRecord['media'],re
       return [{box:panel.box,imageSize:panel.imageSize,legacy:panel.legacySha256,order:order.map(l=>l.climbId),
         ...(Object.keys(placements).length?{placements}:{})}];
     });
-    return [{...(frame?{direct:true}:{}),...(frames.length?{frames}:{}),...(reviewed.length?{reviewed}:{}),imageSha256:p.imageSha256,revisionId:p.revisionId,photoSha256:p.photoSha256,lines,
+    return [{...(frame&&holder?{direct:true,selection:{holderId:holder.id,sheetId:m.id,basis:direct[0]!.direct!.basis,ordered:direct[0]!.ordered??false,
+      members:frame.lines.map(l=>({id:l.climbId,pinned:l.revision,head:records.get(l.climbId)!.revision}))}}:{}),
+      ...(frames.length?{frames}:{}),...(reviewed.length?{reviewed}:{}),imageSha256:p.imageSha256,revisionId:p.revisionId,photoSha256:p.photoSha256,lines,
       ...(crops.size?{cropSources:Object.fromEntries(crops)}:{})}];
   });
 }
