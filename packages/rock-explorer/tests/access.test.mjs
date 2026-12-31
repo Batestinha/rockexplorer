@@ -14,6 +14,15 @@ test('a sector lists each parking with the walks that start there, and unknown p
     [[null, [['p1', ['best', 'quick', 'slow']], ['p2', ['c']], ['empty', []]], ['lost']]])
 })
 test('a parking that is not available never hides its walk or adopts it elsewhere', () => {
+  const lot = parking('p',['s']), other = parking('elsewhere',['s']), exact = walk('current','s','p')
+  const stale = [{lifecycle:'ARCHIVED'}, {stage:'ARCHIVED'}, {obsolete:{reason:'retired'}}]
+  const entries = [other, lot, walk('foreign','outside','p'), walk('other','s','elsewhere'), exact,
+    ...stale.map((state,i) => walk('stale'+i,'s','p',state))]
+  assert.deepEqual(parkingWalks(entries,'p','s'),[exact])
+  assert.equal(linkedParking(exact,entries),lot)
+  for(const state of stale) assert.equal(linkedParking(exact,[other,{...lot,...state}]),undefined)
+  assert.deepEqual(accessSections(entries,[],false,measure,'s').map(shape),
+    [[null,[['elsewhere',['other']],['p',['current']]],[]]])
   assert.deepEqual(accessSections([walk('a', 's', 'gone'), parking('p', ['s'])], [], false, measure).map(shape), [[null, [['p', []]], ['a']]])
 })
 test('a wider place groups by sector and repeats a shared parking with only that sector’s walks', () => {
@@ -47,18 +56,30 @@ test('a computed time no walker could match is left out',()=>{
   assert.equal(credibleSeconds(undefined,100),null)
 })
 
-import { approachMode } from '../src/access.ts'
+import { approachMode, linkedParking, parkingWalks } from '../src/access.ts'
 test('written access never uses source geometry, cached walks or parking as a mapped path', () => {
-  const source = {description:'Access: Along the track', parkingId:'P', segmentIds:[], sourceAccess:{originalLine:[[1,2],[3,4]]}}
+  const lot = parking('P',['s'])
+  const source = {sectorId:'s',description:'Access: Along the track', parkingId:'P', segmentIds:[], sourceAccess:{originalLine:[[1,2],[3,4]]}}
   const walk = {legs:[{instruction:'FOLLOW',metres:250}]}
-  assert.equal(approachMode(source,walk),'written')
-  assert.equal(approachMode({...source,description:' '}),'unmapped')
+  assert.equal(approachMode(source,walk,lot),'written')
+  assert.equal(approachMode({...source,description:' '},undefined,lot),'unmapped')
   const traced = {...source,segmentIds:['trail']}
-  assert.equal(approachMode(traced),'written')
-  assert.equal(approachMode(traced,walk),'mapped')
-  assert.equal(approachMode({...traced,approachTerminal:{outcome:'UNREACHED'}},walk),'partial')
+  assert.equal(approachMode(traced,walk),'unverified')
+  assert.equal(approachMode(traced,walk,parking('other',['s'])),'unverified')
+  const reviewed = (r,...tags) => ({...r,spatial:{evidenceIds:['rockingest:walk:v1','basis:field-verified',...tags]}})
+  const open = reviewed(lot,'access:OPEN')
+  const route = reviewed(traced,'access:OPEN','scope:COMPLETE','start:PARKING','end:DESTINATION')
+  assert.equal(approachMode(route,walk,open),'mapped')
+  assert.equal(approachMode(route,walk,reviewed(lot,'access:UNKNOWN')),'unknown')
+  assert.equal(approachMode(reviewed(traced,'access:UNKNOWN'),walk,open),'unknown')
+  assert.equal(approachMode(reviewed(traced,'access:OPEN','scope:PARTIAL','end:GAP'),walk,open),'partial')
+  assert.equal(approachMode(reviewed(traced,'access:OPEN','scope:COMPLETE','start:TRAILHEAD','end:DESTINATION'),walk,open),'unverified')
+  assert.equal(approachMode(route,walk,open,{navigation:false,status:'OPEN',scope:'COMPLETE',start:'PARKING',end:'DESTINATION'}),'unverified')
+  assert.equal(approachMode(traced,undefined,lot),'written')
+  assert.equal(approachMode(traced,walk,lot),'mapped')
+  assert.equal(approachMode({...traced,approachTerminal:{outcome:'UNREACHED'}},walk,lot),'partial')
   for (const instruction of ['UNVERIFIED','ESTIMATED']) {
-    assert.equal(approachMode(traced,{legs:[...walk.legs,{instruction,metres:4}]}),'partial')
+    assert.equal(approachMode(traced,{legs:[...walk.legs,{instruction,metres:4}]},lot),'partial')
   }
 })
 
@@ -68,7 +89,7 @@ test('one parking can have a traced route, an incomplete path and a written alte
     {...approach,id:'a'}, {...approach,id:'b',approachTerminal:{outcome:'STARTS_INSIDE'}},
     {...approach,id:'c',description:'Walk up the lane',segmentIds:[]}]
   const sections = accessSections(records,[],false,r=>({
-    mode:approachMode(r,{legs:[{instruction:'FOLLOW',metres:250}]}),preferred:false,seconds:null,metres:null
+    mode:approachMode(r,{legs:[{instruction:'FOLLOW',metres:250}]},linkedParking(r,records)),preferred:false,seconds:null,metres:null
   }))
   assert.deepEqual(sections[0].parkings[0].walks.map(w=>w.mode),['mapped','partial','written'])
 })

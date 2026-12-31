@@ -10,7 +10,7 @@ import { shownPreferred } from '@topomare/rockexplorer/climbing/access-presentat
 import { accessSections, approachMode, type ApproachMode, credibleSeconds, orderWalks, readableLegs, shownMetres, type AccessRecord, type AccessSection, type Leg, type Place, type Walk } from './access'
 import { useRead, ancestors, label, marked, type Item, type Observation, type Translate } from './records'
 import { Mark, Name, Row } from './entries'
-import { fragment } from './access'
+import { currentAccess, fragment, linkedParking, parkingWalks } from './access'
 
 function gapLabel(t: Translate, start: boolean, end: boolean) {
   if (start && end) return t('Gaps at both ends','Faltam os troços inicial e final')
@@ -66,13 +66,17 @@ function modeLabel(t: Translate, mode: ApproachMode) {
   switch (mode) {
     case 'mapped': return t('Mapped approach','Aproximação no mapa')
     case 'partial': return t('Incomplete or estimated path','Trilho incompleto ou estimado')
-    case 'written': return t('Written directions','Indicações escritas')
+    case 'written': return t('Guide description','Descrição do guia')
+    case 'unknown': return t('Access unknown · Do not use for navigation','Acesso desconhecido · Não usar para navegação')
+    case 'unverified': return t('Unverified for navigation','Não verificado para navegação')
     case 'unmapped': return t('No mapped path','Sem trilho no mapa')
   }
 }
 function measure(record: AccessRecord, item: Item) {
   const route = item.kind === 'APPROACH' && item.geometry?.type !== 'LineString' ? undefined : item.view?.walks?.[record.id]
-  const mode = approachMode(record, route)
+  const parking = item.kind === 'PARKING' ? item.view?.record as AccessRecord | undefined :
+    linkedParking(record, item.view?.access ?? [])
+  const mode = approachMode(record, route, parking, item.kind === 'APPROACH' ? item.details.journey : undefined)
   if (mode !== 'mapped') return { mode, preferred: false, metres: record.sourceAccess?.metres ?? null,
     seconds: record.sourceAccess?.minutes ? record.sourceAccess.minutes * 60 : null }
   const owner = record as unknown as OwnerApproach, facts = derived({ ...record, ...(owner.characteristics ? {} : { characteristics: [] }) } as AccessRecord)
@@ -105,7 +109,7 @@ function WalkRow({ ctx, walk, blocked }: { ctx: Context; walk: Walk; blocked:boo
       <GapNotice record={walk.record} t={t}/>
       {!blocked && facts && <small>{walk.mode !== 'mapped' && t('Guide estimate · ','Estimativa do guia · ')}{facts}</small>}
       {!blocked && text.notices.map((notice, i) => <small key={i}><strong>{t('Restrictions','Restrições')}</strong>{notice}</small>)}
-      {!blocked && summary && <small className="rx-clamp">{summary}</small>}
+      {!blocked && (walk.mode === 'mapped' || walk.mode === 'written') && summary && <small className="rx-clamp">{summary}</small>}
     </span>
     <ChevronRight className="rx-next" aria-hidden size={16} />
   </button>
@@ -187,7 +191,9 @@ export function useAccessScope(ctx:Context,item:Item){
   const decision=accessDecision(places,complete)
   const journey=item.details.journey
   const linked=item.kind==='APPROACH'&&item.view?.access.some(e=>e.kind==='PARKING'&&recordBlocked(e))
-  const blocked=decision.blocked||linked||!!journey?.blocked||journey?.status==='CLOSED'||journey?.status==='WITHHELD'||
+  const stale=['PARKING','APPROACH'].includes(item.kind)&&(!currentAccess(item)||!!item.details.obsolete||
+    (!!access&&!currentAccess(access))||(item.kind==='APPROACH'&&!!access?.sectorId&&access.sectorId!==sid))
+  const blocked=decision.blocked||stale||linked||!!journey?.blocked||journey?.status==='CLOSED'||journey?.status==='WITHHELD'||
     !!access?.spatial?.evidenceIds?.some(tag=>tag==='access:CLOSED'||tag==='access:WITHHELD')
   return {places,loading,complete,blocked,shared,scoped:decision.scoped,retry:failed.length?()=>failed.forEach(read=>read.retry()):undefined}
 }
@@ -368,7 +374,8 @@ export function GettingThere({ ctx, item, scope }: Scoped) {
     return { ...e, ...(sectorName ? { sectorName } : {}) }
   })
   const wide = ['REGION','AREA'].includes(item.kind)
-  const sections = accessSections(entries, places, wide, record => measure(record, item))
+  const sector = item.kind === 'SECTOR' ? undefined : ancestors(item).filter(p => p.kind === 'SECTOR').at(-1)
+  const sections = accessSections(entries, places, wide, record => measure(record, item), item.kind === 'SECTOR' ? item.id : sector?.id)
   const note=locationNote(item)
   const climb=item.details.climb
   const allowed=!scope.blocked&&walkingAllowed(scope.places)
@@ -380,7 +387,6 @@ export function GettingThere({ ctx, item, scope }: Scoped) {
     ? scope.places.slice(1).find(p=>['SECTOR','AREA'].includes(p.kind)&&directions(p).length) : undefined
   const notes=inherited?directions(inherited):local
   const source=inherited??item
-  const sector = item.kind === 'SECTOR' ? undefined : ancestors(item).filter(p => p.kind === 'SECTOR').at(-1)
   if (!sections.length && !notes.length && !verified && !scope.scoped && (wide || !(sector || item.kind === 'SECTOR'))) return null
   return <section className="rx-there">
     {scope.scoped&&<p><strong>{t('Local statement only','Indicação apenas local')} · {scope.scoped.name}</strong><br/>
@@ -404,7 +410,9 @@ function ParkingDestination({ctx,place,walks,scope}:{
   ctx:Context;place:Place;walks:Walk[];scope:Scoped['scope']
 }){
   const {t}=ctx
-  const check=useDestination(ctx,scope.shared&&walks.length?place.id:undefined)
+  // An old single-sector breadcrumb may describe a different access scope.
+  const checked=scope.places.some(p=>p.kind==='SECTOR'&&p.id===place.id)
+  const check=useDestination(ctx,walks.length&&(scope.shared||(!scope.loading&&!checked))?place.id:undefined)
   return <div className="rx-group rx-parking">
     <Row entry={place} ctx={ctx} onChoose={() => ctx.navigate('explore', { selected: place.id })} />
     {!walks.length ? <p className="rx-unknown">{t('No approach recorded from here','Sem aproximação registada a partir daqui')}</p>
@@ -416,8 +424,7 @@ function ParkingDestination({ctx,place,walks,scope}:{
 
 export function FromParking({ctx,item,scope}:Scoped){
   const {t}=ctx
-  const walks=((item.view?.access??[]) as AccessRecord[]).filter(e=>
-    e.kind==='APPROACH'&&e.parkingId===item.id&&e.lifecycle!=='ARCHIVED')
+  const entries=item.view?.access??[]
   const places=item.details.accessPlaces??[]
   const [limit,setLimit]=useState(6)
   if(item.details.arrivalEvidence)return <section className="rx-there">
@@ -427,7 +434,7 @@ export function FromParking({ctx,item,scope}:Scoped){
   if(!places.length)return null
   return <section className="rx-there"><h3>{t('Related climbing','Locais de escalada relacionados')}</h3>
     {places.slice(0,limit).map(place=><ParkingDestination key={place.id} ctx={ctx} place={place} scope={scope}
-      walks={walks.filter(w=>w.sectorId===place.id).map(w=>({record:{...w,sectorName:place.name},...measure(w,item)}))}/>)}
+      walks={parkingWalks(entries,item.id,place.id).map(w=>({record:{...w,sectorName:place.name},...measure(w,item)}))}/>)}
     {places.length>limit&&<Button fullWidth onClick={()=>setLimit(n=>n+6)}>{t('Show more','Mostrar mais')}</Button>}
   </section>
 }
@@ -482,8 +489,8 @@ export function ApproachFacts({ ctx, item, scope }: Scoped) {
     [t('Steepest part','Parte mais inclinada'), mapped ? rated('APPROACH_STEEPNESS') : undefined],
     [t('Exposure beside the path','Exposição junto ao trilho'), mapped ? rated('APPROACH_SAFETY') : undefined]
   ].filter(([, value]) => value)
-  const parking = item.view?.access.find(e => e.kind === 'PARKING')
-  const sector = item.details.accessPlaces?.[0]
+  const parking = record && linkedParking(record, item.view?.access ?? [])
+  const sector = item.details.accessPlaces?.find(e => e.kind === 'SECTOR' && e.id === record?.sectorId)
   return <>
     <section className="rx-there">
       <h3>{scope.blocked?reference(t):modeLabel(t, mode)}</h3>
