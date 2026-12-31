@@ -6,7 +6,7 @@ import {test} from 'node:test'
 import * as core from '../../dist/climbing/record-state.js'
 import {assertClimbingGraph} from '../../dist/climbing/model.js'
 import {assertImportedBoundaries} from '../../dist/climbing/imported-boundaries.js'
-import {projectTree,mapDocumentSQL,mapDocument,packet,revise,checkTrace,inspectSpatialSQL,spatialSQL,retiredPositionSQL} from './guide-revision.mjs'
+import {projectTree,mapDocumentSQL,mapDocument,packet,revise,checkTrace,inspectSpatialSQL,spatialSQL,retiredPositionSQL,retainedRockSQL} from './guide-revision.mjs'
 import {sectorOutlines} from '../../services/climbing-api/dist/sector-outlines.js'
 import {planApproachTerminals} from '../../services/climbing-api/dist/approach-terminals.js'
 import {planApproachDerivations} from '../../services/climbing-api/dist/approach-derivations.js'
@@ -823,6 +823,7 @@ test('the owner persists, reconciles and reads back the precise decision and wal
         packets.push(()=>signedRetiredFixture(db,store))
         const independent=await independentPackets(db,id)
         packets.unshift(...independent.packets,...await chapterPackets(db,region))
+        packets.push(()=>seedRetainedRock(db,url))
         await signedCartography(db,store,url,packets)
         const history=await inspect()
         assert.equal(history.head,3)
@@ -1247,6 +1248,161 @@ function pageExample(){
   const apply=()=>revise(g,packet(),core,new Map([[namespace,documents]])).get(target)
   return {doc,documents,namespace,inspect,packet,value,apply,before,target,anchor,g}
 }
+
+function retainedExample(kind,precision='PRECISE',horizontalUncertaintyMetres=12){
+  const {namespace,target,anchor,g,documents,value:{documentPage}}=pageExample()
+  const {id,s}=rockExample(kind,target),claim=s.contributions[0],subjectId=uid()
+  claim.key='climbing_ingest:'+namespace+':'+subjectId
+  claim.fields.sources=[{sourceId:namespace,subjectId}]
+  claim.withdrawn=true
+  const previous={...claim.fields.spatial,precision,horizontalUncertaintyMetres}
+  claim.fields.spatial=previous
+  s.record.sources=[]
+  const asset=uid()
+  s.corrections={spatial:previous,stage:'DEVELOPMENT_ADVANCED',media:[
+    {id:asset,kind:'PHOTO',provider:'ROCKDEV',assetId:asset,revision:1,problemIds:[],
+      sha256:sha(asset),mimeType:'image/jpeg',byteSize:123,status:'READY'}]}
+  s.derivations={parentId:target,grouping:{membership:'AUTOMATIC',nameComponents:[]}}
+  s.record={...core.resolveRecordState(s),revision:6}
+  g.set(id,s)
+  const first=structuredClone(s)
+  first.contributions[0].withdrawn=false
+  delete first.corrections.spatial
+  first.record=JSON.parse(JSON.stringify({...core.resolveRecordState(first),revision:5}))
+  claim.revision++
+  const plan={contract:'rockexplorer.retire-legacy-inputs.v1',items:{[id]:{rev:5,kind,parent:target,children:[]}}}
+  const request={operation:'RETIRE_LEGACY_INPUTS',plan,before:{[id]:digest(first)},after:{[id]:digest(s)}}
+  const receipt=digest(request)
+  const audit=new Map([[id,[{head:6,revision:6,field:'spatial',machine:true}]],
+    ['rockDocuments',documents],['retainedRock',[{id,head:6,sector:target,claim:claim.key,retired:6,receipt,
+      prior:first,withdrawn:structuredClone(s),before_hash:digest(first),after_hash:digest(s)}]]])
+  const withdrawal={previous,providerRetirement:{revision:6,receipt},sectorPage:documentPage,area:{id:anchor,revision:1},region:{id:region,revision:1}}
+  const value={kind,...unknown,withdraw:structuredClone(withdrawal)}
+  const apply=()=>revise(g,make('cartography',[[id,value,6]],target,namespace),core,audit)
+  return {id,s,g,value,apply,audit,target,anchor,namespace,doc:documents[0],first,request}
+}
+
+async function seedRetainedRock(db,url){
+  const fixture=retainedExample('BOULDER')
+  await seedPageProof(db,url,fixture)
+  const {id,s,g,target,anchor,value,namespace}=fixture
+  for(const key of [anchor,target]){
+    const seed=g.get(key)
+    await db.query('INSERT INTO climbing.records(id,revision,state) VALUES($1,1,$2)',[key,seed])
+    await db.query("INSERT INTO climbing.changes(record_id,revision,state,operation,actor,mutation_id,decision_id) VALUES($1,1,$2,'CREATE','service:rockingest',$3,$4)",[key,seed,uid(),uid()])
+  }
+  const {first,request}=fixture
+  const snapshot=uid(),seal=digest(first),mutation=uid(),actor='service:rockexplorer:retire-legacy-inputs'
+  const payload={type:'places',data:{position:first.record.spatial.point,footprint:null}}
+  await db.query('INSERT INTO climbing.records(id,revision,state) VALUES($1,6,$2)',[id,s])
+  await db.query("INSERT INTO climbing.backfills(snapshot_id,snapshot_sha256,receipt) VALUES($1,$2,'{}')",[snapshot,seal])
+  await db.query("INSERT INTO climbing.imported_records VALUES($1,'rockdb',$2,'1',$3,$4,$5)",
+    [id,'places:PUBLIC:'+first.contributions[0].key.slice('climbing_ingest:'.length),digest(payload),payload,snapshot])
+  await db.query("INSERT INTO climbing.mutations(actor,mutation_id,request_sha256,request,response) VALUES($1,$2,$3,$4,$5)",
+    [actor,mutation,digest(request),request,{mutationId:mutation,hash:digest(request),records:[id]}])
+  await db.query(`INSERT INTO climbing.changes(record_id,revision,state,operation,actor,mutation_id,decision_id)
+    VALUES($1,5,$2,'CREATE','migration:climbing-core',$3,$4),($1,6,$5,'SOURCE_WITHDRAWAL',$6,$7,$8)`,
+    [id,first,snapshot,seal,s,actor,mutation,'owner-cutover:'+digest(request)])
+  const native={id,position_source:'CATALOG',location:first.record.spatial.point}
+  const client=await db.connect()
+  try{
+    for(const delta of [{last_human_editor_id:uid()},{position_source:'MANUAL'},{}]){
+      await client.query('BEGIN')
+      try{
+        const row={type:'boulders',data:{...native,...delta}}
+        await client.query("INSERT INTO climbing.imported_records VALUES($1,'rockdev',$2,'1',$3,$4,$5)",
+          [id,'boulders:'+id,digest(row),row,snapshot])
+        assert.equal((await client.query(retainedRockSQL,[id])).rowCount,Object.keys(delta).length?0:1)
+      }finally{await client.query('ROLLBACK')}
+    }
+  }finally{client.release()}
+  value.withdraw.region.revision=Number((await db.query('SELECT revision FROM climbing.records WHERE id=$1',[region])).rows[0].revision)
+  return make('cartography',[[id,value,6]],target,namespace)
+}
+
+for(const kind of ['CLIFF','BOULDER'])test('retained rock withdrawal requires independent active sector evidence '+kind,()=>{
+  const {id,s,g,apply,target,anchor}=retainedExample(kind)
+  const children=[originalClimb(),originalClimb()]
+  for(const [i,child] of children.entries()){
+    const r=child.s.record
+    r.parentId=id
+    Object.assign(r.climb,{rockId:id,sectorId:target,areaId:anchor})
+    if(!i)r.spatial=empty
+    g.set(child.id,child.s)
+  }
+  const before=structuredClone(g)
+  const changes=apply(),next=changes.get(id)
+  assert.deepEqual(g,before)
+  assert.deepEqual([...changes.keys()],[id])
+  assert.deepEqual(next.contributions,s.contributions)
+  assert.deepEqual(next.record,{...s.record,revision:7,spatial:{...empty,
+    evidenceIds:['rockingest:cartography:v1','basis:unknown',sha(id),sha('guide')]}})
+  const index=viewer(new Map([...g,...changes]))
+  assert.deepEqual(index.item(id).media.map(m=>m.sha256),s.record.media.map(m=>m.sha256))
+  const [unplaced,independent]=children
+  for(const items of [[id,...children.map(c=>c.id)].map(k=>index.item(k)),
+      index.snapshot({within:target}).items,index.exportPage({within:target}).items]){
+    for(const key of [id,unplaced.id]){
+      const row=items.find(item=>item.id===key)
+      assert.equal(row.geometry,null)
+      assert.equal(row.extent,null)
+      assert.equal(row.view.located,false)
+      assert.equal(row.view.record.spatial.point,null)
+    }
+    const leaf=items.find(item=>item.id===independent.id)
+    assert.equal(leaf.view.located,true)
+    assert.deepEqual(leaf.view.record.spatial.point,independent.s.record.spatial.point)
+  }
+  assert(!index.page({bounds:'9.9,19.9,10.1,20.1'}).items.some(item=>item.id===id))
+})
+
+test('a retained position with no reported uncertainty stays in history without a guessed replacement',()=>{
+  for(const kind of ['BOULDER','CLIFF']){
+    const {id,apply,s}=retainedExample(kind,'APPROXIMATE',null)
+    const next=apply().get(id)
+    assert.deepEqual(next.contributions,s.contributions)
+    assert.equal(next.contributions[0].fields.spatial.horizontalUncertaintyMetres,null)
+    assert.deepEqual(next.contributions[0].fields.spatial.point,point)
+    assert.equal(next.record.spatial.point,null)
+    assert.equal(next.record.spatial.horizontalUncertaintyMetres,null)
+  }
+})
+
+test('retirement evidence cannot cross from a sealed tree to cartography or back',()=>{
+  const {id,g,value,target,namespace,audit}=retainedExample('CLIFF')
+  const {kind,sectorRevision,...geometry}=value
+  const p=make('placeTree',[[id,{mode:'locate',kind,geometry},6]],target,namespace)
+  assert.throws(()=>projectTree(g,p,core,audit),/separate cartography/)
+  const f=retiredFixture(),tree=retirementTree([f])
+  const amend=make('cartography',[[f.id,{...f.action[1].geometry,kind:'BOULDER',sectorRevision},7]])
+  assert.throws(()=>revise(tree.g,amend,core,tree.audit),/sealed placeTree/)
+})
+
+test('retained rock rejects altered observations, incomplete provenance, unrelated maps and protected history',()=>{
+  for(const change of [
+    x=>x.value.withdraw.providerRetirement.revision++,x=>x.value.withdraw.providerRetirement.receipt=sha('other'),
+    x=>x.audit.get('retainedRock')[0].prior.record.revision++,x=>x.audit.get('retainedRock')[0].after_hash=sha('other'),
+    x=>x.audit.get(x.id)[0].revision--,x=>x.audit.get(x.id).push({...x.audit.get(x.id)[0]}),
+    x=>x.audit.delete('retainedRock'),x=>x.audit.get('retainedRock')[0].head++,
+    x=>x.audit.get(x.id)[0].machine=false,x=>x.audit.get('rockDocuments')[0].active=false,
+    x=>x.audit.get('rockDocuments')[0].digest=sha('other'),x=>x.s.reviewHold={},
+    x=>x.s.pendingCorrections={},x=>x.s.confirmations=[{field:'spatial'}],x=>x.s.createdByHuman=true,
+    ...['MANUAL','GPS','MERGIN'].map(method=>x=>{
+      const measurement={method,observedAt:null}
+      x.s.record.spatial.measurement=measurement
+      x.value.withdraw.previous.measurement=measurement
+    }),
+    x=>x.s.contributions[0].withdrawn=false,
+    x=>x.s.contributions[0].fields.sources[0].sourceId=uid(),x=>x.g.get(x.target).providerMedia=[],
+    x=>x.g.get(x.target).pendingUpdate={},x=>x.g.get(x.anchor).record.revision++,
+    x=>x.value.withdraw.sectorPage.source.mapId=uid(),x=>x.value.withdraw.previous.precision='SKETCH',
+    x=>x.value.sectorRevision++,x=>x.value.point=point,x=>x.value.footprint=footprint,
+    x=>x.value.horizontalUncertaintyMetres=1]){
+    const fixture=retainedExample('BOULDER')
+    change(fixture)
+    assert.throws(fixture.apply,undefined,String(change))
+  }
+})
 
 test('document PAGE and independent active proof allow a separate map without restoring withdrawn citations',()=>{
   const {doc,inspect,before,value,apply}=pageExample()
