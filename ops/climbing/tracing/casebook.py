@@ -153,6 +153,17 @@ def previous_work(db,state,source):
     return None
 
 
+def category(reason):
+    # Only emit fixed protocol and error names, never a command or traceback.
+    for cause in ('Record unavailable','inactive formation','protected','stale','source already published'):
+        if reason.startswith('owner: Error: '+cause):
+            return cause
+    for role in ('artwork','owner','catalog','vision'):
+        if reason.startswith(role+':'):
+            return role
+    return 'unclassified'
+
+
 def report(db,stalled=()):
     # Only public binding keys and editorial evidence cross the handoff.
     # No image bytes, local paths, command failures, prompts or grants.
@@ -164,7 +175,9 @@ def report(db,stalled=()):
         members=data if isinstance(data,list) else data.get('climbs',[])
         item=dict(key=key,state=stage,updated=updated,climbs=[c['id'] for c in members])
         if stage in ('partial','deferred','needs-evidence') and reason:
-            item['evidence']=reason[:600]
+            item['evidence']=reason if len(reason)<=600 else reason[:296]+' ... '+reason[-296:]
+        elif reason:
+            item['cause']=category(reason)
         cases.append(item)
     for key in stalled:
         row=db.execute('select source,updated from job where live=1 and key=?',(key,)).fetchone()

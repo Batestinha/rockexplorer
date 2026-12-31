@@ -104,6 +104,7 @@ class Cases(unittest.TestCase):
         self.assertEqual(self.job()['stage'],'tool-review')
         self.assertTrue((self.state/self.job()['key']/'original.jpg').exists())
         self.assertNotIn('bad pixels',json.dumps(casebook.report(self.db)))
+        self.assertEqual(casebook.report(self.db)['cases'][0]['cause'],'artwork')
 
     def test_bad_public_readback_cannot_reapply_or_verify(self):
         job=test_workflow.Workflow.publication_jobs(self)[0]
