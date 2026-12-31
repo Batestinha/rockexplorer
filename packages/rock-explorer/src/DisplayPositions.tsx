@@ -35,7 +35,8 @@ type Spot={id:string;display:[number,number];places:{id:string;kind:PlaceKind;na
 type Props={items:ExplorerItemV1[];selectedId?:string;choose:(choices:Choice[])=>void;ctx:Context;map:LibreMap|null;active:boolean;scope:string;hiddenKinds?:string[];hiddenStages?:string[]}
 
 export function useDisplayPositions({items,selectedId,choose,ctx,map,active,scope,hiddenKinds,hiddenStages}:Props){
-  const [positions,set]=useState<{scope:string;places:Place[];inventory:ExplorerItemV1[];anchors:ReturnType<typeof descendantAnchors>;looks:Map<string,Look>;mixes:Map<string,DisciplineMix>}&ReturnType<typeof groupAtAnchors>>()
+  const [failed,fail]=useState(false)
+  const [positions,set]=useState<{scope:string;revision:number;complete:boolean;places:Place[];inventory:ExplorerItemV1[];anchors:ReturnType<typeof descendantAnchors>;looks:Map<string,Look>;mixes:Map<string,DisciplineMix>}&ReturnType<typeof groupAtAnchors>>()
   const ref=useRef(ctx)
   ref.current=ctx
   const enabled=active&&map!==null&&Boolean(scope)
@@ -48,49 +49,67 @@ export function useDisplayPositions({items,selectedId,choose,ctx,map,active,scop
   const [markerCount,count]=useState(0)
   useEffect(()=>{
     if(!enabled)return
-    const controller=new AbortController()
-    const {signal}=controller
-    const read=async()=>{
-      const places:Place[]=[],inventory:ExplorerItemV1[]=[],looks=new Map<string,Look>()
-      for(const kind of placeKinds){
+    let live=true
+    let controller:AbortController
+    let timer:ReturnType<typeof setTimeout>
+    const load=async()=>{
+      controller=new AbortController()
+      const {signal}=controller
+      fail(false)
+      const read=async(kind:PlaceKind)=>{
+        const rows:ExplorerItemV1[]=[]
         let offset=0
         while(!signal.aborted){
-          const q=new URLSearchParams({kind,mode:'FLAT',limit:'500',offset:String(offset)})
+          const q=new URLSearchParams({kind,mode:'FLAT',limit:'1500',offset:String(offset)})
           const path=new URL(browsePath('items',q,ref.current.access),location.origin)
           // Browse mode omits generated containers that the map still needs.
           path.searchParams.delete('browse')
-          const {items,total}=await ref.current.request<{items:(Place&{details?:{approximate?:boolean}})[];total:number}>(
+          const {items,total}=await ref.current.request<{items:ExplorerItemV1[];total:number}>(
             path.pathname+path.search,{signal})
-          const rows=items as unknown as ExplorerItemV1[]
-          const drawn=hierarchyPlaces(rows)
-          const live=new Set(drawn.map(look=>look.placeId))
-          for(const row of items){
-            const {id,kind,name,parentId,extent,geometry,lifecycle}=row
-            if(!live.has(id))continue
-            places.push({id,kind,name,parentId,extent,geometry,lifecycle,approximate:row.details?.approximate})
-          }
-          inventory.push(...rows.filter(row=>live.has(row.id)))
-          for(const look of drawn)looks.set(look.placeId,look)
+          rows.push(...items)
           offset+=items.length
-          if(!items.length||offset>=total)break
+          if(offset>=total)break
+          if(!items.length)throw Error('Incomplete map inventory')
         }
+        return rows
       }
-      if(!signal.aborted)set({scope,places,inventory,anchors:descendantAnchors([...looks.values()]),...groupAtAnchors(places),looks,mixes:disciplineMixes([...looks.values()])})
+      const show=(rows:ExplorerItemV1[],complete:boolean)=>{
+        if(signal.aborted)return
+        const drawn=hierarchyPlaces(rows)
+        const looks=new Map(drawn.map(look=>[look.placeId,look]))
+        const inventory=rows.filter(row=>looks.has(row.id))
+        const places=inventory.map(item=>{
+          const {id,kind,name,parentId,extent,geometry,lifecycle,details}=item as unknown as Place&{details?:{approximate?:boolean}}
+          return {id,kind,name,parentId,extent,geometry,lifecycle,approximate:details?.approximate}
+        })
+        set({scope,revision,complete,places,inventory,anchors:descendantAnchors(drawn),...groupAtAnchors(places),looks,mixes:disciplineMixes(drawn)})
+      }
+      try{
+        // Resolve the complete parent tiers together. A bounded map page can
+        // now recover missing parents without waiting for every formation.
+        const parents=(await Promise.all(placeKinds.slice(0,3).map(read))).flat()
+        show(parents,false)
+        // Keep the large formation reads serial and dotted choosers atomic.
+        const formations:ExplorerItemV1[]=[]
+        for(const kind of placeKinds.slice(3))formations.push(...await read(kind))
+        show(parents.concat(formations),true)
+      }catch{
+        if(!live||signal.aborted)return
+        controller.abort()
+        fail(true)
+        timer=setTimeout(load,30000)
+      }
     }
-    let timer:ReturnType<typeof setTimeout>
-    const load=()=>void read().catch(()=>{
-      if(!signal.aborted)timer=setTimeout(load,30000)
-    })
-    load()
-    return ()=>{clearTimeout(timer);controller.abort()}
+    void load()
+    return ()=>{live=false;clearTimeout(timer);controller.abort()}
   },[enabled,scope,revision])
-  const current=enabled&&positions?.scope===scope?positions:undefined
+  const current=enabled&&positions?.scope===scope&&positions.revision===revision?positions:undefined
   const catalogue=useMemo(()=>{
     if(!enabled)return items
     return completeBranches(current?viewportBranches(items,current.inventory,current.anchors):items)
   },[enabled,items,current])
   useEffect(()=>{
-    if(!map||!current)return
+    if(!map||!current?.complete)return
     const positions=current
     const hierarchy=[...positions.looks.values()]
     const expansion=mapHierarchyExpansion(hierarchy,selectedId)
@@ -160,5 +179,5 @@ export function useDisplayPositions({items,selectedId,choose,ctx,map,active,scop
     void loadPlaceArtwork().then(start,start)
     return ()=>{live=false;map.off('moveend',paint);map.off('resize',paint);clear();count(0)}
   },[map,current,selectedId,hiddenKinds,hiddenStages,ctx.lang,choose])
-  return {items:catalogue,key:current&&(markerCount>0||catalogue.some(row=>current.anchors.has(row.id)))?<span className="rx-unknown-key">{ctx.t('Dashed ring · position unknown','Anel tracejado · posição desconhecida')}</span>:null}
+  return {items:catalogue,pending:enabled&&!current?.complete,failed:enabled&&failed,retry:()=>refresh(n=>n+1),key:current&&(markerCount>0||catalogue.some(row=>current.anchors.has(row.id)))?<span className="rx-unknown-key">{ctx.t('Dashed ring · position unknown','Anel tracejado · posição desconhecida')}</span>:null}
 }

@@ -262,6 +262,7 @@
 .rx-map .rx-waiting-place:hover,.rx-map .rx-waiting-place:focus-visible{outline-width:3px;z-index:5}
 .rx-map .rx-waiting-key{position:absolute;z-index:3;inset:auto auto 5.9rem .5rem;background:#7c2d12ea;color:#fff;padding:.35rem .65rem;font-size:.75rem;border-radius:.6rem;pointer-events:none}
 .rx-map .rx-waiting-key[data-state=ATTENTION]{background:#7f1d1dea}
+.rx-map .rx-inventory{position:absolute;z-index:3;inset:auto auto 6.2rem .5rem;background:#20313bea;color:#fff;padding:.35rem .65rem;font-size:.8rem;border-radius:.6rem;pointer-events:none}
 .rx-map .rx-unknown-key{position:absolute;z-index:3;inset:auto auto 3.6rem .5rem;background:#20313bea;color:#fff;padding:.35rem .65rem;font-size:.75rem;border-radius:.6rem;pointer-events:none}
 
 /* Contextual tools: a side panel beside the map, a bottom sheet over it on a phone. The record pane stays mounted underneath. */

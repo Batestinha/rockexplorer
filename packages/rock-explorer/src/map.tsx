@@ -257,6 +257,9 @@ export default function ExplorerMap({ ctx, browseArea, onVisibility, query, sele
       </button>)}</div>
     </DialogPanel>}
     {display.key}
+    {display.pending&&!display.failed&&!msg&&<span className="rx-inventory" role="status">{t('Loading places…','A carregar locais…')}</span>}
+    {display.failed&&!msg&&<Alert className="rx-map-status" tone="info" title={t('Some places could not be loaded','Não foi possível carregar alguns locais')}
+      action={<Button flat onClick={display.retry}>{t('Retry','Repetir')}</Button>} />}
     <WaitingPlaces ctx={ctx} map={map??null} active={Boolean(active && catalog && !locations)} />
     {catalog && tile ? <ExplorerProvider kitControls locale={ctx.lang} t={mapText}>
       <CatalogMap key={scope} trackedLocation={trackedLocation} discoveryLegend={explores(ctx)?discoveryLegendGroups(
