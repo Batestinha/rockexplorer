@@ -30,8 +30,8 @@ export async function signedCartography(db,store,url,packets){
   const snapshot=async()=>(await db.query('SELECT state FROM climbing.records ORDER BY id')).rows.map(x=>x.state)
   await new Promise(resolve=>server.listen('/authority/verify.sock',resolve))
   try{
-    for(const item of packets){
-      const p=typeof item==='function'?await item():item
+    for(const nextPacket of packets){
+      const p=typeof nextPacket==='function'?await nextPacket():nextPacket
       const {scope,request,operation,importer,original,plan}=p
       const {recordId:id,revision}=plan.actions[0]
       const before=await snapshot(),history=(await db.query(spatialSQL,[[id]])).rows
@@ -136,7 +136,10 @@ export async function signedCartography(db,store,url,packets){
         assert.deepEqual(stored.record.spatial,old.record.spatial)
         assert.deepEqual(stored.record.sectorIds,old.record.sectorIds)
         assert.equal(row.access.seal,v.seal)
-        const reader=await store.explorer(['PUBLIC'],'live')
+        // Normal service writes can retain a previous audience snapshot for
+        // the bounded cache interval. Verify the fresh public projection.
+        const {ClimbingStore}=await import('../../services/climbing-api/dist/store.js')
+        const reader=await new ClimbingStore(db).explorer(['PUBLIC'])
         const view=reader.item(id).view.record
         if(v.notice)assert.deepEqual(view.information.accessRules,[v.notice])
         else assert.equal(view.name,v.name)

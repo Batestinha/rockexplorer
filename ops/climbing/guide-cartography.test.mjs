@@ -744,7 +744,7 @@ test('the owner persists, reconciles and reads back the precise decision and wal
         tree.plan.context.seal=projectTree(treeGraph,tree,core).tree.seal
         tree.review=digest(tree.plan)
         packets.push(tree)
-        packets.push(...await independentPackets(db,id))
+        packets.unshift(...await independentPackets(db,id))
         await signedCartography(db,store,url,packets)
         const history=await inspect()
         assert.equal(history.head,3)
