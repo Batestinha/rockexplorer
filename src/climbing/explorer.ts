@@ -192,6 +192,7 @@ export class ClimbingExplorerIndex{
   private mixes:ReadonlyMap<string,DisciplineMix>|undefined;
   private counts:ReadonlyMap<string,RecordViewV2['counts']>|undefined;
   private duplicates:ReadonlyMap<string,RecordViewV2['possibleDuplicates']>|undefined;
+  private readonly arrivals=new Set<string>();
   private accessByPlace:ReadonlyMap<string,ClimbingRecord[]>|undefined;
   constructor(entries:readonly ClimbingExplorerEntry[],private readonly aliases:ReadonlyMap<string,string>,readonly revision:string,private readonly originalPhotos?:ReadonlyMap<string,string>){
     if(entries.length>EXPLORER_RECORD_LIMIT||aliases.size>250000)throw Error('Climbing explorer exceeds its bound');
@@ -218,6 +219,13 @@ export class ClimbingExplorerIndex{
       for(const host of [record.climb?.rockId,record.climb?.routeId])if(host&&host!==record.parentId){
         const children=this.children.get(host)??[];if(!children.includes(record.id))children.push(record.id);this.children.set(host,children);}
     }
+    // Membership is explicit. Never infer it from a coincident endpoint.
+    for(const {record:r} of entries)if(r.parentId&&this.records.get(r.parentId)?.kind==='AREA'&&
+      (r.kind==='PARKING'&&!r.sectorIds.length||r.kind==='PATH_SEGMENT'&&r.line)&&
+      r.spatial.evidenceIds.includes('rockingest:walk:v1')&&r.spatial.evidenceIds.includes('arrival:'+r.parentId)&&
+      r.spatial.evidenceIds.includes('origin:UNLINKED'))this.arrivals.add(r.id);
+    for(const {record:r} of entries)if(r.kind==='APPROACH'&&r.stage!=='ARCHIVED')
+      for(const id of r.segmentIds)this.arrivals.delete(this.resolve(id)??id);
     for(const {record} of entries){
       if(record.kind!=='PARKING'||record.stage==='ARCHIVED'||!record.spatial.point||this.resolve(record.id)!==record.id)continue;
       const [x,y]=record.spatial.point.coordinates;
@@ -525,6 +533,7 @@ export class ClimbingExplorerIndex{
         gradeDerived:summary.gradeDerived,lengthDerived:summary.lengthDerived}:{}),
       ...(r.kind==='PROBLEM'&&r.variantOfId?{variantOfId:r.variantOfId}:{}),
       characteristics:[...r.characteristics.map(value=>({...value,resolution:'DIRECT'})),...derived.characteristics],
+      ...(this.arrivals.has(r.id)?{arrivalEvidence:true}:{}),
       ...(r.kind==='PARKING'?{places:r.sectorIds,...(r.parkingEstimate?{estimated:true}:{})}:{}),
       ...(r.kind==='APPROACH'?{sectors:[r.sectorId],parkingId:r.parkingId,segmentIds:r.segmentIds,
         // Most guides leave a walk unnamed: every list can then say where it leads.
@@ -599,7 +608,7 @@ export class ClimbingExplorerIndex{
       rootIds:path.filter(p=>['REGION','AREA','SECTOR'].includes(p.kind)).map(p=>p.id),lifecycle:r.stage,
       provenance:{owner:'ROCKEXPLORER',sources:sourceReferences??r.sources,...(createdByHuman!==undefined?{createdByHuman}:{}),
         ...(humanEdited!==undefined?{humanEdited}:{}),...(r.discoveryOrigins?.length?{discoveryOrigins:r.discoveryOrigins}:{}),generated:r.generated,aliases:this.aliasesFor(id)},path,
-      hasChildren:direct.some(child=>this.records.get(child)?.kind!=='PATH_SEGMENT'),
+      hasChildren:direct.some(child=>this.records.get(child)?.kind!=='PATH_SEGMENT'||this.arrivals.has(child)),
       hasProblems:direct.some(child=>isClimb(this.records.get(child)?.kind??''))};
     this.items.set(id,item);return item;
   }
@@ -610,7 +619,7 @@ export class ClimbingExplorerIndex{
     const accepts=facetMatcher(q,id=>this.item(id)??undefined);
     const items=(q.parent&&!parent||q.within&&!within||q.related&&!related)?[]:[...this.records.keys()].flatMap(id=>{
       const item=this.item(id)!;if(item.details.routeHistory)return [];
-      if(item.kind==='PATH_SEGMENT'&&(!item.geometry||(!q.q&&q.kind!=='PATH_SEGMENT')))return [];
+      if(item.kind==='PATH_SEGMENT'&&(!item.geometry||(!q.q&&q.kind!=='PATH_SEGMENT'&&!this.arrivals.has(id))))return [];
       if(q.browse&&item.context&&isMachinePlace(item)||q.placeUnknown&&!placeNotKnown(item))return [];
       if(search){const rank=search(item,`${item.description} ${this.records.get(id)!.climb?.locationHint?.description??''} ${facilitySearchText(this.records.get(id)!.facility)}`);
         if(rank===null)return [];ranks.set(id,rank);}

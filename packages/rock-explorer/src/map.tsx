@@ -1,4 +1,4 @@
-import { useSelectedPath } from './selected-path'
+import { hitAreaPaths, useAreaPaths, useSelectedPath } from './selected-path'
 import {useBrowsePage,useLocationScope} from './LocationScope'
 import {GeographicPins,useGeographicMap} from './geographic-map'
 import {useSearchAreas,type Visibility} from './geographic-index'
@@ -169,6 +169,12 @@ export default function ExplorerMap({ ctx, browseArea, onVisibility, query, sele
     if (global && !ctx.params.has('bounds') && frameItems.length) fit(map, frameItems)
   }, [active, map, places.data, query, selected, frameItems, global, ctx.params])
   // The shared map frames places. A walk is a line without a place of its own, so frame its path here.
+  const evidence=useMemo(()=>visibleMarkers.filter(row=>
+    row.kind==='PATH_SEGMENT' && row.details.arrivalEvidence===true && row.id!==selected?.id &&
+    row.lifecycle!=='ARCHIVED' && appearance.access && !appearance.hiddenKinds?.includes(row.kind) &&
+    !appearance.hiddenStages?.includes(row.lifecycle && row.lifecycle!=='SCOUTED'?row.lifecycle:'DEVELOPMENT_STARTED')
+  ) as Item[],[visibleMarkers,selected?.id,appearance])
+  useAreaPaths(active ? map : undefined, evidence)
   useSelectedPath(active ? map : undefined, selected)
   const walk = selected?.kind === 'APPROACH' || (selected?.kind === 'PATH_SEGMENT' && selected.geometry?.type === 'LineString')
     ? selected : undefined
@@ -204,12 +210,19 @@ export default function ExplorerMap({ ctx, browseArea, onVisibility, query, sele
   const consume = useCallback((point: [number, number], detail: { point: { x: number; y: number } }) => {
     if(pointConsumer)return pointConsumer(point,detail)
     const hit=map&&explorationHit(map,detail.point)
+    const paths=map?hitAreaPaths(map,detail.point,evidence):[]
+    if(paths.length){
+      const choices=[...paths,...(hit?.choices??[])]
+      if(choices.length===1)openChoice(choices[0]!)
+      else setChoices(choices)
+      return true
+    }
     if(!hit)return false
     if(hit.group&&openSearchAreaGroup(map,hit.group))return true
     if(hit.choices.length===1)openChoice(hit.choices[0]!)
     else setChoices(hit.choices)
     return true
-  },[pointConsumer,map,openChoice])
+  },[pointConsumer,map,openChoice,evidence])
   const mayCreate = ctx.development && ctx.access.actions.includes('rockdev.location.create')
   // An empty map location is a selection too: its actions open tools at that point.
   const contextActions = useCallback((coordinate: [number, number]) => {

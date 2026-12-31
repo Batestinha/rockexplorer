@@ -1,0 +1,44 @@
+--- a/authorize.py
++++ b/authorize.py
+@@ -306,2 +306,6 @@
+     chapter=packet['original']
++    if packet['plan']['subject']=='walkingNetwork' and packet['edits'][0]['value'].get('anchor')=='AREA':
++        check(len(read(Path('plans.json'))['packets'])==1 and not read(Path('assets.json')),
++              'Use one area arrival packet without media')
++        map_edition(chapter,packet['guide'])
+     if any(e.get('field')=='independentAccess' for e in packet['edits']):
+@@ -557,2 +561,6 @@
+                 v=e['value']
++                if v.get('anchor')=='AREA':
++                    ids.add(str(uuid.UUID(v['witness']['id'])))
++                    if v.get('association')=='LINK':
++                        ids.add(str(uuid.UUID(v['sector']['id'])))
+                 if v['kind']=='PATH_SEGMENT' and 'splitFrom' in v:
+@@ -828,2 +836,9 @@
+                 previous=digest(before.get(rid)),stored=digest(geometry),record=digest(after[rid]))
++            if e['value'].get('anchor')=='AREA':
++                v=e['value']
++                check(after[rid]['parentId']==packet['plan']['sectorId'] and after[rid]['sectorId'] is None
++                      and after[rid]['parkingId'] is None and after[rid]['segmentIds']==[]
++                      and after[rid]['sectorIds']==([v['sector']['id']] if v['association']=='LINK' else [])
++                      and digest(after[rid])==projected[rid]['afterRecord'],'Area arrival readback drift')
++                done[-1]['walkingNetwork']['arrival']=projected[rid]['arrival']
+         if packet['plan']['subject']=='cartography':
+--- a/project.py
++++ b/project.py
+@@ -320,2 +320,6 @@
+             history[row['id']]=[dict(row,field='placementSource')]
++    if any(p['plan']['subject']=='walkingNetwork' and p['edits'][0]['value'].get('anchor')=='AREA' for p in packets):
++        check(len(packets)==1,'Use one area arrival packet')
++        sql=Path('ops/guide-revision.mjs').read_text().split('export const mapDocumentSQL=`',1)[1].split('`',1)[0]
++        history['arrivalDocuments']=query("SELECT coalesce(json_agg(g),'[]') FROM ("+sql.replace('$1',literal(packets[0]['sourceId']))+") g")
+     proofs=[key for packet in packets for key in walk_proofs(packet)]
+--- a/ops/project.mjs
++++ b/ops/project.mjs
+@@ -108,2 +108,6 @@
+         accessRules:next.record.information?.accessRules??[]}}:{}),
++      ...(p.plan.subject==='walkingNetwork'&&p.edits[i].value.anchor==='AREA'?{arrival:{
++        area:p.plan.sectorId,areaRevision:p.edits[i].value.areaRevision,region:p.edits[i].value.region,
++        witness:p.edits[i].value.witness,original:p.original,sourceId:p.sourceId,association:p.edits[i].value.association,
++        sector:p.edits[i].value.sector??null,navigation:false}}:{}),
+       ...(['cartography','walkingNetwork'].includes(p.plan.subject)?{geography:{kind:next.record.kind,

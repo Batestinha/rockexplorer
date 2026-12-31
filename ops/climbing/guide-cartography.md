@@ -8,7 +8,7 @@ Treat walking access as part of the same review. Account for parking, trailheads
 
 ## Transaction
 
-Use the guide-access.md AMEND envelope with one authorized original and its guide and sourceId. Refresh the importer SHA256 from /library/guide-revision.mjs. Use one fresh request and scope and one subject per packet. Anchor plan.sectorId to an active sector on the reviewed branch. Use that sector's current owner revision for every sectorRevision, including when editing its ancestors. Each action and corresponding edit use the same finding. Each edit has field equal to the subject, an assessment digest, finding and value. As usual review hashes the plan and finding hashes [assessment,value]. Use compact recursively sorted JSON and normal JSON numbers. Use distinct assessments for separate observations. Keep the evidence, sources, methods, comparisons, uncertainties and reasoning in the signed job's work records.
+Use the guide-access.md AMEND envelope with one authorized original and its guide and sourceId. Refresh the importer SHA256 from /library/guide-revision.mjs. Use one fresh request and scope and one subject per packet. Except for explicit AREA or SELF anchors, anchor plan.sectorId to an active sector on the reviewed branch. Use that sector's current owner revision for every sectorRevision, including when editing its ancestors. Each action and corresponding edit use the same finding. Each edit has field equal to the subject, an assessment digest, finding and value. As usual review hashes the plan and finding hashes [assessment,value]. Use compact recursively sorted JSON and normal JSON numbers. Use distinct assessments for separate observations. Keep the evidence, sources, methods, comparisons, uncertainties and reasoning in the signed job's work records.
 
 Run rock preview and inspect projection.rows[].geography against the intended geometry. Then rock publish the identical packet, verify the receipt and reread the map, record and walk as a user. Preserve people’s corrections, measurements, holds and access restrictions. Reassess stale references against current records. Avoid repeated writes of the same decision. Use rock receipt to reconcile uncertain outcomes.
 
@@ -44,13 +44,29 @@ First obtain the owner’s Valhalla comparison for each intended PATH_SEGMENT. R
 
 Inspect projection.comparison including coverage, result, graphSha256 and proofSha256. A match does not establish usable or lawful access. An in-coverage NO_MATCH can still support a documented off-network walk. Use independent evidence. Compare any changed coordinates anew. Split long traces into 2–512 vertex legs sharing endpoints. Outside coverage or missing evidence leaves that leg unresolved. Never substitute a different comparison. Unreferenced proofs can expire or become stale after a network release.
 
-Each value includes sectorRevision, kind, basis, precision, horizontalUncertaintyMetres, name, description and stage. Describe the evidence and uncertainty in public language. Choose SCOUTED, DEVELOPMENT_STARTED or DEVELOPMENT_ADVANCED for new records. Retain the current stage for corrections. Add the following fields by kind.
+For a sector walk, each value includes sectorRevision, kind, basis, precision, horizontalUncertaintyMetres, name, description and stage. Describe the evidence and uncertainty in public language. Choose SCOUTED, DEVELOPMENT_STARTED or DEVELOPMENT_ADVANCED for new records. Retain the current stage for corrections. Add the following fields by kind.
 
 * PARKING takes point as GeoJSON. A new parking serves the anchor sector. Reuse an existing linked parking where appropriate.
 * PATH_SEGMENT takes line as GeoJSON LineString, proofSha256 and graphSha256. Send exactly the compared coordinates in walking order. A supported leg may be stored separately while another is unresolved.
 * APPROACH takes parking as a reference or null and segments as an ordered array of references. Each reference is {"id":"<UUID>","revision":0} using its revision before the transaction. Use 0 for a new identity in this packet. The first coordinate must equal the linked parking point and successive endpoints must agree. Null parking means the documented walk starts elsewhere. Do not represent a fragment as a complete approach. Name and describe the actual destination. The owning sector supplies the destination link.
 
 Use decision enrich with a fresh recordId UUID and revision 0 for new network records. Use correct and the current revision for existing ones. A single packet can include parking, legs and multiple walks in any action order. Reuse compared legs in the same sector. Include all affected walks when changing a leg or parking. For shared or original source segments, create the replacement leg and relink the scoped approach, preserving unrelated uses. Never overwrite another sector's records. An owner review hold concerns only the affected scope. Capture unsupported operations as reusable engineering needs.
+
+### AREA arrival without a climbing destination
+
+Use a single walkingNetwork AMEND packet without media. Set plan.sectorId to the AREA UUID. The service grant binds this UUID and the entire packet. On every value replace sectorRevision with these fields, substituting current IDs and numeric revisions.
+
+```json
+{"anchor":"AREA","areaRevision":3,"region":{"id":"<parent REGION UUID>","revision":5},"witness":{"id":"<citation holder UUID>","revision":3},"association":"UNLINKED"}
+```
+
+The witness is this AREA or a direct child SECTOR with one active citation for the authenticated original PDF, guide and sourceId. The witness establishes provenance only. Check it with the map source inspection in guide-map-document.md. Use the same witness across the packet. Pending reviews, protected sources, inactive claims and stale ancestry fail closed in scope.
+
+Include the ordinary name, description, stage, basis, precision and horizontalUncertaintyMetres. For PARKING supply point. For PATH_SEGMENT supply line, proofSha256 and graphSha256 from compareWalk. Publish either or both. Each segment stands alone. Vertices, including shared endpoints, stay exactly as compared. No snapping, joins, permission, direction or recommendation are inferred. Omit status, direction, splitFrom, journeys, destinations and all links. Use enrich with revision 0 for each new UUID, or correct for existing unlinked AREA evidence. Existing sector records retain their own scope.
+
+Check projection.rows[].arrival, geography and the walkingNetwork.arrival receipt. The record has an AREA parent, null sectorId and parkingId, empty sectorIds and segmentIds and no approach. origin:UNLINKED records the original decision. Inspect current links separately. In the viewer, unlinked lines appear dashed at local zoom and are selectable. Compare detail, map and a fresh area download. Inherited notices are retained.
+
+For a subsequently confirmed parking association use a separate single correct action at the current parking revision. Supply only the scope above with association changed to LINK, kind PARKING, previousRevision equal to the current parking revision and sector as an object with the child sector id and revision. This changes only sectorIds. A walk is a further sector-anchored decision. Reference the unchanged compared segment explicitly with shared true and its current id and revision in a journey under the same source. The earlier comparison and a link alone do not enable navigation.
 
 ### Reviewing earlier outlines
 

@@ -43,6 +43,7 @@ export async function signedCartography(db,store,url,packets){
         proof[id]=(await db.query(accessSQL,[[id]])).rows
       }
       const v=p.edits[0].value
+      if(v.anchor==='AREA')proof.arrivalDocuments=(await db.query(mapDocumentSQL,[p.sourceId])).rows
       if(v.edition)proof.mapEdition=(await db.query(mapEditionSQL,[p.sourceId,p.original])).rows
       if(v.replacePage||v.sharePages||v.webMap||v.edition)proof.mapRepair=(await db.query(mapRepairSQL,[id])).rows
       if(plan.subject==='placeTree'){
@@ -81,6 +82,26 @@ export async function signedCartography(db,store,url,packets){
       grant=undefined
       assert.deepEqual((await run('lookup')).actions,plan.actions)
       const after=await snapshot()
+      if(v.anchor==='AREA'){
+        const ids=plan.actions.map(a=>a.recordId),rest=states=>states.filter(s=>!ids.includes(s.record.id))
+        assert.deepEqual(rest(before),rest(after))
+        const fresh=new store.constructor(db),index=await fresh.explorer(['PUBLIC'])
+        for(const target of projection.rows){
+          const stored=after.find(s=>s.record.id===target.id)
+          assert.equal(digest(stored),target.after)
+          assert.deepEqual(stored.record.sectorIds,v.sector?[v.sector.id]:[])
+          assert.equal(stored.record.sectorId,null)
+          assert.equal(stored.record.parkingId,null)
+          assert.deepEqual(stored.record.segmentIds,[])
+          for(const row of [index.item(target.id),index.snapshot({within:plan.sectorId}).items.find(r=>r.id===target.id),
+              index.exportPage({within:plan.sectorId}).items.find(r=>r.id===target.id)]){
+            assert.deepEqual(row.geometry,target.geography.line??target.geography.spatial.point)
+            assert.equal(row.details.arrivalEvidence,v.sector?undefined:true)
+          }
+        }
+        console.log('PASS signed AREA arrival',v.association,ids.length,'public, snapshot and export')
+        continue
+      }
       const withdrawal=v.withdraw??v.geometry?.withdraw
       if(withdrawal){
         const prior=before.find(x=>x.record.id===id),updated=after.find(x=>x.record.id===id)

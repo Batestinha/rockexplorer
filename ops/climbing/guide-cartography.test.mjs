@@ -105,6 +105,54 @@ const path={...common,kind:'PATH_SEGMENT',line,proofSha256,graphSha256}
 const parking={...common,kind:'PARKING',point}
 const route={...common,kind:'APPROACH',parking:{id:lot,revision:0},segments:[{id:edge,revision:0}]}
 const network=(p=parking,s=path,w=route)=>make('walkingNetwork',[[walk,w,0],[edge,s,0],[lot,p,0]])
+function areaEvidence({sectorRevision,...v},id=area,regionRevision=1){
+  return {...v,anchor:'AREA',areaRevision:1,witness:{id,revision:1},region:{id:region,revision:regionRevision},association:'UNLINKED'}
+}
+function parkingLink(id,child,revision=1){
+  return {...areaEvidence({kind:'PARKING'},id,revision),association:'LINK',previousRevision:1,sector:{id:child,revision:1}}
+}
+test('area arrival evidence has no inferred destination, route, permission or connection',()=>{
+  const g=structuredClone(graph),w=citeMap(g.get(area))
+  const proof=new Map([...histories,['arrivalDocuments',[]]])
+  const packet=(p={},s={})=>make('walkingNetwork',[[lot,{...areaEvidence(parking),...p},0],[edge,{...areaEvidence(path),...s},0]],area)
+  const changes=revise(g,packet(),core,proof),all=new Map([...g,...changes]),index=viewer(all)
+  assert.deepEqual([...changes.keys()],[lot,edge])
+  for(const [id,{record:r}] of changes){
+    assert.equal(r.parentId,area)
+    assert.deepEqual([r.sectorId,r.sectorIds,r.parkingId,r.segmentIds],[null,[],null,[]])
+    assert(!r.spatial.evidenceIds.some(k=>/^(access|direction|sector):/.test(k)))
+    for(const item of [index.item(id),index.page({within:area,mode:'FLAT'}).items.find(x=>x.id===id),
+        index.page({parent:area,outline:true}).items.find(x=>x.id===id),index.snapshot({within:area}).items.find(x=>x.id===id),
+        index.exportPage({within:area}).items.find(x=>x.id===id)]){
+      assert.deepEqual(item.geometry,id===lot?point:line)
+      assert.equal(item.details.arrivalEvidence,true)
+      assert.equal(item.details.accessPlaces,undefined)
+    }
+    assert(!index.snapshot({within:sectorId}).items.some(x=>x.id===id))
+  }
+  assert(!index.item(sectorId).view.access.length)
+  assert(index.page({bounds:'9.9,20.9,10.1,21.1',mode:'FLAT'}).items.some(x=>x.id===edge))
+  for(const bad of [{status:'OPEN'},{direction:'BOTH'},{areaRevision:2},{region:{id:region,revision:2}},
+      {kind:'APPROACH'},{sectorRevision:1},{association:'UNKNOWN'},{witness:{id:other,revision:1}},
+      {segments:[]},{destinations:[]},{sectorIds:[sectorId]}])assert.throws(()=>revise(g,packet(bad),core,proof))
+  assert.throws(()=>revise(g,packet({},{line:{...line,coordinates:line.coordinates.slice(1)}}),core,proof),/another line/)
+  assert.throws(()=>revise(g,packet(),core,histories),/document history/)
+  assert.throws(()=>revise(g,packet(),core,new Map([...proof,['arrivalDocuments',[{active:false,digest:sha('guide')}]]])),/retired/)
+  for(const patch of [{reviewHold:{}},{pendingCorrections:{}},{corrections:{sources:[]}}])
+    assert.throws(()=>revise(new Map(g).set(area,{...w,...patch}),packet(),core,proof))
+  const link=make('walkingNetwork',[[lot,parkingLink(area,sectorId)]],area)
+  const linked=revise(all,link,core,proof).get(lot)
+  assert.deepEqual(linked.record,{...changes.get(lot).record,revision:2,sectorIds:[sectorId]})
+  assert.throws(()=>revise(new Map(all).set(lot,{...changes.get(lot),corrections:{sectorIds:[]}}),link,core,proof),/correction/)
+  assert.throws(()=>revise(new Map(all).set(sectorId,{...g.get(sectorId),reviewHold:{}}),link,core,proof),/hold/)
+  const approach={...fragment,parking:{id:lot,revision:2},segments:[{id:edge,revision:1,shared:true}]}
+  const walks=make('walkingNetwork',[[walk,approach,0]])
+  assert.throws(()=>revise(all,walks,core,proof))
+  all.set(lot,linked)
+  const joined=revise(all,walks,core,proof)
+  assert.deepEqual(joined.get(walk).record.segmentIds,[edge])
+  assert.equal(viewer(new Map([...all,...joined])).item(edge).details.arrivalEvidence,undefined)
+})
 function migratedSector(id){
   const before=structuredClone(graph.get(id))
   const legacy={...empty,precision:'APPROXIMATE',point:{type:'Point',coordinates:[3,4]},
@@ -674,6 +722,10 @@ test('the owner persists, reconciles and reads back the precise decision and wal
           coverage,graph_sha256,trace,authored_sections,issued_at,expires_at)
           VALUES($1,$2,$3,'INSIDE',$4,'{"status":"MATCHED"}','[]',now(),now()+interval '1 day')`,
           [proofSha256,sourceId,row.request,graphSha256])
+        const arrivalLot=uid(),arrivalLine=uid()
+        packets.unshift(make('walkingNetwork',[[arrivalLine,areaEvidence(path,plain,parent.revision),0],
+          [arrivalLot,areaEvidence(parking,plain,parent.revision),0]],plain),
+          make('walkingNetwork',[[arrivalLot,parkingLink(plain,child,parent.revision)]],plain))
         packets.push(make('walkingNetwork',[[leg,legValue,0]]))
         const part=uid(),prefix=line.coordinates.slice(0,2),prefixProof=sha('prefix')
         await db.query(`INSERT INTO climbing.approach_evidence_receipts(proof_sha256,source_id,request,

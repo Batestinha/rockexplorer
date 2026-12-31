@@ -420,6 +420,10 @@ export function FromParking({ctx,item,scope}:Scoped){
     e.kind==='APPROACH'&&e.parkingId===item.id&&e.lifecycle!=='ARCHIVED')
   const places=item.details.accessPlaces??[]
   const [limit,setLimit]=useState(6)
+  if(item.details.arrivalEvidence)return <section className="rx-there">
+    <strong>{t('Area parking · no confirmed climbing destination','Estacionamento na zona · sem destino de escalada confirmado')}</strong>
+    <p>{reference(t)}</p>
+  </section>
   if(!places.length)return null
   return <section className="rx-there"><h3>{t('Related climbing','Locais de escalada relacionados')}</h3>
     {places.slice(0,limit).map(place=><ParkingDestination key={place.id} ctx={ctx} place={place} scope={scope}

@@ -13,7 +13,7 @@ export function treeLevel<T extends TreeItem>(items: readonly T[], lookup: (id:s
   let matches = 0, unplaced = 0
   const parent = options.parent ?? null
   for (const row of items) {
-    if (isMachinePlace(row) || row.kind === 'PATH_SEGMENT') continue
+    if (isMachinePlace(row) || row.kind === 'PATH_SEGMENT' && row.details?.arrivalEvidence !== true) continue
     const climb = row.kind === 'PROBLEM' || row.kind === 'ROUTE' || row.kind === 'PITCH'
     if (parent && row.parentId !== parent && !row.path?.some(n => n.id === parent)) continue
     const included = row.kind === 'PITCH' && options.kind !== 'PITCH' &&

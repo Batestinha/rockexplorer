@@ -17,6 +17,10 @@ export function sectorAccess<T extends {id?:string|undefined;ownerSectorIds:read
     return {parkings:data.parkings.filter(p=>parkingId!==undefined&&p.id===parkingId||p.ownerSectorIds.some(owner=>parkingOpened.has(owner))),
       lines:selection.kind==='PARKING'?data.lines.filter(line=>line.parkingId===selection.id):walk?[walk]:[]};
   }
-  return {parkings:data.parkings.filter(p=>p.ownerSectorIds.some(owner=>parkingOpened.has(owner))),
+  // A standalone facility is visible even if the area has no usable
+  // outline. It opens no sector and can never add a line to the selection.
+  return {parkings:data.parkings.filter(p=>p.ownerSectorIds.some(owner=>parkingOpened.has(owner))||
+    ('properties' in p&&typeof p.properties==='object'&&p.properties!==null&&
+      'arrivalEvidence' in p.properties&&p.properties.arrivalEvidence===true)),
     lines:data.lines.filter(p=>p.ownerSectorIds.some(owner=>opened.has(owner)))};
 }

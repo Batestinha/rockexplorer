@@ -47,3 +47,46 @@ export function useSelectedPath(map: LibreMap | undefined, item: Item | undefine
     }
   }, [map, line])
 }
+
+const evidence = 'rx-area-paths'
+const edge = evidence + '-stroke', border = evidence + '-halo'
+
+// Independent features, with no interpolation between pieces or to a parking.
+// A place marker, a selected segment and a mapped route retain their own styles.
+export function useAreaPaths(map: LibreMap | undefined, items: readonly Item[]) {
+  useEffect(() => {
+    if (!map || !items.length) return
+    const features = items.flatMap(({ id, geometry }) => geometry?.type === 'LineString'
+      ? [{ type: 'Feature' as const, properties: { id }, geometry }] : [])
+    if (!features.length) return
+    const paint = () => {
+      if (!map.style || map.getLayer(edge) || !map.getStyle()) return
+      if (!map.getSource(evidence)) map.addSource(evidence, {
+        type: 'geojson', tolerance: 0, data: { type: 'FeatureCollection', features }
+      })
+      for (const [id, color, width] of [[border, '#ffffff', 7], [edge, '#00695c', 4]] as const) {
+        if (!map.getLayer(id)) map.addLayer({
+          id, source: evidence, type: 'line', layout: { 'line-join': 'round' },
+          paint: { 'line-color': color, 'line-width': width, 'line-dasharray': [2, 1] }
+        }, map.getLayer(halo) ? halo : undefined)
+      }
+    }
+    map.on('style.load', paint)
+    map.on('idle', paint)
+    paint()
+    return () => {
+      map.off('style.load', paint)
+      map.off('idle', paint)
+      if (!map.getStyle()) return
+      for (const id of [edge, border]) if (map.getLayer(id)) map.removeLayer(id)
+      if (map.getSource(evidence)) map.removeSource(evidence)
+    }
+  }, [map, items])
+}
+
+export function hitAreaPaths(map: LibreMap, { x, y }: { x: number; y: number }, items: readonly Item[]) {
+  if (!items.length || !map.getLayer(edge)) return []
+  const hits = map.queryRenderedFeatures([[x - 5, y - 5], [x + 5, y + 5]], { layers: [edge] })
+  const ids = new Set(hits.map(hit => hit.properties.id))
+  return items.filter(row => ids.has(row.id)).map(({id, name, kind}) => ({kind:'place' as const,id,name,target:kind}))
+}

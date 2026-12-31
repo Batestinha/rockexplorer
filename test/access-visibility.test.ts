@@ -6,6 +6,12 @@ describe('sector-owned access presentation',()=>{
   expect(sectorAccess(data,undefined,[],['a'])).toEqual({parkings:data.parkings,lines:[]});
   expect(sectorAccess(data,undefined)).toEqual({parkings:[],lines:[]});
  });
+ it('displays independent area evidence without opening any route',()=>{
+  const parking={id:'arrival',properties:{arrivalEvidence:true},ownerSectorIds:['area']};
+  const data={parkings:[parking],lines:[{id:'walk',ownerSectorIds:['area']}]};
+  for(const selection of [undefined,{id:'area',kind:'AREA'},{id:'arrival',kind:'PARKING'}])
+   expect(sectorAccess(data,selection)).toEqual({parkings:[parking],lines:[]});
+ });
  const parking={id:'shared',ownerSectorIds:['s1','s2']},other={id:'other',ownerSectorIds:['s3']};
  const data={parkings:[parking,other,{id:'unlinked',ownerSectorIds:[]}],lines:[{id:'path',ownerSectorIds:['s1']}]};
  it('keeps access inside containers until their sector is opened',()=>{
