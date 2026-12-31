@@ -140,3 +140,143 @@ class FormationIndex(unittest.TestCase):
         write()
         with self.assertRaises(ValueError):
             self.verify()
+
+    def amendment(self):
+        state = dict(record=dict(id=self.child, revision=1, kind='PROBLEM', parentId=self.sector,
+                                 visibility='PUBLIC', stage='DEVELOPMENT_STARTED'),
+                     corrections={}, createdByHuman=False, contributions=[self.claim])
+        self.steps = [dict(revision=1, state=state)]
+        self.row['changes'] = self.steps
+        self.row['revision'] = self.member['revision'] = 3
+        stage = 'DEVELOPMENT_ADVANCED'
+        before = dict(state, record=dict(state['record'], stage=stage, revision=2), corrections=dict(stage=stage))
+        self.steps.append(dict(revision=2, state=before, actor='service:rockexplorer:guide-stage',
+                               operation='EDIT', machineStage=True))
+        self.packets = []
+        self.add_grade('1')
+
+    def add_grade(self, label):
+        prev = self.steps[-1]['state']
+        claim = prev['contributions'][0]
+        mutation, decision = str(uuid4()), str(uuid4())
+        evidence = index.sha(label.encode())
+        reading = dict(id=label, sourceId=self.source, evidenceIds=[evidence])
+        new = dict(gradeReadings=[reading])
+        old = prev['record'].get('information', {}).get('gradeReadings', [])
+        updated = dict(schemaVersion=1, gradeReadings=old + [reading])
+        rev = len(self.steps) + 1
+        revised = dict(claim, fields=dict(claim['fields'], information=updated),
+                       claimIds=claim['claimIds'] + [evidence], revision=claim['revision'] + 1)
+        after = dict(prev, contributions=[revised], record=dict(prev['record'], revision=rev, information=updated))
+        self.steps.append(dict(revision=rev, actor='service:rockingest', operation='EDIT', state=after,
+                               mutation=mutation, decision=decision))
+        action = dict(recordId=self.child, revision=rev-1, decision='enrich', finding='sample')
+        packet = dict(contract='rockingest.guide-revision.v1', operation='AMEND', sourceId=self.source,
+                      original=self.digest, guide='Shared', request=mutation, scope='scope', importer='pin',
+                      plan=dict(subject='climbing', sectorId=self.sector, actions=[action]),
+                      edits=[dict(field='boulderGrades', assessment=evidence, finding='sample', value=new)])
+        digest = index.sha(index.canonical(packet))
+        grant = dict(id=decision, contract='platform.guide-revision.v1', operation='AMEND', destination='rockdb',
+                     manifest=digest, kind='SERVICE', original=self.digest, request=mutation, sector=self.sector,
+                     actions=1, scope='scope', importer='pin')
+        self.packets.append(dict(id=mutation, packet=packet, grant=grant, digest=digest))
+        self.row['revision'] = self.member['revision'] = rev
+
+    def check_amendment(self):
+        def query(sql):
+            if 'FROM climbing.records' in sql:
+                return [self.row]
+            self.assertIn("response->'complete'='true'", sql)
+            self.assertIn("response->'actions'=request#>'{p,plan,actions}'", sql)
+            return self.packets
+        index.verify(self.packet, query, self.pins)
+
+    def test_multiple_additive_observations_keep_original(self):
+        self.amendment()
+        self.add_grade('2')
+        self.check_amendment()
+        with patch.dict(self.member, beforeEvidence=self.packets[0]['packet']['edits'][0]['assessment']):
+            with self.assertRaises(ValueError):
+                self.check_amendment()
+
+    def test_replacement_or_missing_history(self):
+        self.amendment()
+        self.add_grade('1')
+        with self.assertRaises(ValueError):
+            self.check_amendment()
+        self.amendment()
+        self.steps.pop(1)
+        with self.assertRaises(ValueError):
+            self.check_amendment()
+        self.amendment()
+        self.packets.clear()
+        with self.assertRaises(ValueError):
+            self.check_amendment()
+
+    def test_protected_and_reverted_changes(self):
+        self.amendment()
+        self.add_grade('2')
+        step = self.steps[2]
+        state = step['state']
+        for target, delta in [
+            (self.steps[1], dict(machineStage=False)), (step, dict(actor='human')),
+            (step, dict(operation='ARCHIVE')), (step, dict(decision='substituted')),
+            (state, dict(reviewHold=True)), (state, dict(createdByHuman=True)),
+            (state, dict(corrections={'grade': 'protected'})),
+            (state, dict(record=dict(state['record'], parentId=str(uuid4())))),
+        ]:
+            with patch.dict(target, delta), self.assertRaises(ValueError):
+                self.check_amendment()
+        for delta in [dict(withdrawn=True), dict(unverified=True), dict(markedReview=True),
+                      dict(key='replaced'), dict(claimIds=['other']), dict(revision=4),
+                      dict(fields=dict(state['contributions'][0]['fields'], sources=[]))]:
+            with patch.dict(state, contributions=[dict(state['contributions'][0], **delta)]):
+                with self.assertRaises(ValueError):
+                    self.check_amendment()
+
+    def test_reject_substituted_amendment(self):
+        self.amendment()
+        item = self.packets[0]
+        for delta in [dict(kind='USER'), dict(manifest='other'), dict(original='other'), dict(scope='other')]:
+            with patch.dict(item['grant'], delta), self.assertRaises(ValueError):
+                self.check_amendment()
+        with patch.dict(item['packet'], guide='different'), self.assertRaises(ValueError):
+            self.check_amendment()
+        for key, value in [('sourceId', str(uuid4())), ('guide', 'other')]:
+            packet = dict(item['packet'], **{key: value})
+            digest = index.sha(index.canonical(packet))
+            with patch.dict(item, packet=packet, digest=digest, grant=dict(item['grant'], manifest=digest)):
+                with self.assertRaises(ValueError):
+                    self.check_amendment()
+
+    def test_signed_edit_must_be_only_new_bound_readings(self):
+        for change in ('replace', 'other-field', 'evidence', 'action', 'order', 'source'):
+            with self.subTest(change=change):
+                self.amendment()
+                self.add_grade('2')
+                item = self.packets[1]
+                packet = copy.deepcopy(item['packet'])
+                edit = packet['edits'][0]
+                reading = edit['value']['gradeReadings'][0]
+                if change == 'replace':
+                    reading['id'] = '1'
+                elif change == 'other-field':
+                    edit['value']['grade'] = 'changed'
+                elif change == 'evidence':
+                    reading['evidenceIds'] = [self.evidence]
+                elif change == 'action':
+                    packet['plan']['actions'][0]['recordId'] = str(uuid4())
+                elif change == 'order':
+                    packet['plan']['actions'][0]['revision'] = 1
+                else:
+                    reading['sourceId'] = str(uuid4())
+                digest = index.sha(index.canonical(packet))
+                item.update(packet=packet, digest=digest, grant=dict(item['grant'], manifest=digest))
+                with self.assertRaises(ValueError):
+                    self.check_amendment()
+
+    def test_changed_history_cannot_be_empty_or_out_of_order(self):
+        self.amendment()
+        for steps in ([], self.steps[::-1], self.steps[:1] + self.steps[2:] * 2):
+            with patch.dict(self.row, changes=steps), self.assertRaises(ValueError):
+                self.check_amendment()
