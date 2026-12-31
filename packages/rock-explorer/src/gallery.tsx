@@ -1,5 +1,6 @@
 import {ObjectIcon} from '@topomare/rockexplorer/ObjectIcon'
 import {GuideOverlay} from './GuideOverlay'
+import {mapGroups} from './map-groups'
 import {toneQuery} from './photo-tone'
 import { createContext, useContext, useState } from 'react'
 import { Button, DialogPanel, Segmented } from '@topomare/ui'
@@ -152,6 +153,10 @@ export function PlaceMaps({ctx,item}:{ctx:Context;item:Item}) {
     ? <small>{t('No map assigned to this place. Related pages may show other formations.',
         'Sem mapa atribuído a este local. As páginas relacionadas podem mostrar outras formações.')}</small>
     : null
+  const groups=mapGroups(item,views)
+  const group=index===undefined?undefined:groups.get(views[index]?.id)
+  const groupName=(n:number)=>t('Map','Mapa')+' '+n
+  const figureName=(m:Slide)=>m.source?.joinedPages?t('Joined figure','Figura unida'):t('Figure','Figura')
   const title=t('Original guide map','Mapa original do guia')
   const image=index===undefined?undefined:views[index]
   function caption(m:Slide) {
@@ -162,6 +167,13 @@ export function PlaceMaps({ctx,item}:{ctx:Context;item:Item}) {
     const role=s?.joinedPages?t('Joined figure','Figura unida'):figure?t('Figure','Figura'):s?.role==='PAGE'?t('Full page','Página inteira'):t('Guide map','Mapa do guia')
     return [mapPurpose(m,t), mapAttribution(m), role,mapPagination(m,t)].filter(Boolean).join(' · ')
   }
+  function context(m:Slide,i:number){
+    const linked=groups.get(views[i].id)
+    if(!linked)return caption(m)
+    const joined=linked.figure.source?.joinedPages
+    const parent=m.source?.role==='PAGE'&&figureName(linked.figure)+(joined?' (PDF '+joined.join('–')+')':'')
+    return [groupName(linked.number),parent,caption(m)].filter(Boolean).join(' · ')
+  }
   return <div className="rx-actions">
     <Button icon={<Expand />} onClick={()=>select(0)}>{title}</Button>
     {image && index!==undefined && <DialogPanel open unmountOnClose width="96vw" title={title+' · '+item.name}
@@ -169,16 +181,27 @@ export function PlaceMaps({ctx,item}:{ctx:Context;item:Item}) {
         <Button flat icon={zoom?<ZoomOut/>:<ZoomIn/>} aria-label={zoom?t('Fit','Ajustar'):t('Zoom','Ampliar')} onClick={()=>setZoom(!zoom)} />
         <Button onClick={()=>select()}>{t('Close','Fechar')}</Button>
       </>}>
+      {group&&<div className="rx-map-group" role="group" aria-label={groupName(group.number)} data-map-id={group.mapId}>
+        <strong>{groupName(group.number)}</strong>
+        {group.members.map(m=>{
+          const i=views.indexOf(m)
+          const role=m===group.figure?figureName(m):t('Full page','Página inteira')
+          const pages=m.source?.joinedPages??[m.source?.page]
+          return <Button key={m.id} size="small" aria-pressed={i===index} title={context(m,i)}
+            data-view={i+1} data-reference={m.id} data-asset={m.assetId} data-role={m.source?.role}
+            onClick={()=>select(i)}>{role} · PDF {pages.join('–')}</Button>
+        })}
+      </div>}
       {views.length>1 ? <label className="rx-ink-select rx-map-select">{t('Map view','Vista do mapa')}
         <select value={index} onChange={e=>select(Number(e.target.value))}>
-          {views.map((view,i)=><option key={view.id} value={i}>{i+1} / {views.length} · {caption(view)}</option>)}
+          {views.map((view,i)=><option key={view.id} value={i}>{i+1} / {views.length} · {context(view,i)}</option>)}
         </select>
-        <span className="rx-map-caption" aria-hidden="true">{index+1} / {views.length} · {caption(image)}</span>
+        <span className="rx-map-caption" aria-hidden="true">{index+1} / {views.length} · {context(image,index)}</span>
       </label> : <strong className="rx-map-caption">{caption(image)}</strong>}
       {failed ? <div role="alert">{t('Image unavailable','Imagem indisponível')}
         <Button onClick={()=>select(index)}>{t('Retry','Repetir')}</Button></div>
         : <div key={image.id} className="rx-lightbox" data-zoom={zoom} tabIndex={0}>
-          <img alt={caption(image)+' · '+item.name} src={'/api/v1/explorer/media/'+image.sha256} onError={()=>setFailed(true)}/>
+          <img alt={context(image,index)+' · '+item.name} src={'/api/v1/explorer/media/'+image.sha256} onError={()=>setFailed(true)}/>
         </div>}
       <p className="rx-dim">{mapNotice(image,t)}</p>
     </DialogPanel>}
