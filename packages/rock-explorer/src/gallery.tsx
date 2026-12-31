@@ -17,7 +17,8 @@ function mapPurpose(image: Slide,t: Context['t']) {
     case 'HISTORICAL': return t('Historical reference','Referência histórica')
     case 'ACCESS_DRAWING': return t('Access illustration','Ilustração de acesso')
     case 'OVERVIEW': return t('Geographic overview','Enquadramento geográfico')
-    default: return t('Purpose not recorded','Finalidade por indicar')
+    // PDF pages and figures carry a citation, with no separate purpose field.
+    default: return undefined
   }
 }
 
@@ -27,7 +28,7 @@ function webCaption(image:Slide,t:Context['t']){
   const purpose=mapPurpose(image,t)
   const {gallery,entry,variant}=source.web
   return [purpose,t('Gallery','Galeria')+' '+gallery,t('Entry','Entrada')+' '+entry,
-    variant==='original'?t('Original','Original'):t('Indexed JPEG','JPEG indexado')].join(' · ')
+    variant==='original'?t('Original','Original'):t('Indexed JPEG','JPEG indexado')].filter(Boolean).join(' · ')
 }
 
 function mapNotice(image:Slide,t:Context['t']){
@@ -118,6 +119,15 @@ function useAlbum(item: Item, rows?: Item[], preview?: Context['originalPreview'
 
 // Reader links are book entry points and may open on a different formation.
 // Only owner media can open this place's overview. No book or page guessing.
+// The importer appends this exact suffix to a PDF citation. Present the
+// structured sheet once. Never infer purpose or printed numbers from text.
+function mapAttribution(m:Slide,attribution=m.attribution){
+  const s=m.source
+  if(m.kind!=='SOURCE_MAP'||!s?.page||s.role==='WEB'||m.pages&&!s.joinedPages)return attribution
+  const suffix=' · PDF p. '+(s.joinedPages?.join('–')??s.page)
+  return attribution?.endsWith(suffix)?attribution.slice(0,-suffix.length):attribution
+}
+
 function mapPagination(m:Slide,t:Context['t']){
   const s=m.source
   const sheets=s?.joinedPages ?? m.pages ?? (s?.page?[s.page]:[])
@@ -150,7 +160,7 @@ export function PlaceMaps({ctx,item}:{ctx:Context;item:Item}) {
     if(web)return [web, m.attribution].filter(Boolean).join(' · ')
     const figure=s?.role==='FIGURE'||m.pages
     const role=s?.joinedPages?t('Joined figure','Figura unida'):figure?t('Figure','Figura'):s?.role==='PAGE'?t('Full page','Página inteira'):t('Guide map','Mapa do guia')
-    return [mapPurpose(m,t), m.attribution, role,mapPagination(m,t)].filter(Boolean).join(' · ')
+    return [mapPurpose(m,t), mapAttribution(m), role,mapPagination(m,t)].filter(Boolean).join(' · ')
   }
   return <div className="rx-actions">
     <Button icon={<Expand />} onClick={()=>select(0)}>{title}</Button>
@@ -399,7 +409,7 @@ function Photo({ctx,item,rows,guide,album,current,index,stack,setPosition,siblin
         {pager}{!large && versions}{!large && adjustment}
         <Button flat icon={<Expand />} aria-label={t('Enlarge','Ampliar')} onClick={() => setLarge(true)} />
       </div>
-      {(picture.attribution||image.attribution) && <small>{picture.attribution||image.attribution}</small>}
+      {(picture.attribution||image.attribution) && <small>{mapAttribution(image,picture.attribution||image.attribution)}</small>}
       {!large && mapLinks}
       {bound.length>0 && <ol className="rx-group">{bound.map(id=><LegendRow key={id} ctx={ctx} item={item}
         image={image} route={{climbId:id,color:'currentColor'}} note={notes.get(id)} lookup={!siblings.loading && !siblings.failed}/>)}</ol>}
