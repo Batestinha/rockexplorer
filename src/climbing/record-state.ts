@@ -1,3 +1,5 @@
+import {NoticeCitationSchema,type NoticeCitation} from './notice-citation.js';
+export {NoticeCitationSchema} from './notice-citation.js';
 import {currentDevelopmentStage} from './retired-stage.js';
 import {TopoPresentationSchema} from '../model.js';
 import {z} from 'zod';
@@ -91,6 +93,7 @@ export const AdministrativeDecisionSchema=z.object({
     ctx.addIssue({code:'custom',message:'Expected distinct administrative branches consistent with status'});
 });
 export type RecordState={administrative?:z.infer<typeof AdministrativeDecisionSchema>|undefined;documentaryPhotos?:ClimbingRecord['media']|undefined;routeHistory?:z.infer<typeof RouteHistorySchema>|undefined;record:ClimbingRecord;createdByHuman:boolean;generatedByOwner?:boolean|undefined;derivedAccessId?:string|undefined;
+ noticeCitations?:NoticeCitation[]|undefined;
  hierarchyBasis?:string|undefined;
  ratingAuthority?:RatingAuthority|undefined;startingGrade?:StatedGrade|null|undefined;
  contributions:Contribution[];priorEditions?:Contribution[]|undefined;derivations?:OptionalRecordFields|undefined;corrections:OptionalRecordFields;
@@ -112,6 +115,7 @@ export type RecordState={administrative?:z.infer<typeof AdministrativeDecisionSc
  /** People's confirmations of unverified shown values (Rockdev CONFIRM), each bound to the value it confirmed. */
  confirmations?:Confirmation[]|undefined};
 export const RecordStateSchema:z.ZodType<RecordState,z.ZodTypeDef,unknown>=z.preprocess(publicRecordState,z.object({
+  noticeCitations:z.array(NoticeCitationSchema).max(64).optional(),
   administrative:AdministrativeDecisionSchema.optional(),
   documentaryPhotos:z.array(MediaReferenceSchema).min(1).max(4096).optional(),
   routeHistory:RouteHistorySchema.optional(),
@@ -137,6 +141,9 @@ export const RecordStateSchema:z.ZodType<RecordState,z.ZodTypeDef,unknown>=z.pre
   producerMarks:z.array(ProducerMarkSchema).max(4096).optional(),
   confirmations:z.array(ConfirmationSchema).max(100).optional(),
 }).strict().superRefine((state,ctx)=>{
+  if(state.noticeCitations&&(state.noticeCitations.some(c=>c.recordId!==state.record.id)||
+    new Set(state.noticeCitations.map(c=>c.ruleId)).size!==state.noticeCitations.length))
+    ctx.addIssue({code:'custom',message:'Wrong owner or duplicate access citation'});
   if(state.administrative&&(!['REGION','AREA','SECTOR'].includes(state.record.kind)||
     state.record.id!==state.administrative.recordId||state.administrative.revision>state.record.revision))
     ctx.addIssue({code:'custom',message:'Wrong administrative subject or revision'});

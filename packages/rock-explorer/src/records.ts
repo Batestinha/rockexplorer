@@ -1,3 +1,4 @@
+import type {NoticeCitation} from '@topomare/rockexplorer/climbing/notice-citation'
 import { useEffect, useRef, useState } from 'react'
 import type { Context } from '@rock/contract'
 import { isMachinePlace, placeNotKnown, type ChildFacts } from '@topomare/rockexplorer/climbing/explorer-browse'
@@ -119,7 +120,8 @@ type Facts = {
     blocked: boolean
     navigation: boolean
   }
-  accessNotices?: Array<{ placeId: string; placeName: string; placeKind?: string; text: string; unverified?: boolean; rule?: Observation; guide?: string }>
+  noticeCitations?: NoticeCitation[]
+  accessNotices?: Array<{ citation?: NoticeCitation; placeId: string; placeName: string; placeKind?: string; text: string; unverified?: boolean; rule?: Observation; guide?: string }>
   connectorRanges?: unknown[]
   protectionStyle?: string
   nameKnown?: boolean

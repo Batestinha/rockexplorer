@@ -1188,6 +1188,30 @@ FROM transitions t CROSS JOIN (VALUES ('description'),('information'),('climb'),
 LEFT JOIN climbing.mutations m ON m.actor=t.actor AND m.mutation_id=t.mutation_id
 WHERE t.total=t.head-t.first+1 AND t.fields ? k.field AND t.fields->k.field IS DISTINCT FROM t.prior->k.field`
 
+// A proposed rule cannot attest its own PDF. The isolated projection gets
+// the registered edition from operator preflight. Under the write lock use
+// only the independently authenticated grant for the same manifest.
+function noticeDocument(state,p,value,document){
+  const r=state.record
+  assert(document===p.original&&hex(document),'Missing or different authorized notice original')
+  const matches=s=>s.sourceId===p.sourceId
+  const refs=r.sources.filter(matches)
+  const claims=state.contributions.filter(c=>!c.withdrawn&&c.fields.sources?.some(matches))
+  const claim=claims[0],ref=refs[0]
+  assert(refs.length===1&&ref.kind==='file'&&!ref.url&&ref.guide===p.guide&&uuid(ref.subjectId)&&
+    (['AREA','SECTOR'].includes(r.kind)||ref.subjectId===value.subjectId)&&claims.length===1&&
+    !claim.markedReview&&!claim.unverified&&isDeepStrictEqual(claim.fields.sources.filter(matches),refs),
+    'Expected one active notice file contribution and exact subject')
+  const ids=claim.claimIds
+  assert(hex(ids[0])&&(
+    claim.key==='guide_index:'+r.id&&(ids.length===1||ids.length===2&&ids[1]===document)||
+    ids.length===4&&claim.key==='rockingest:edition:'+p.sourceId+':'+ids[2]&&ids[1]===document),
+    'Missing or conflicting notice file contribution')
+  for(const old of r.information?.accessRules??[])if(old.sourceId===p.sourceId)
+    assert(old.evidenceIds?.length===2&&old.evidenceIds[1]===document,
+      'Existing notice evidence differs from the approved original')
+}
+
 // Typed environmental testimony uses the owner's existing site-practice
 // storage. Only the signed condition tag carries semantics, never the prose.
 const environmentPrefix='rockingest:environment:'
@@ -1512,7 +1536,7 @@ function placeAccess(graph,p,core,histories){
           state.contributions.some(c=>!c.withdrawn&&c.fields.sources?.some(matches)),'Missing active formation source subject')
       }else assert(r.id===sector.id||(r.kind==='AREA'&&r.id===sector.parentId),'Outside the verified sector and area')
       const allowed=rock?['sectorRevision','subjectId','environment','accessRules']:['sectorRevision','description','navigation','accessRules']
-      assert(Object.keys(value).every(k=>allowed.includes(k)),'Unexpected access field')
+      assert(Object.keys(value).every(k=>allowed.includes(k)||k==='noticeCitation'),'Unexpected access field')
       patch={}
       if(Object.hasOwn(value,'description')){
         assert(typeof value.description==='string'&&value.description===value.description.trim(),'Send complete trimmed description')
@@ -1520,20 +1544,59 @@ function placeAccess(graph,p,core,histories){
       }
       const information=accessInformation(r,value,p,assessment,rock)
       if(information)patch.information=information
-      assert(Object.keys(patch).length,'No access change')
+      assert(Object.keys(patch).length||value.noticeCitation,'No access change')
     }
-    for(const field of Object.keys(patch)){
+    const citing=!hint&&Object.hasOwn(value,'noticeCitation')
+    if(p.edits.some(e=>Object.hasOwn(e.value,'noticeCitation'))&&!p.edits[i].value.webCapture)
+      noticeDocument(state,p,value,histories.get('noticeDocument'))
+    const protectedFields=new Set(Object.keys(patch))
+    if(citing){
+      protectedFields.add('information')
+      assert(!state.createdByHuman&&!state.corrections.sources&&!r.sourceResolution?.unresolved?.length&&
+        !r.verification?.unverified?.some(x=>x.field==='information'&&(!x.key||x.key==='accessRules')),
+        'Protected owner or unresolved notice')
+    }
+    for(const field of protectedFields){
       assert(!state.confirmations?.some(c=>c.field===field),'Human confirmation')
       if(!Object.hasOwn(state.corrections,field))continue
       const rows=histories.get(r.id)?.filter(x=>x.field===field)
       assert(rows?.length&&rows.every(x=>x.head===r.revision&&x.machine===true),'Human correction or unresolved '+field+' history')
     }
-    const next=core.editRecord(state,{expectedRevision:r.revision,mutationId:p.request,patch,reset:[]})
+    // A reference-only amendment must never rewrite the rule, its approval
+    // or an unrelated derivation. It still gets a real version and journal.
+    const next=Object.keys(patch).length?core.editRecord(state,{expectedRevision:r.revision,mutationId:p.request,patch,reset:[]}):
+      {...state,record:{...r,revision:r.revision+1}}
     const expected={...r,...patch,revision:r.revision+1}
     if(!r.grouping&&next.record.grouping)expected.grouping={membership:'AUTOMATIC',nameComponents:[]}
     assert.deepEqual(next.record,expected,'Unexpected change outside signed access fields')
     assert.deepEqual(next.contributions,state.contributions)
     assert.deepEqual(next.corrections,{...state.corrections,...patch},'Unexpected correction change')
+    if(citing||state.noticeCitations&&patch.information){
+      const rules=next.record.information?.accessRules??[]
+      for(const old of r.information?.accessRules??[]){
+        if(old.sourceId!==p.sourceId&&(citing||state.noticeCitations?.some(c=>c.ruleId===old.id)))
+          assert(rules.some(rule=>isDeepStrictEqual(rule,old)),'Preserve other notice sources')
+      }
+      const retained=(state.noticeCitations??[]).filter(c=>rules.some(rule=>
+        rule.id===c.ruleId&&digestValue(rule)===c.ruleSha256))
+      if(citing){
+        const citation=core.NoticeCitationSchema.parse(value.noticeCitation)
+        assert.deepEqual(citation,value.noticeCitation)
+        const rule=rules.find(rule=>rule.id===citation.ruleId)
+        assert(citation.recordId===r.id&&rule&&rule.id!=='rockingest:directions'&&
+          rule.sourceId===p.sourceId&&rule.evidenceIds?.length===2&&hex(rule.evidenceIds[0])&&
+          rule.evidenceIds[1]===p.original&&citation.ruleSha256===digestValue(rule)&&
+          r.sources.some(s=>s.kind==='file'&&s.sourceId===p.sourceId&&(s.guide??s.title)===p.guide),
+          'Notice owner, exact rule or approved source changed')
+        const index=retained.findIndex(c=>c.ruleId===rule.id)
+        assert(!isDeepStrictEqual(retained[index],citation),'Notice citation already present')
+        if(index<0)retained.push(citation)
+        else retained[index]=citation
+      }
+      if(retained.length)next.noticeCitations=retained
+      else delete next.noticeCitations
+      assert.deepEqual(core.RecordStateSchema.parse(next),next)
+    }
     changed.set(r.id,next)
   }
   return changed
@@ -4304,6 +4367,8 @@ async function run(){
         histories.set(row.id,[{...row,field:'placementSource'}])
       }
     }
+    if(p.plan.subject==='placeAccess'&&p.edits.some(e=>Object.hasOwn(e.value,'noticeCitation')))
+      histories.set('noticeDocument',grant.original)
     const independent=p.plan.subject==='placeAccess'&&p.edits[0]?.field==='independentAccess'
     if(independent){
       const {rows}=await query(accessScopeSQL,[ids[0],p.plan.sectorId])
