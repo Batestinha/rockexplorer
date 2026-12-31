@@ -7,14 +7,16 @@
 +              'Use one area arrival packet without media')
 +        map_edition(chapter,packet['guide'])
      if any(e.get('field')=='independentAccess' for e in packet['edits']):
-@@ -557,2 +561,6 @@
+@@ -557,2 +561,8 @@
                  v=e['value']
 +                if v.get('anchor')=='AREA':
 +                    ids.add(str(uuid.UUID(v['witness']['id'])))
++                    if v.get('previousAnchor'):
++                        ids.add(str(uuid.UUID(v['previousAnchor']['id'])))
 +                    if v.get('association')=='LINK':
 +                        ids.add(str(uuid.UUID(v['sector']['id'])))
                  if v['kind']=='PATH_SEGMENT' and 'splitFrom' in v:
-@@ -828,2 +836,9 @@
+@@ -828,2 +838,9 @@
                  previous=digest(before.get(rid)),stored=digest(geometry),record=digest(after[rid]))
 +            if e['value'].get('anchor')=='AREA':
 +                v=e['value']
@@ -26,11 +28,13 @@
          if packet['plan']['subject']=='cartography':
 --- a/project.py
 +++ b/project.py
-@@ -320,2 +320,6 @@
+@@ -320,2 +320,8 @@
              history[row['id']]=[dict(row,field='placementSource')]
 +    if any(p['plan']['subject']=='walkingNetwork' and p['edits'][0]['value'].get('anchor')=='AREA' for p in packets):
 +        check(len(packets)==1,'Use one area arrival packet')
 +        sql=Path('ops/guide-revision.mjs').read_text().split('export const mapDocumentSQL=`',1)[1].split('`',1)[0]
++        used=Path('ops/guide-revision.mjs').read_text().split('export const arrivalUseSQL=`',1)[1].split('`',1)[0]
++        history['arrivalInUse']=query("SELECT to_json(("+used.replace('$1','ARRAY['+','.join(ids)+']')+"))")
 +        history['arrivalDocuments']=query("SELECT coalesce(json_agg(g),'[]') FROM ("+sql.replace('$1',literal(packets[0]['sourceId']))+") g")
      proofs=[key for packet in packets for key in walk_proofs(packet)]
 --- a/ops/project.mjs
@@ -40,5 +44,5 @@
 +      ...(p.plan.subject==='walkingNetwork'&&p.edits[i].value.anchor==='AREA'?{arrival:{
 +        area:p.plan.sectorId,areaRevision:p.edits[i].value.areaRevision,region:p.edits[i].value.region,
 +        witness:p.edits[i].value.witness,original:p.original,sourceId:p.sourceId,association:p.edits[i].value.association,
-+        sector:p.edits[i].value.sector??null,navigation:false}}:{}),
++        sector:p.edits[i].value.sector??null,previousAnchor:p.edits[i].value.previousAnchor??null,navigation:false}}:{}),
        ...(['cartography','walkingNetwork'].includes(p.plan.subject)?{geography:{kind:next.record.kind,

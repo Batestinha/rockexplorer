@@ -108,12 +108,33 @@ const network=(p=parking,s=path,w=route)=>make('walkingNetwork',[[walk,w,0],[edg
 function areaEvidence({sectorRevision,...v},id=area,regionRevision=1){
   return {...v,anchor:'AREA',areaRevision:1,witness:{id,revision:1},region:{id:region,revision:regionRevision},association:'UNLINKED'}
 }
+function reappraise(id,child,revision=1){
+  return {...areaEvidence({kind:'PATH_SEGMENT'},id,revision),previousAnchor:{id:child,revision:1},
+    previousRevision:1,line,proofSha256,graphSha256}
+}
+test('an earlier sector comparison can be reviewed intact only when unused',()=>{
+  const g=structuredClone(graph)
+  citeMap(g.get(area))
+  const proof=new Map([...histories,['arrivalDocuments',[]],['arrivalInUse',false]])
+  const original=revise(g,make('walkingNetwork',[[edge,{...path,status:'UNKNOWN',direction:'BOTH'},0]]),core,proof).get(edge)
+  g.set(edge,original)
+  const packet=(patch={})=>make('walkingNetwork',[[edge,{...reappraise(area,sectorId),...patch}]],area)
+  const next=revise(g,packet(),core,proof).get(edge)
+  assert.deepEqual(next.record.line,original.record.line)
+  assert(next.record.spatial.evidenceIds.includes('direction:BOTH'))
+  assert(!next.record.spatial.evidenceIds.includes('sector:'+sectorId))
+  assert.equal(viewer(new Map(g).set(edge,next)).item(edge).details.arrivalEvidence,true)
+  for(const bad of [{line:{...line,coordinates:line.coordinates.slice(1)}},{previousRevision:2},
+      {previousAnchor:{id:other,revision:1}},{status:'OPEN'}])assert.throws(()=>revise(g,packet(bad),core,proof))
+  proof.set('arrivalInUse',true)
+  assert.throws(()=>revise(g,packet(),core,proof),/already referenced/)
+})
 function parkingLink(id,child,revision=1){
   return {...areaEvidence({kind:'PARKING'},id,revision),association:'LINK',previousRevision:1,sector:{id:child,revision:1}}
 }
 test('area arrival evidence has no inferred destination, route, permission or connection',()=>{
   const g=structuredClone(graph),w=citeMap(g.get(area))
-  const proof=new Map([...histories,['arrivalDocuments',[]]])
+  const proof=new Map([...histories,['arrivalDocuments',[]],['arrivalInUse',false]])
   const packet=(p={},s={})=>make('walkingNetwork',[[lot,{...areaEvidence(parking),...p},0],[edge,{...areaEvidence(path),...s},0]],area)
   const changes=revise(g,packet(),core,proof),all=new Map([...g,...changes]),index=viewer(all)
   assert.deepEqual([...changes.keys()],[lot,edge])
@@ -722,6 +743,9 @@ test('the owner persists, reconciles and reads back the precise decision and wal
           coverage,graph_sha256,trace,authored_sections,issued_at,expires_at)
           VALUES($1,$2,$3,'INSIDE',$4,'{"status":"MATCHED"}','[]',now(),now()+interval '1 day')`,
           [proofSha256,sourceId,row.request,graphSha256])
+        const oldLine=uid()
+        packets.unshift(make('walkingNetwork',[[oldLine,{...path,status:'UNKNOWN',direction:'BOTH'},0]],child),
+          make('walkingNetwork',[[oldLine,reappraise(plain,child,parent.revision)]],plain))
         const arrivalLot=uid(),arrivalLine=uid()
         packets.unshift(make('walkingNetwork',[[arrivalLine,areaEvidence(path,plain,parent.revision),0],
           [arrivalLot,areaEvidence(parking,plain,parent.revision),0]],plain),

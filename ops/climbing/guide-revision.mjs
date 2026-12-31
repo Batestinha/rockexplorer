@@ -2612,6 +2612,15 @@ function climbPlacement(graph,p,state,value,rows){
   return {placement,subjectId,rock,previous}
 }
 
+// The public preview must also see dependencies it cannot disclose. Return
+// only the existence of a live reference, never a private record or its ID.
+export const arrivalUseSQL=`SELECT EXISTS(
+ SELECT FROM climbing.projection_references d JOIN climbing.records r ON r.id=d.record_id
+ WHERE d.target_id=ANY($1::text[]) AND r.state#>>'{record,stage}'<>'ARCHIVED'
+ UNION ALL SELECT FROM climbing.records r WHERE r.state#>>'{record,kind}'='APPROACH'
+ AND r.state#>>'{record,stage}'<>'ARCHIVED' AND (r.state#>'{record,segmentIds}') ?| $1::text[]
+)`
+
 function geographyAmendment(graph,p,core,histories){
   const {subject,actions,sectorId}=p.plan,walk=subject==='walkingNetwork'
   const arrival=walk&&p.edits[0].value.anchor==='AREA'
@@ -2627,6 +2636,7 @@ function geographyAmendment(graph,p,core,histories){
       !r.sourceResolution?.unresolved?.length&&r.sources.some(s=>s.sourceId===p.sourceId&&s.guide===p.guide),
       'Use an active area or direct sector citation')
     mapDocument(state,witness.revision,p.sourceId,p.guide,p.original,histories.get('arrivalDocuments'))
+    assert(histories.get('arrivalInUse')===false,'Record already referenced by a walk or route, or missing dependency check')
     scope={anchor:'AREA',areaRevision:anchorRecord.revision,region:{id:ancestor.id,revision:ancestor.revision},
       witness:{id:r.id,revision:r.revision},association:'UNLINKED'}
   }
@@ -2678,6 +2688,34 @@ function geographyAmendment(graph,p,core,histories){
         const next=core.RecordStateSchema.parse({...state,corrections:{...state.corrections,sectorIds:[target.id]}})
         next.record={...core.resolveRecordState(next),revision:r.revision+1}
         assert.deepEqual(next.record,{...r,revision:r.revision+1,sectorIds:[target.id]},'Link changed unrelated parking data')
+        changes.set(id,next)
+        continue
+      }
+      if(value.previousAnchor){
+        const {previousAnchor,previousRevision,line,proofSha256,graphSha256}=value
+        const original=available(state),from=available(graph.get(previousAnchor.id))
+        assert.deepEqual(value,{...scope,kind,previousRevision:original.revision,previousAnchor:{id:from.id,revision:from.revision},
+          line:original.line,proofSha256,graphSha256})
+        assert(actions.length===1&&kind==='PATH_SEGMENT'&&a.decision==='correct'&&a.revision===previousRevision&&
+          from.kind==='SECTOR'&&from.parentId===sectorId&&original.parentId===sectorId&&
+          !original.generated&&!original.spatial.measurement&&!state.createdByHuman&&!state.beforeArchiveStage&&
+          !state.corrections.parentId&&!original.sourceResolution?.unresolved?.length&&
+          state.contributions.some(c=>c.key==='rockingest:walk:'+id&&c.claimIds[1]===p.original&&!c.withdrawn),
+          'Use one existing compared line and its original child anchor')
+        comparedSegment(state)
+        checkTrace(value,p.sourceId,histories.get(proofSha256))
+        const tags=original.spatial.evidenceIds
+        assert(tags.includes('rockingest:walk:v1')&&tags.includes('sector:'+from.id)&&
+          tags.includes('valhalla:'+proofSha256)&&tags.includes('graph:'+graphSha256)&&
+          tags.filter(k=>k.startsWith('access:')).every(k=>k==='access:UNKNOWN')&&
+          !tags.some(k=>k.startsWith('split:')||k.startsWith('arrival:')),'Changed comparison, access decision or previous anchor')
+        protect(state,['spatial','line','pathSections'],histories)
+        const evidenceIds=tags.map(k=>k==='sector:'+from.id?'arrival:'+sectorId:k)
+        evidenceIds.push('previousAnchor:'+from.id,'associationAssessment:'+assessment)
+        const spatial={...original.spatial,evidenceIds}
+        const next=core.RecordStateSchema.parse({...state,corrections:{...state.corrections,spatial}})
+        next.record={...core.resolveRecordState(next),revision:original.revision+1}
+        assert.deepEqual(next.record,{...original,revision:original.revision+1,spatial},'Source path changed')
         changes.set(id,next)
         continue
       }
@@ -4255,8 +4293,10 @@ async function run(){
       histories.set('mapEdition',(await query(mapEditionSQL,[p.sourceId,p.original])).rows)
     if(p.plan.subject==='sourceMapSpread'&&(p.edits[0].value.replacePage||p.edits[0].value.sharePages||p.edits[0].value.webMap||p.edits[0].value.edition))
       histories.set('mapRepair',(await query(mapRepairSQL,[ids[0]])).rows)
-    if(p.plan.subject==='walkingNetwork'&&p.edits[0].value.anchor==='AREA')
+    if(p.plan.subject==='walkingNetwork'&&p.edits[0].value.anchor==='AREA'){
       histories.set('arrivalDocuments',(await query(mapDocumentSQL,[p.sourceId])).rows)
+      histories.set('arrivalInUse',(await query(arrivalUseSQL,[ids])).rows[0].exists)
+    }
     if(p.plan.subject==='sourceMapSpread')
       histories.set(p.sourceId,(await query(mapDocumentSQL,[p.sourceId])).rows)
     const fixture=p.plan.subject==='fixtureRetirement'

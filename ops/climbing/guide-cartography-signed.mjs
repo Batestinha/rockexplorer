@@ -7,7 +7,7 @@ import {writeFileSync} from 'node:fs'
 import {execFile,execFileSync} from 'node:child_process'
 import {promisify} from 'node:util'
 import {canonicalValue} from '../../dist/climbing/record-state.js'
-import {accessScopeSQL,accessSQL,gradeDeliverySQL,mapEditionSQL,mapDocumentSQL,mapRepairSQL,inspectSpatialSQL,spatialSQL,treeSQL,treePhotoSQL} from './guide-revision.mjs'
+import {arrivalUseSQL,accessScopeSQL,accessSQL,gradeDeliverySQL,mapEditionSQL,mapDocumentSQL,mapRepairSQL,inspectSpatialSQL,spatialSQL,treeSQL,treePhotoSQL} from './guide-revision.mjs'
 
 const digest=x=>createHash('sha256').update(canonicalValue(x)).digest('hex')
 export async function signedCartography(db,store,url,packets){
@@ -43,7 +43,10 @@ export async function signedCartography(db,store,url,packets){
         proof[id]=(await db.query(accessSQL,[[id]])).rows
       }
       const v=p.edits[0].value
-      if(v.anchor==='AREA')proof.arrivalDocuments=(await db.query(mapDocumentSQL,[p.sourceId])).rows
+      if(v.anchor==='AREA'){
+        proof.arrivalDocuments=(await db.query(mapDocumentSQL,[p.sourceId])).rows
+        proof.arrivalInUse=(await db.query(arrivalUseSQL,[plan.actions.map(a=>a.recordId)])).rows[0].exists
+      }
       if(v.edition)proof.mapEdition=(await db.query(mapEditionSQL,[p.sourceId,p.original])).rows
       if(v.replacePage||v.sharePages||v.webMap||v.edition)proof.mapRepair=(await db.query(mapRepairSQL,[id])).rows
       if(plan.subject==='placeTree'){
@@ -89,6 +92,11 @@ export async function signedCartography(db,store,url,packets){
         for(const target of projection.rows){
           const stored=after.find(s=>s.record.id===target.id)
           assert.equal(digest(stored),target.after)
+          if(v.previousAnchor){
+            assert.deepEqual(stored.record.line,before.find(s=>s.record.id===target.id).record.line)
+            assert.deepEqual(target.arrival.previousAnchor,v.previousAnchor)
+            console.log('PASS signed unlinked reappraisal of exact path')
+          }
           assert.deepEqual(stored.record.sectorIds,v.sector?[v.sector.id]:[])
           assert.equal(stored.record.sectorId,null)
           assert.equal(stored.record.parkingId,null)
@@ -315,7 +323,7 @@ export async function signedCartography(db,store,url,packets){
       }
       assert.deepEqual(stored.record.spatial,row.geography.spatial)
       if(plan.subject==='walkingNetwork'){
-        const index=await store.explorer(['PUBLIC']),item=index.item(id)
+        const index=await new store.constructor(db).explorer(['PUBLIC']),item=index.item(id)
         assert.deepEqual(stored.record.segmentIds,row.geography.segmentIds)
         assert.equal(stored.record.parkingId,row.geography.parkingId)
         if(v.kind==='PATH_SEGMENT'){
@@ -353,7 +361,7 @@ export async function signedCartography(db,store,url,packets){
       }
       assert.deepEqual(stored.record.spatial.evidenceIds,
         ['rockingest:cartography:v1','basis:'+p.edits[0].value.basis,p.edits[0].assessment,original])
-      const index=await store.explorer(['PUBLIC']),item=index.item(id)
+      const index=await new store.constructor(db).explorer(['PUBLIC']),item=index.item(id)
       const {point,footprint,horizontalUncertaintyMetres}=stored.record.spatial
       if(v.placement){
         const prior=before.find(s=>s.record.id===id)

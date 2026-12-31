@@ -66,6 +66,8 @@ Include the ordinary name, description, stage, basis, precision and horizontalUn
 
 Check projection.rows[].arrival, geography and the walkingNetwork.arrival receipt. The record has an AREA parent, null sectorId and parkingId, empty sectorIds and segmentIds and no approach. origin:UNLINKED records the original decision. Inspect current links separately. In the viewer, unlinked lines appear dashed at local zoom and are selectable. Compare detail, map and a fresh area download. Inherited notices are retained.
 
+For an existing, unused sector comparison that the resident has independently reviewed as standalone, use one correct action. Supply only the UNLINKED scope above, kind PATH_SEGMENT, previousRevision, previousAnchor as the original child sector id and revision, the exact unchanged line and its proofSha256 and graphSha256. No access status beyond UNKNOWN, split or active route or walk reference is eligible. This preserves the identity, prior evidence, roles and geometry. Inspect arrival.previousAnchor. This operation is separate from changing geometry or notices.
+
 For a subsequently confirmed parking association use a separate single correct action at the current parking revision. Supply only the scope above with association changed to LINK, kind PARKING, previousRevision equal to the current parking revision and sector as an object with the child sector id and revision. This changes only sectorIds. A walk is a further sector-anchored decision. Reference the unchanged compared segment explicitly with shared true and its current id and revision in a journey under the same source. The earlier comparison and a link alone do not enable navigation.
 
 ### Reviewing earlier outlines

@@ -223,9 +223,10 @@ export class ClimbingExplorerIndex{
     for(const {record:r} of entries)if(r.parentId&&this.records.get(r.parentId)?.kind==='AREA'&&
       (r.kind==='PARKING'&&!r.sectorIds.length||r.kind==='PATH_SEGMENT'&&r.line)&&
       r.spatial.evidenceIds.includes('rockingest:walk:v1')&&r.spatial.evidenceIds.includes('arrival:'+r.parentId)&&
-      r.spatial.evidenceIds.includes('origin:UNLINKED'))this.arrivals.add(r.id);
-    for(const {record:r} of entries)if(r.kind==='APPROACH'&&r.stage!=='ARCHIVED')
-      for(const id of r.segmentIds)this.arrivals.delete(this.resolve(id)??id);
+      (r.spatial.evidenceIds.includes('origin:UNLINKED')||r.spatial.evidenceIds.some(k=>k.startsWith('previousAnchor:'))))
+      this.arrivals.add(r.id);
+    for(const {record:r} of entries)if(r.stage!=='ARCHIVED'&&(r.kind==='APPROACH'||r.route))
+      for(const id of r.route?ropedReferences(r):r.segmentIds)this.arrivals.delete(this.resolve(id)??id);
     for(const {record} of entries){
       if(record.kind!=='PARKING'||record.stage==='ARCHIVED'||!record.spatial.point||this.resolve(record.id)!==record.id)continue;
       const [x,y]=record.spatial.point.coordinates;
