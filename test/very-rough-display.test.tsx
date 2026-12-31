@@ -52,6 +52,10 @@ describe('uncertain positions across place types',()=>{
     expect(JSON.stringify(icons.paint['icon-opacity'])).toContain(`"veryRough"],false],["case",["boolean",["get","dimmed"],false],${veryRoughPresentation.markerOpacity*0.6},${veryRoughPresentation.markerOpacity}]`);
     // The ring image is registered with the place images and drawn on demand.
     expect(handlers.has('styleimagemissing')).toBe(true);
+    // The face remains faded relative to a sketch, with contrasting dashes on light and dark tiles.
+    expect(veryRoughPresentation.markerOpacity).toBeGreaterThanOrEqual(0.6);
+    expect(veryRoughPresentation.markerOpacity).toBeLessThan(0.7);
+    expect(veryRoughPresentation.halo).not.toBe(veryRoughPresentation.ring);
     expect(veryRoughPresentation.ringScale).toBeGreaterThan(sketchPresentation.ringScale);
     expect(veryRoughPresentation.ringScale).toBeLessThan(1);
   });

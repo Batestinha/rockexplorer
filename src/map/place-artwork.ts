@@ -29,7 +29,7 @@ export const parkingPinPresentation={role:'ACCESS',label:'Parking',color:'#1f293
 export const sketchPresentation={ring:'#64748b',ringScale:0.56,ringWidth:2,dash:[2,2]} as const;
 /** A very rough sketch point (isVeryRough, user 2026-11-10): the marker faded, and a dashed ring beyond the grey
  * sketch ring. Sizes are in the 40-unit marker box, like the sketch ring's radius. */
-export const veryRoughPresentation={ring:'#64748b',ringScale:0.76,ringWidth:2.4,dash:[5,3.5],markerOpacity:0.4} as const;
+export const veryRoughPresentation={ring:'#334155',halo:'#fff',haloWidth:2,ringScale:0.76,ringWidth:2.4,dash:[5,3.5],markerOpacity:0.66} as const;
 export const VERY_ROUGH_RING_IMAGE='rockexplorer-very-rough-ring';
 
 /**
@@ -267,9 +267,11 @@ export function veryRoughRingImage():ImageData {
   const context=canvas.getContext('2d',{willReadFrequently:true});
   if(!context)throw new Error('Browser cannot draw place markers');
   context.scale(MARKER_IMAGE_SCALE,MARKER_IMAGE_SCALE);
-  const {ring,ringScale,ringWidth,dash}=veryRoughPresentation;
-  context.setLineDash([...dash]);context.lineWidth=ringWidth;context.strokeStyle=ring;
-  context.beginPath();context.arc(40,40,40*ringScale,0,Math.PI*2);context.stroke();
+  const {ring,halo,haloWidth,ringScale,ringWidth,dash}=veryRoughPresentation;
+  context.setLineDash([...dash]);
+  context.beginPath();context.arc(40,40,40*ringScale,0,Math.PI*2);
+  context.lineWidth=ringWidth+haloWidth;context.strokeStyle=halo;context.stroke();
+  context.lineWidth=ringWidth;context.strokeStyle=ring;context.stroke();
   const data=context.getImageData(0,0,pixels,pixels);
   return new ImageData(new Uint8ClampedArray(data.data),pixels,pixels);
 }

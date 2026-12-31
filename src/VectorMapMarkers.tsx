@@ -58,8 +58,10 @@ const Glyph=memo(function Glyph({image,obsolete,veryRough,sketch,dimmed}:Pick<Pi
   const opacity=(obsolete?obsoletePresentation.markerOpacity:1)*
     (veryRough?rough.markerOpacity*(dimmed ? .6 : 1):dimmed ? .45 : sketch ? .7 : 1);
   return <>
-    {veryRough&&<circle cx="20" cy="20" r={40*rough.ringScale} stroke={rough.ring} strokeWidth={rough.ringWidth}
-      strokeDasharray={rough.dash.join(' ')} fill="none" opacity={dimmed ? .45 : .95}/>}
+    {veryRough&&<g strokeDasharray={rough.dash.join(' ')} fill="none" opacity={dimmed ? .45 : .95}>
+      <circle cx="20" cy="20" r={40*rough.ringScale} stroke={rough.halo} strokeWidth={rough.ringWidth+rough.haloWidth}/>
+      <circle cx="20" cy="20" r={40*rough.ringScale} stroke={rough.ring} strokeWidth={rough.ringWidth}/>
+    </g>}
     <g opacity={opacity}><Face marker={marker}/></g>
     {obsolete&&<g opacity={dimmed ? .5 : 1}><Obsolete/></g>}
   </>;
