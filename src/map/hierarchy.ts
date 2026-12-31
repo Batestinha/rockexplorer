@@ -226,6 +226,14 @@ export function buildMapNodesV1(places: readonly HierarchyPlace[], zoom: number,
     const box=geometryBounds(place.footprint),opening=containerOpeningBounds(place),steps=opening&&viewport?.containerScreen&&containerZoomSteps(opening,viewport.containerScreen);
     const threshold=place.kind==='BOULDER'?Infinity:MAP_PLACE_EXPANSION_ZOOMS[place.kind];
     if (place.kind==='PLACE'||descendants.length && branchOpen(place,zoom,levels,opened,viewport,expansion?.selectedBoulder)) {
+      // A boundary keeps an opened selection visible. A point-only selection
+      // needs its own pin alongside the children, never a borrowed anchor.
+      if (place.placeId===options.selectedId && physicalContainer(place) && !box) {
+        const point=markerPoint(place);
+        if(point && inside(point)) nodes.push({kind:'PLACE',key:'place:'+place.placeId,placeId:place.placeId,
+          point,bounds:[point,point],...(opening?{containerBounds:opening}:{}),
+          immediateMemberCount:1,underlyingPlaceCount:1,children:[],nextExpansionZoom:null});
+      }
       for (const child of descendants) visit(child);
       return;
     }

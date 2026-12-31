@@ -54,3 +54,36 @@ describe('display-only climbing hierarchy',()=>{
     }
   });
 });
+
+describe('selected container after expansion',()=>{
+  const area={...place('focus','AREA',null,point),sketch:true,openingBounds:[[-9.4397,38.891],[-9.4368,38.8933]] as [[number,number],[number,number]]}
+  const child=place('child','SECTOR','focus',[-9.4373,38.892])
+  const open={openContainerIds:[area.placeId]}
+  const selected={selectedId:area.placeId}
+  it('retains the selected point when children open, without re-counting them',()=>{
+    const rows=[area,child]
+    const before=structuredClone(rows)
+    for(const width of [390,1440]){
+      const screen={...view,containerScreen:{width,height:844}}
+      for(const zoom of [15.5,17,19]){
+        const pins=buildMapNodesV1(rows,zoom,screen,open,selected)
+        expect(pins.filter(p=>p.key==='place:focus')).toHaveLength(1)
+        if(zoom>=17){
+          expect(pins.map(p=>p.key)).toEqual(['place:child','place:focus'])
+          expect(pins[1]).toMatchObject({point,children:[],underlyingPlaceCount:1,nextExpansionZoom:null})
+        }
+      }
+    }
+    expect(rows).toEqual(before)
+  })
+  it('does not pin other ancestors, offscreen positions, boundaries or display-only anchors',()=>{
+    const here={...view,west:-9.438}
+    const polygon={type:'Polygon' as const,coordinates:[[point,[-9.437,38.893],[-9.436,38.892],point]]}
+    for(const nodes of [
+      buildMapNodesV1([area,child],19,view,open),
+      buildMapNodesV1([area,child],19,here,open,selected),
+      buildMapNodesV1([{...area,footprint:polygon},child],19,view,open,selected),
+      buildMapNodesV1([{...area,labelPoint:null},child],19,view,open,selected)
+    ])expect(nodes.map(n=>n.key)).toEqual(['place:child'])
+  })
+})
