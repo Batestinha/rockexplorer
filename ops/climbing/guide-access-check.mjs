@@ -3,7 +3,7 @@ import {createHash,randomUUID} from 'node:crypto'
 import {readFileSync} from 'node:fs'
 import assert from 'node:assert/strict'
 import * as core from '/workspace/dist/climbing/record-state.js'
-import {packet,revise,accessSQL,gradeDeliverySQL} from './guide-revision.mjs'
+import {packet,revise,accessSQL,gradeDeliverySQL,noticeDeliverySQL} from './guide-revision.mjs'
 
 const sorted=v=>Array.isArray(v)?v.map(sorted):v&&typeof v==='object'?
   Object.fromEntries(Object.keys(v).sort().map(k=>[k,sorted(v[k])])):v
@@ -71,6 +71,122 @@ const cite=(delta={})=>request([{sectorRevision:2,noticeCitation:{...noticeCitat
 const cited=revise(next,cite(),core,history(true)).get(areaId)
 assert.deepEqual(cited,{...next.get(areaId),noticeCitations:[noticeCitation],record:{...next.get(areaId).record,revision:3}})
 assert.deepEqual(revise(graph,request([{...area,noticeCitation}],[areaId]),core,history(true)).get(areaId).noticeCitations,[noticeCitation])
+// A chapter can have several file subjects. Only the exact sealed origin
+// and an existing authenticated rule permit a credit-only change.
+{
+  const input=structuredClone(next),owner=input.get(sectorId),r=owner.record
+  const refs=[...r.sources,{...r.sources[0],subjectId:randomUUID()}]
+  r.sources=refs
+  const contribution=owner.contributions[0]
+  contribution.key='rocksuite:'+sourceId+':'+sectorId
+  contribution.fields.sources=structuredClone(refs)
+  const withheld=r.information.accessRules.find(x=>x.id==='rockingest:withheld')
+  const page={reference:'Arrival',authority:'Fixture office',url:'https://public.example/page',observed:'2026-03-02'}
+  const credit={...noticeCitation,recordId:sectorId,ruleId:withheld.id,ruleSha256:hash(encode(withheld)),supporting:[page]}
+  const value={noticeBasis:'delivery',sectorRevision:2,noticeCitation:credit}
+  const origin={id:sectorId,head:2,source:sourceId,original,sector:sectorId,guide,assessment,
+    delivery:hash('first'),current_delivery:hash('current')}
+  const audit=rows=>history(true).set(sectorId,[{field:'information',machine:true,head:2}]).set('noticeDelivery',rows)
+  const check=(v=value,rows=[origin])=>revise(input,request([v],[sectorId],2),core,audit(rows)).get(sectorId)
+  assert.deepEqual(check(),{...owner,record:{...r,revision:3},noticeCitations:[credit]})
+  if(process.env.CHECK_NOTICE_PROJECTOR==='1'){
+    const {execFileSync}=await import('node:child_process')
+    const p=request([value],[sectorId],2)
+    const body=JSON.stringify([[p],[...input.values()],false,null,Object.fromEntries(audit([origin]))])
+    const {rows}=JSON.parse(execFileSync(process.execPath,['/proof/project.mjs'],{input:body}))
+    assert.equal(rows.length,1)
+    assert.equal(rows[0].manifest,hash(encode(p)))
+    assert.equal(rows[0].after,hash(encode(check())))
+    assert.deepEqual(rows[0].access.noticeCitations,[credit])
+    assert.deepEqual(rows[0].access.accessRules,r.information.accessRules)
+  }
+  for(const rows of [[],[origin,origin],...[{source:id},{head:1},{original:assessment},{guide:'Another'},
+      {assessment:original},{sector:id},{current_delivery:null}].map(delta=>[{...origin,...delta}])])
+    assert.throws(()=>check(value,rows),/sealed delivery/)
+  assert.throws(()=>check({...value,navigation:{status:'clear'}}),/citation-only/)
+  for(const supporting of [[],[page,page],[{...page,url:'javascript:alert(1)'}],[{...page,observed:'2026-02-29'}]])
+    assert.throws(()=>check({...value,noticeCitation:{...credit,supporting}}))
+  // The actual owner can be the AREA. An anchor revision advances
+  // independently and must never be substituted for the owner's revision.
+  {
+    const branch=structuredClone(input),parent=branch.get(areaId)
+    branch.get(sectorId).record.revision=7
+    parent.record.sources=structuredClone(refs)
+    parent.contributions[0].fields.sources=structuredClone(refs)
+    parent.contributions[0].key='rocksuite:'+sourceId+':'+areaId
+    const citation={...noticeCitation,supporting:[page]}
+    const attach=(sectorRevision,revision,anchor)=>revise(branch,
+      request([{sectorRevision,noticeBasis:'delivery',noticeCitation:citation}],[areaId],revision),
+      core,history(true).set('noticeDelivery',[{...origin,id:areaId,sector:anchor}]))
+    const updated=attach(7,2,sectorId)
+    assert.deepEqual([...updated.keys()],[areaId])
+    assert.deepEqual(updated.get(areaId),{...parent,record:{...parent.record,revision:3},noticeCitations:[citation]})
+    assert.throws(()=>attach(2,2,sectorId),/Stale access/)
+    assert.throws(()=>attach(7,7,sectorId),/Stale access/)
+    assert.throws(()=>attach(7,2,id),/sealed delivery/)
+  }
+  const testDatabase=process.env.CLIMBING_TEST_DATABASE_URL??process.env.NOTICE_TEST_DATABASE_URL
+  if(testDatabase){
+    const url=new URL(testDatabase)
+    assert(url.hostname==='127.0.0.1'&&url.pathname==='/climbing_test')
+    const {default:pg}=await import('pg')
+    const client=new pg.Client({connectionString:url.href})
+    await client.connect()
+    try{
+      // This fixture uses only transaction-local tables, before migrations.
+      await client.query(`BEGIN;
+        CREATE TEMP TABLE records(id text,revision bigint,state jsonb);
+        CREATE TEMP TABLE changes(record_id text,revision bigint,operation text,actor text,mutation_id uuid,decision_id text,state jsonb);
+        CREATE TEMP TABLE climb_heads(source_id uuid,climb_id text,revision_id uuid,revision bigint,operation text,context_ids text[]);
+        CREATE TEMP TABLE climb_deliveries(source_id uuid,climb_id text,idempotency_key uuid,revision_id uuid,payload_sha256 text,payload jsonb,proof jsonb);
+        CREATE TEMP TABLE mutations(actor text,mutation_id uuid,request_sha256 text,request jsonb)`)
+      const sourceDocumentId=randomUUID(),assembly={id:randomUUID(),dependencySha256:hash('inputs')}
+      const actor='service:rockingest',p=request([sector],[sectorId]),manifest=hash(encode(p))
+      const signed={contract:'platform.guide-revision.v1',operation:'AMEND',kind:'SERVICE',id:decision,manifest,
+        scope:p.scope,request:p.request,sector:sectorId,original,importer}
+      const prior=structuredClone(owner)
+      prior.record.revision=1
+      delete prior.record.information
+      delete prior.corrections.information
+      await client.query('INSERT INTO records VALUES($1,2,$2)',[sectorId,owner])
+      await client.query('INSERT INTO mutations VALUES($1,$2,$3,$4)',[actor,p.request,manifest,{p,grant:signed}])
+      await client.query("INSERT INTO changes VALUES($1,2,'EDIT',$2,$3,$4,$5)",[sectorId,actor,p.request,decision,owner])
+      for(const revision of [1,2]){
+        const idempotencyKey=randomUUID(),revisionId=randomUUID()
+        const payload={contract:'rocksuite.source-contribution.v2',operation:'UPSERT',revision,revisionId,idempotencyKey,
+          sourceId,climbId:id,assembly,sourceDocumentId,sourceSha256:original,sources:[{sourceDocumentId,sha256:original}],
+          records:[{id:sectorId,revision:contribution.revision,fields:contribution.fields,evidenceIds:contribution.claimIds}]}
+        const payloadSha256=hash(encode(payload)),proof={contract:'rocksuite.climb-seal.v1',payloadSha256,
+          idempotencyKey,assemblyId:assembly.id,dependencySha256:assembly.dependencySha256,evidenceSha256:assessment}
+        await client.query('INSERT INTO climb_deliveries VALUES($1,$2,$3,$4,$5,$6,$7)',
+          [sourceId,id,idempotencyKey,revisionId,payloadSha256,payload,proof])
+        if(revision===1)await client.query("INSERT INTO changes VALUES($1,1,'CLIMB_DELIVERY',$2,$3,$4,$5)",
+          [sectorId,actor,idempotencyKey,assembly.id,prior])
+        else await client.query("INSERT INTO climb_heads VALUES($1,$2,$3,2,'UPSERT',$4)",[sourceId,id,revisionId,[sectorId]])
+      }
+      const lookup=async()=> (await client.query(noticeDeliverySQL.replaceAll('climbing.','pg_temp.'),[sectorId])).rows
+      assert.deepEqual(check(value,await lookup()),check())
+      for(const change of [
+        "UPDATE pg_temp.climb_heads SET operation='WITHDRAW'",
+        "UPDATE pg_temp.mutations SET request_sha256='wrong'",
+        "UPDATE pg_temp.climb_deliveries SET proof=proof-'assemblyId'",
+        "UPDATE pg_temp.climb_deliveries SET payload=payload#-'{records,0,evidenceIds}' WHERE payload->>'revision'='2'",
+        "UPDATE pg_temp.changes SET state=state-'contributions' WHERE revision=1"]){
+        await client.query('SAVEPOINT fault')
+        await client.query(change)
+        assert.deepEqual(await lookup(),[])
+        await client.query('ROLLBACK TO fault')
+      }
+      console.log('PASS prior signed notice SQL, refreshed head, withdrawal, grant, seal, claim and history drift')
+    }finally{await client.query('ROLLBACK');await client.end()}
+  }
+  owner.pendingCorrections={description:'Protected'}
+  assert.throws(()=>check(),/hold/)
+  delete owner.pendingCorrections
+  contribution.fields.sources.pop()
+  assert.throws(()=>check(),/distinct subjects/)
+  console.log('PASS delivery-bound multi-subject withheld references, drift, holds and unsafe pages')
+}
 if(process.env.CHECK_NOTICE_PROJECTOR==='1'){
   const {execFileSync}=await import('node:child_process')
   for(const [states,p] of [[graph,request([{...area,noticeCitation}],[areaId])],[next,cite()]]){
