@@ -383,3 +383,28 @@ c.DBOS.destroy()
             a.archive(self.db,self.key,root)
         self.assertEqual(tuple(self.db.execute('select version,at from coverage').fetchone()),(version,123))
         self.assertTrue((root/('published-'+version)/'verified.json').is_file())
+
+    def test_identical_delivery_is_only_read_back(self):
+        root=w.STATE/self.key
+        root.mkdir()
+        version=str(uuid.uuid4())
+        old=root/('published-'+version)
+        old.mkdir()
+        trace=dict(lines=[dict(climbId='one')],version=version,clean='original-clean',render='same')
+        w.write(old/'verified.json',dict(version=version))
+        w.write(old/'edition.json',dict(trace=trace))
+        w.recovery.receipt(self.db,self.key,trace)
+        source=json.loads(self.db.execute('select source from job').fetchone()[0])
+        l.migrate(self.db)
+        proposal=dict(trace=dict(trace,version=str(uuid.uuid4())),inspection=dict(reason='fresh opinion'))
+        w.write(root/'approved.json',dict(proposal,trace=dict(proposal['trace'],render='changed')))
+        self.assertIsNone(a.unchanged_edition(self.db,self.key,root,source))
+        w.write(root/'approved.json',proposal)
+        with patch.object(w,'invoke',return_value=dict(version=version,pages=[dict(id='parent'),dict(id='one')])) as adapter:
+            with patch.object(w,'process',side_effect=AssertionError('unexpected publication')):
+                target,detail,_=a.execute(self.db,dict(key=self.key,stage='ready',phase='publish',source=w.encode(source)))
+        self.assertEqual(adapter.call_count,1)
+        self.assertEqual(adapter.call_args.kwargs['action'],'verify')
+        self.assertEqual(target,'browser')
+        self.assertEqual(detail,dict(version=version,unchanged=True))
+        self.assertEqual(a.read(root/'edition.json')['trace']['version'],version)

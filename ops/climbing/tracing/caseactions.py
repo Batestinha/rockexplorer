@@ -361,6 +361,10 @@ def decide(db,row,source,root):
     if phase=='challenge':
         instructions+='\n'+CHALLENGE
     if phase=='audit':
+        # A fresh audit must not inherit a predecessor's verdict. Retain the
+        # source obligations and actual captures, including open mark claims.
+        for field in ('prior','recent','inventory','issue','next','reason'):
+            case.pop(field,None)
         instructions+='\n'+AUDIT
         state=ledger.get(db,'views-'+key)
         if state['version']!=trace['version']:
@@ -429,6 +433,35 @@ def decide(db,row,source,root):
                        opinion=opinion,**evidence),0
 
 
+def unchanged_edition(db,key,root,source):
+    """Review comments alone never justify a new public mutation."""
+    if (root/'edition.json').exists():
+        return None  # An existing stage must reconcile its own receipt.
+    ticket=read(root/'paired.json') or read(root/'approved.json')
+    if not ticket:
+        return None
+    trace=ticket['trace']
+    for version, in db.execute('select distinct version from coverage where key=?',(key,)):
+        folder=root/('published-'+str(uuid.UUID(version)))
+        old=read(folder/'edition.json')
+        proof=read(folder/'verified.json')
+        if not old or not proof or proof['version']!=version or old['trace']['version']!=version:
+            continue
+        def content(t):
+            return {k:v for k,v in t.items() if k!='version'}
+        if content(old['trace'])!=content(trace):
+            continue
+        # Do not let a previous version suppress a changed public edition.
+        # The owner must still confirm delivery on every current subject.
+        verify_owner(source,old)
+        with db:
+            ledger.log(db,key,'unchanged',dict(version=version,review=ticket['inspection']))
+        w.write(root/'edition.json',old)
+        w.write(root/'verified.json',proof)
+        return version
+    return None
+
+
 def execute(db,row):
     key=row['key']
     root=w.STATE/key
@@ -458,6 +491,11 @@ def execute(db,row):
             job.update(stage='committed' if job['stage']=='readback-review' else 'ready')
         if job['stage'] not in w.PUBLICATION:
             raise ValueError('publication must have an approved edition')
+        if job['stage']=='ready':
+            prior=unchanged_edition(db,key,root,source)
+            if prior:
+                w.advance(db,key,'verified','Independent recheck of unchanged edition')
+                return 'browser',dict(version=prior,unchanged=True),0
     w.process(db,job,phase=='draw')
     stage,reason=db.execute('select stage,reason from job where key=?',(key,)).fetchone()
     target=('publish' if stage in w.PUBLICATION else 'held' if stage in ('owner-hold','waiting-owner')
