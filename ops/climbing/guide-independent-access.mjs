@@ -6,7 +6,7 @@ import * as core from '../../dist/climbing/record-state.js'
 import {accessText,projectPassages} from '../../dist/climbing/access-text.js'
 import {sha256Hex} from '../../dist/climbing/unverified.js'
 import {ClimbingExplorerIndex} from '../../dist/climbing/explorer.js'
-import {packet,revise,accessScopeSQL,passageSourceSQL,verifiedPassageSource} from './guide-revision.mjs'
+import {packet,revise,accessScopeSQL,webPassageSQL,bindWebPassage,passageSourceSQL,verifiedPassageSource} from './guide-revision.mjs'
 
 const sha=x=>createHash('sha256').update(x).digest('hex')
 const hash=x=>sha(core.canonicalValue(x))
@@ -200,6 +200,95 @@ test('an AREA targets only its own pinned paragraphs alongside child and ordinar
   assert.deepEqual(graph,before)
 })
 
+const archiveUrl='https://www.example.org/page'
+const webId=uid(),webChild=uid(),webSource=uid()
+function webState(){
+  const [,s]=sample(webId,'AREA',region)
+  const fields={generated:false,description:areaText,information:{schemaVersion:1,accessRules:[notice]},
+    sources:[uid(),uid()].map(subjectId=>({subjectId,sourceId:webSource,kind:'web',url:'https://example.org/'}))}
+  Object.assign(s.record,fields)
+  Object.assign(s.contributions[0].fields,fields)
+  s.contributions[0].key='rocksuite:'+webSource+':'+webId
+  return s
+}
+const webSelection={...areaSelection,areaId:webId}
+const webEvidence={url:archiveUrl,document:original,paragraph:2,prose:1,
+  paragraphSha256:sha('Access: Earlier restrictions'),archiveSha256:sha('Earlier  restrictions')}
+function webRequest(context,fields={}){
+  const v={webPassage:context.webPassage,withholdPassages:webSelection,...fields}
+  return {...request(webId,context,v),guide:v.webPassage.url,sourceId:webSource}
+}
+
+test('web AREA selector is exclusive to its witnessed paragraph and current publication',()=>{
+  const state=webState()
+  const origin={source:webSource,digest:sha('delivery'),revision:1,subjects:state.record.sources,
+    descriptionSha256:sha(areaText),publications:[{assembly:uid(),revisionId:uid(),revision:1,
+      digest:sha('delivery'),evidence:sha('proof'),documents:[{sourceDocumentId:uid(),sha256:sha('source')}]}]}
+  const context={...scope(area),id:webId,origin:null,pending:false,legacy:{...areaLegacy,cited:false},
+    anchor:webChild,dependencies:[dependency(region,'REGION',null),dependency(webChild,'SECTOR',webId)]}
+  const [,child]=sample(webChild,'SECTOR',webId)
+  const apply=(fields={},s=state,proof=context)=>revise(new Map([[webId,s],[webChild,child]]),
+    webRequest(proof,fields),core,new Map([['accessScope',proof]]))
+  assert.throws(()=>bindWebPassage({...context,pending:true},{origin},webEvidence,original))
+  assert.throws(()=>bindWebPassage(context,{origin:{...origin,revision:2}},webEvidence,original))
+  bindWebPassage(context,{origin},webEvidence,original)
+  const next=apply()
+  assert.deepEqual([...next.keys()],[webId])
+  const result=next.get(webId)
+  assert.deepEqual(result.contributions,state.contributions)
+  assert.equal(result.record.description,areaText)
+  const rules=result.record.information.accessRules
+  assert.deepEqual(rules.slice(0,-1),[notice])
+  assert.deepEqual(rules.at(-1).evidenceIds,[assessment,original])
+  const reading=projectPassages(webId,webId,areaText,rules,sha)
+  assert.equal(reading.current,'Area facts\n\nAccess: Remaining text')
+  for(const delta of [{notice},{passageSource:{}},{repairSource:true},{navigation:{}},
+    {withholdPassages:{...webSelection,paragraphs:[1,2]}},{withholdPassages:selection},
+    {webPassage:{...context.webPassage,prose:0}}])assert.throws(()=>apply(delta))
+  for(const delta of [{url:'https://elsewhere.example/page'},{paragraphSha256:sha('other')},
+    {document:sha('wrong')},{delivery:{...origin,subjects:[]}}])
+    assert.throws(()=>apply({},state,{...context,webPassage:{...context.webPassage,...delta}}))
+  for(const delta of [{pendingUpdate:{}},{reviewHold:{}},{pendingCorrections:{}},{confirmations:[{}]},
+    {corrections:{description:areaText}},{createdByHuman:true}])assert.throws(()=>apply({},{...state,...delta}))
+})
+
+// Exercise the same SQL in isolated signed rehearsal and publication.
+export async function webPacket(db,climbId,parent=region){
+  const s=webState(),[,child]=sample(webChild,'SECTOR',webId)
+  s.contributions[0].fields.parentId=s.record.parentId=parent
+  for(const state of [s,child])
+    await db.query('INSERT INTO climbing.records(id,revision,state) VALUES($1,1,$2)',[state.record.id,state])
+  const claim=s.contributions[0],sourceDocumentId=uid(),sourceSha256=sha('delivery document')
+  const sources=[{sourceDocumentId,sha256:sourceSha256},{sourceDocumentId:uid(),sha256:sha('another')}]
+  const inspect=async()=> (await db.query(webPassageSQL,[webId])).rows
+  for(const revision of [1,2]){
+    const idempotencyKey=uid(),revisionId=uid(),assemblyId=uid(),dependencySha256=sha('deps')
+    claim.revision=s.record.revision=revision
+    const payload={contract:'rocksuite.source-contribution.v2',schemaVersion:2,operation:'UPSERT',
+      sourceId:webSource,climbId,revision,revisionId,idempotencyKey,sourceDocumentId,sourceSha256,sources,
+      assembly:{id:assemblyId,dependencySha256},approvals:[{kind:'SYSTEM'}],
+      records:[{id:webId,revision,fields:claim.fields,evidenceIds:claim.claimIds}]}
+    const payloadSha256=hash(payload)
+    const seal={contract:'rocksuite.climb-seal.v1',assemblyId,dependencySha256,idempotencyKey,payloadSha256,
+      evidenceSha256:sha('proof')}
+    const receipt={contract:'rocksuite.climb-receipt.v1',climbId,revisionId,operation:'UPSERT',idempotencyKey,payloadSha256}
+    if(revision>1)await db.query('UPDATE climbing.records SET revision=$2,state=$3 WHERE id=$1',[webId,revision,s])
+    await db.query(`INSERT INTO climbing.changes(record_id,revision,state,operation,actor,mutation_id,decision_id)
+      VALUES($1,$2,$3,'CLIMB_DELIVERY','service:rockingest',$4,$5)`,[webId,revision,s,idempotencyKey,assemblyId])
+    await db.query(`INSERT INTO climbing.climb_deliveries(id,idempotency_key,source_id,climb_id,revision,revision_id,
+      payload_sha256,payload,proof,receipt) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+      [uid(),idempotencyKey,webSource,climbId,revision,revisionId,payloadSha256,payload,seal,receipt])
+    assert.deepEqual(await inspect(),[],'Missing or stale active head')
+    await db.query(`INSERT INTO climbing.climb_heads VALUES($1,$2,$3,$4,'UPSERT',ARRAY[$5::text])
+      ON CONFLICT(source_id,climb_id) DO UPDATE SET revision=$3,revision_id=$4`,[webSource,climbId,revision,revisionId,webId])
+  }
+  const context=(await db.query(accessScopeSQL,[webId,webChild])).rows[0].scope
+  const [delivery]=await inspect()
+  assert.deepEqual(delivery.origin.publications.map(p=>p.revision),[1,2])
+  bindWebPassage(context,delivery,webEvidence,original)
+  return webRequest(context,{withholdPassages:{...webSelection,revision:2}})
+}
+
 // Add only invented records to the isolated transaction suite.
 export async function independentPackets(db,climbId){
   const mutation=uid(),revisionId=uid(),document=uid()
@@ -297,6 +386,7 @@ export async function independentPackets(db,climbId){
       ...(repair?{repairSource:true,areaRevision:proof.revision}:
         {withholdPassages:{...selection,sectorId:child,revision:binding.revision}})})
   })
+  packets.push(()=>webPacket(db,climbId))
   return {packets,region}
 }
 

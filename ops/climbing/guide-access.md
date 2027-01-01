@@ -217,6 +217,22 @@ Use the inspected AREA revision and keep the AREA original, sourceId and guide o
 
 For either operation use a single media-free placeAccess AMEND with field `independentAccess`. Recompute the assessment, finding and review, including the entire edit value. Compare `access.scope`, `access.seal`, `access.pendingPreserved`, sources, rules and the sole projected head. Both originals must be authorized and unheld. Publish only the identical reviewed preview. Check `records[0].independentAccess` including origin, passageSource, repairSource, after and pendingPreserved. Check the receipt before any further action on interruption. Compare retained current paragraphs, the full closed reference disclosure, siblings, parking links and native approach geometry and endpoint gaps in current and freshly saved disconnected views.
 
+### Published AREA paragraph from an archived web page
+
+Use this form when the AREA has an active web contribution and no pending overlay. A delivery can cite several subjects and documents. The separately authorized page witnesses one exact paragraph. Keep its digest separate from the delivery document digests. This form changes only the AREA passage rule.
+
+1. Review the current public AREA, direct child sector and the indexed page. Use the SHA256 of the authorized page JSON as `original`. Count both the public paragraph and the entry in the page’s `prose` array from zero. Use fresh IDs and actual revisions and indices in this `rock preview` inspection.
+
+```json
+{"packets":[{"original":"<page SHA256>","inspect":[{"id":"<AREA UUID>","revision":1,"accessSectorId":"<child UUID>","inspectionId":"<fresh UUID>","webPassage":{"paragraph":0,"prose":0}}]}]}
+```
+
+2. Check `projection.status[0].independentAccess`. The seal covers the full dependency set. In `scope.webPassage`, compare `paragraphSha256` and `archiveSha256` against the exact UTF-8 bytes of the published paragraph and archive prose respectively. Matching permits literal identity or the inherited `Access: ` prefix with runs of ordinary archive spaces collapsed. Spelling, punctuation and other whitespace must agree. Check `delivery.descriptionSha256`, current revision, source and subjects. The ordered `delivery.publications` covers the uninterrupted text history from first publication to the active delivery, recording each revision, assembly, delivery digest and its documents. A gap, hold, human edit, missing active head or conflicting source requires separate investigation.
+3. For a decision use the single AREA `placeAccess` AMEND with field `independentAccess` above. Set `guide` to the exact inspected page URL, `sourceId` to `delivery.source` and `original` to the page digest. Include exactly `seal`, `sectorRevision`, `webPassage` and `withholdPassages` in the edit value. Copy the full inspected webPassage unchanged. Use the AREA selector with that one paragraph in `paragraphs`, the full published description digest, the current AREA revision, your own text and the exact prior rule ID or null. Recompute the finding and review.
+4. Preview and check the sole changed head, retained text, existing rules and source binding. Only publish the identical reviewed packet. Verify `records[0].independentAccess` including `webPassage`, `selector`, `after` and `seal`. Here `pendingPreserved` is false because no pending update existed. Check the original receipt on interruption. Never replay an uncertain write. Compare current directions and the full reference disclosure on the AREA page, child restrictions and linked walks online and in a new disconnected save.
+
+For release, install the matched reader, importer and protocols together. Apply `guide-web-passage-authority.patch` to the staged private authority with the archive verifier and child passage support already present. Install `area_passage.py` as `ops/area_passage.py`. Preserve the site importer changes and other grants, refresh both importer copies and reseal proof. Run `guide-web-passage-check.py` from staged authority QA and the signed owner cartography fixtures before activation.
+
 ## Inspect description and information history
 
 Send one `rock preview` packet without assets or edits. Use a fresh inspection UUID for each read. An authorized original opens this read of a public target. It does not establish that the target came from that original.

@@ -1,0 +1,134 @@
+--- a/authorize.py
++++ b/authorize.py
+@@ -14,5 +14,5 @@
+
+-def grade_capture(root, original, edits=()):
++def grade_capture(root, original, edits=(), *, passage=False):
+     policy = json.loads((root/'library.json').read_bytes())
+     registered = policy['web'].get(original)
+
+@@ -22,7 +22,8 @@
+
+     require((root/'authorized').read_text().splitlines() == [original]
+-            and original not in policy['held'], 'Use one authorized grade source')
++            and original not in policy['held'], 'Use one authorized, unheld archive' if passage else 'Use one authorized grade source')
+     if not registered:
++        require(not passage, 'Use an authorized indexed web page for this AREA passage')
+         require(not any(e['value']['legacy'].get('capture') for e in edits),
+                 'Missing authorized web page')
+         return None
+@@ -41,6 +42,10 @@
+     require(len(matches) == 1 and registered['url'] == page['url'] == matches[0]['url']
+             and path.name == registered['file'] == 'page-'+str(matches[0]['index'])+'.json',
+             'Conflicting archive page identity')
++    if passage:
++        require(not edits, 'Use the dedicated AREA passage verification')
++        require(registered.get('authorized', True) is True, 'Web passage original is not authorized')
++        return page
+     for edit in edits:
+         value = edit['value']
+         require(value['legacy'].get('capture') == page['url'], 'Wrong reviewed archive page')
+@@ -94,6 +94,8 @@
+                   'One independent access decision without media')
+             proof=rows[0]['access']
++            check(proof['scope'].get('webPassage')==p['edits'][0]['value'].get('webPassage'),
++                  'Changed archive or published AREA evidence')
+             check(proof['seal']==p['edits'][0]['value']['seal']==digest(proof['scope'])
+                   and proof['scope']['origin']['original']==p['original']
+                   and proof['scope']['origin']['source']==p['sourceId'],'Independent access binding drift')
+             check(proof['scope'].get('passageSource')==p['edits'][0]['value'].get('passageSource'),
+@@ -403,8 +403,17 @@
+             with Path(read(root/'source-paths.json')[key]).open('rb') as f:
+                 check(hashlib.file_digest(f,'sha256').hexdigest()==key,'Changed historical passage original')
+-        check((root/'authorized').read_text().splitlines()==sorted(originals) and chapter not in policy['web']
+-              and chapter not in policy.get('held',[]) and len(docs)==1 and docs[0].get('authorized',True) is True
+-              and packet['guide'] in [(docs[0].get('edition') or {}).get(k) for k in ('file','title')],
+-              'Use the authenticated guide edition for independent access')
++        if 'webPassage' in packet['edits'][0]['value']:
++            from ops.area_passage import verify
++            check(not binding and not docs and len(read(Path('plans.json'))['packets'])==1
++                  and not read(Path('assets.json')), 'One indexed web AREA passage without media')
++            decision=digest({k:v for k,v in packet.items() if k not in ('request','scope')})
++            check(read(root/'passage-source.json')==dict(decision=decision),'Unbound web AREA decision')
++            page=grade_capture(root,chapter,passage=True)
++            verify(packet,page,chart[packet['plan']['actions'][0]['recordId']]['state'])
++        else:
++            check((root/'authorized').read_text().splitlines()==sorted(originals) and chapter not in policy['web']
++                  and chapter not in policy.get('held',[]) and len(docs)==1 and docs[0].get('authorized',True) is True
++                  and packet['guide'] in [(docs[0].get('edition') or {}).get(k) for k in ('file','title')],
++                  'Use the authenticated guide edition for independent access')
+     if packet['plan']['subject']=='administrative':
+         policy=read(root/'library.json')
+@@ -983,6 +983,12 @@
+                   and all(new[k]==v for k,v in old.items() if k!=rid),'Independent access readback drift')
+             done[-1]['independentAccess']=dict(seal=e['value']['seal'],after=projected[rid]['after'],
+                 dependencies=len(projected[rid]['access']['scope']['dependencies']),pendingPreserved='pendingUpdate' in new[rid])
++            if web:=e['value'].get('webPassage'):
++                check(projected[rid]['access']['scope']['webPassage']==web and
++                      old[rid]['record']['description']==new[rid]['record']['description'],
++                      'Web AREA passage readback drift')
++                done[-1]['independentAccess'].update(webPassage=web,
++                    selector=e['value']['withholdPassages'])
+             if b:=e['value'].get('passageSource'):
+                 check(new[b['areaId']].get('pendingUpdate')==old[b['areaId']]['pendingUpdate'],
+                       'Historical passage AREA overlay drift')
+--- a/project.py
++++ b/project.py
+@@ -72,6 +72,6 @@
+     return source.split('export const '+name+'=`',1)[1].split('`',1)[0]
+
+-def access_scope(target,sector,revision,original,child=None):
++def access_scope(target,sector,revision,original,child=None,web=None):
+     from authorize import digest
+     sql=spatial_template('accessScopeSQL').replace('$1',literal(target)).replace('$2',literal(sector))
+     contexts=query("SELECT coalesce(json_agg(e.scope),'[]') FROM ("+sql+") e")
+@@ -78,5 +78,20 @@
+     check(len(contexts)==1,'Expected a public area or parking with bounded public dependencies')
+     scope,=contexts
+     check(scope['revision']==revision,'Refresh stale access record')
++    if web is not None:
++        from authorize import grade_capture
++        from ops.area_passage import witness
++        check(child is None and scope['kind']=='AREA' and not scope['pending'] and not scope['origin']
++              and scope['legacy'] and not scope['legacy']['directions'], 'Use one published web AREA without overlay or explicit directions')
++        page=grade_capture(Path('proof'),original,passage=True)
++        sql=spatial_template('webPassageSQL').replace('$1',literal(target))
++        proofs=query("SELECT coalesce(json_agg(q),'[]') FROM ("+sql+") q")
++        check(len(proofs)==1,'Expected continuous, unprotected web AREA publication and one active sealed delivery')
++        delivery=proofs[0]['origin']
++        check(delivery['revision']==revision and delivery['descriptionSha256']==scope['legacy']['descriptionSha256'],
++              'Web AREA changed during inspection')
++        scope['webPassage']=witness(original,page,proofs[0],web)
++        scope['origin']=dict(original=original,source=delivery['source'],digest=delivery['digest'])
++        scope['legacy']['cited']=True
+     check(scope['origin'] and scope['origin']['original']==original,
+           'No unique active machine delivery for this original, disjoint overlay or continuous access audit')
+@@ -169,10 +169,13 @@
+         check(len(rows)==1 and not read(Path('assets.json')),'One independent access inspection')
+         v,=p['inspect']
+-        check(set(v)-{'passageSectorId'}=={'id','revision','accessSectorId','inspectionId'} and type(v['revision']) is int
++        check(set(v)-{'passageSectorId','webPassage'}=={'id','revision','accessSectorId','inspectionId'}
++              and type(v['revision']) is int
+               and ('passageSectorId' not in v or type(v['passageSectorId']) is str)
++              and ('webPassage' not in v or isinstance(v['webPassage'],dict))
+               and all(literal(v[k])=="'"+v[k]+"'" for k in ('id','accessSectorId','inspectionId')),
+               'Use exact public access references')
+         rows[0].update(inspectionId=v['inspectionId'],
+-            independentAccess=access_scope(v['id'],v['accessSectorId'],v['revision'],p['original'],v.get('passageSectorId')))
++            independentAccess=access_scope(v['id'],v['accessSectorId'],v['revision'],p['original'],
++                                           v.get('passageSectorId'),v.get('webPassage')))
+     if any('spatialHistory' in v for v in p['inspect']):
+         check(len(rows)==1 and not read(Path('assets.json')),'One spatial history target without assets')
+@@ -430,8 +430,11 @@
+         binding=value.get('passageSource')
+         target=binding['areaId'] if binding else a['recordId']
+         revision=value['areaRevision'] if value.get('repairSource') else a['revision']
++        web=value.get('webPassage')
+         scope=access_scope(target,p['plan']['sectorId'],revision,p['original'],
+-                           binding['sectorId'] if binding else None)['scope']
++                           binding['sectorId'] if binding else None,
++                           {k:web[k] for k in ('paragraph','prose')} if web is not None else None)['scope']
++        check(scope.get('webPassage')==web,'Reinspect the archive and published AREA delivery')
+         check('passageRefusal' not in scope,scope.get('passageRefusal'))
+         check(scope.get('passageSource')==binding,'Reinspect the exact historical child and chapter')
+         history['accessScope']=scope
