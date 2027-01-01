@@ -1,4 +1,5 @@
 import {describe,it,expect} from 'vitest';
+import assert from 'node:assert/strict';
 import {ClimbingRecordSchema,type ClimbingRecord} from '../src/climbing/model.js';
 import {ClimbingExplorerIndex,ClimbingExplorerItemSchema,ClimbingExplorerQuerySchema,explorerReference,explorerRelated} from '../src/climbing/explorer.js';
 
@@ -120,6 +121,27 @@ describe('shared climbing explorer',()=>{
 });
 
 describe('browse a matching branch',()=>{
+  it('counts same-name routes once each without losing sibling pitches from search or export',()=>{
+    const wall=record('wall','CLIFF','sector')
+    const routes=['a','b'].map(id=>({...record(id,'ROUTE','wall'),name:'Repeat'}))
+    const pitches=routes.map(({id})=>({...record('p-'+id,'PITCH','wall'),name:'L1',
+      climb:{schemaVersion:1 as const,sectorId:'sector',areaId:null,regionId:'region',rockId:'wall',routeId:id,omissions:[],drawings:[]}}))
+    const rows=[record('region','REGION'),record('sector','SECTOR','region'),wall,...routes,...pitches]
+    const index=new ClimbingExplorerIndex(rows.map(record=>({record,updatedAt:'2026-11-05T00:00:00.000Z'})),new Map(),'9')
+    const query={browse:true,outline:true,mode:'TREE'}
+    for(const parent of [undefined,'region','sector']){
+      const page=index.page({...query,parent})
+      assert.equal(page.matches,2)
+      assert.equal(page.items[0]?.details.matches,2)
+    }
+    const page=index.page({...query,parent:'wall',limit:1})
+    assert.equal(page.total,4)
+    assert.equal(page.matches,2)
+    assert.equal(index.page({...query,kind:'PITCH'}).matches,2)
+    assert.equal(index.page({...query,q:'L1'}).matches,2)
+    const saved=index.snapshot({within:'wall'}).items.filter(item=>item.kind==='PITCH')
+    assert.deepEqual(saved.map(item=>[item.id,(item.details.climb as {routeId:string}).routeId]).sort(),[['p-a','a'],['p-b','b']])
+  })
   const base={browse:true,outline:true,mode:'TREE',discipline:'BOULDERING',minimumGrade:'6A',maximumGrade:'6C'}
   function climbs(){
     const {records,aliases}=fixture(),problem=records.find(r=>r.id==='problem')!
