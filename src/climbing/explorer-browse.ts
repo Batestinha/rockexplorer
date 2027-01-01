@@ -12,17 +12,23 @@ export const compareNames=(a:string,b:string)=>collator.compare(a,b);
 
 /** Places before the climbs in them, then the ways to reach them. */
 function kindOrder(kind:string){return CONTAINERS.includes(kind)?CONTAINERS.indexOf(kind):CLIMBS.includes(kind)?5:['PARKING','APPROACH'].includes(kind)?6:4;}
+const normalizedName=(text:string)=>foldText(text).trim().replace(/\s+/gu,' ');
 /**
- * Every word must appear, in any order. A word may come from a parent place, but at least one has to be the record's own:
- * a sector's name alone must not return everything inside it. Lower ranks are better: the exact name, a name that starts
- * with the search, all words in the name, some of them, then other text.
+ * Every word must appear, in any order. Parents can supply extra words. Flat browse also finds
+ * immediate child places by the exact parent name, even when their descriptions omit it.
+ * A sector name alone still cannot match all its climbs. Name matches rank ahead of context.
  */
-export function explorerSearch(query:string){
-  const phrase=foldText(query).trim().replace(/\s+/gu,' '),words=[...new Set(phrase.split(' ').filter(Boolean))];
+export function explorerSearch(query:string,{directPlaces=false}={}){
+  const phrase=normalizedName(query),words=[...new Set(phrase.split(' ').filter(Boolean))];
   if(!words.length)return null;
-  return (item:{id:string;name:string;path?:readonly BrowseNode[]|undefined},text:string):number|null=>{
-    const name=foldText(item.name).trim().replace(/\s+/gu,' '),own=name+' '+foldText(text);
-    const mine=words.filter(word=>own.includes(word));if(!mine.length)return null;
+  return (item:Pick<BrowseNode,'id'|'name'>&Partial<Browsable>,text:string):number|null=>{
+    const name=normalizedName(item.name),own=name+' '+foldText(text);
+    const mine=words.filter(word=>own.includes(word));
+    if(!mine.length){
+      if(!directPlaces||!item.kind||!CONTAINERS.includes(item.kind)||!item.parentId||isMachinePlace({kind:item.kind,name:item.name}))return null;
+      const parent=item.path?.find(p=>p.id===item.parentId&&p.id!==item.id);
+      return parent&&CONTAINERS.includes(parent.kind)&&!isMachinePlace(parent)&&normalizedName(parent.name)===phrase?4:null;
+    }
     if(mine.length<words.length){
       const parents=foldText((item.path??[]).filter(p=>p.id!==item.id&&!isMachinePlace(p)).map(p=>p.name).join(' '));
       if(!words.every(word=>mine.includes(word)||parents.includes(word)))return null;

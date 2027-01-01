@@ -639,7 +639,8 @@ export class ClimbingExplorerIndex{
   page(raw:unknown){
     const q=ClimbingExplorerQuerySchema.parse(raw),parent=q.parent?this.resolve(q.parent):null,
       within=q.within?this.resolve(q.within):null,related=q.related?this.resolve(q.related):null;
-    const search=explorerSearch(q.q),ranks=new Map<string,number>();
+    const directPlaces=q.browse===true&&q.mode==='FLAT'&&!q.outline&&!q.related&&!q.group;
+    const search=explorerSearch(q.q,{directPlaces}),ranks=new Map<string,number>();
     const accepts=facetMatcher(q,id=>this.item(id)??undefined);
     const items=(q.parent&&!parent||q.within&&!within||q.related&&!related)?[]:[...this.records.keys()].flatMap(id=>{
       const item=this.item(id)!;if(item.details.routeHistory)return [];
