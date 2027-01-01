@@ -3869,8 +3869,205 @@ function rockWithdrawal(state,p,value,context){
   return {withdraw}
 }
 
+// The signed mutation retains each verbatim observation and alias. The public
+// record gets only the reviewed fields and attributable source readings.
+// Name claims are scoped collision keys, never canonical ID redirects.
+const listingHash=value=>sha(JSON.stringify(sorted(value)))
+const nameClaim=name=>'rockingest:name:'+sha(name.normalize('NFKC').trim().toLowerCase().replace(/\s+/gu,' '))
+function listingMember(p,id,v,scope,core){
+  const {kind,name,aliases,description,stage,observations,geometry}=v
+  const assessment=listingHash([p.original,id])
+  const cliff=kind==='CLIFF',route=kind==='ROUTE'
+  const {cliffId,lengthMetres,status,permission,routeId,pitchIds,pitchSequenceComplete,statedPitchCount,variantOfId}=v
+  assert(cliff||route||kind==='PITCH','Unsupported roster member')
+  assert.deepEqual(v,{mode:'member',kind,name,aliases,description,stage,observations,
+    ...(cliff?(geometry?{geometry}:{}):{cliffId,lengthMetres,status,permission,
+      ...(route?{pitchIds,pitchSequenceComplete,statedPitchCount,variantOfId}:{routeId})})})
+  assert(['SCOUTED','DEVELOPMENT_STARTED','DEVELOPMENT_ADVANCED'].includes(stage)&&
+    Array.isArray(aliases)&&aliases.length<=32&&[name,...aliases].every(n=>typeof n==='string'&&n&&n.trim()===n&&n.length<=240),
+    'Supply exact member names and aliases')
+  const sources=new Map(),gradeReadings=[]
+  assert(Array.isArray(observations)&&observations.length&&observations.length<=64,'Expected dated member observations')
+  for(const [index,row] of observations.entries()){
+    const {url,grade}=row,source=scope.origins.get(url)
+    assert(source&&Object.keys(row).length>1&&Object.keys(row).every(k=>
+      ['url','grade','name','length','pitches','status','permission','access','variant'].includes(k)&&
+      (k==='grade'||row[k]===null||typeof row[k]==='string')),'Unbound or unsupported observation')
+    sources.set(url,{...source,subjectId:id})
+    if(grade!=null){
+      assert.deepEqual(grade,{kind:grade.kind,system:grade.system,value:grade.value})
+      assert(!cliff&&(grade.system===null||typeof grade.system==='string'&&grade.system.trim())&&
+        grade.value.trim()===grade.value,'Invalid raw grade observation')
+      // A raw observation without a supported presentation kind stays in
+      // the signed evidence. Never call prose a table or a caption.
+      if(grade.kind===null)continue
+      gradeReadings.push({id:'rockingest:reading:'+listingHash([assessment,index,row]),kind:grade.kind,
+        text:grade.value,sourceId:source.sourceId,evidenceIds:[assessment,p.original,listingHash(row)]})
+    }
+  }
+  let spatial={point:null,footprint:null,precision:'UNKNOWN',horizontalUncertaintyMetres:null,evidenceIds:[]}
+  if(geometry){
+    const {point,footprint,precision,basis,horizontalUncertaintyMetres}=geometry
+    assert.deepEqual(geometry,{point,footprint,precision,basis,horizontalUncertaintyMetres})
+    assert(['documented','inferred','field-verified','unknown'].includes(basis)&&
+      (precision==='UNKNOWN')===(!point&&!footprint)&&(basis==='unknown')===(precision==='UNKNOWN')&&
+      (precision!=='UNKNOWN'||horizontalUncertaintyMetres===null),'Inconsistent formation uncertainty')
+    spatial={point,footprint,precision,horizontalUncertaintyMetres,
+      evidenceIds:['rockingest:cartography:v1','basis:'+basis,assessment,p.original]}
+  }
+  const fields={kind,name,description,stage,parentId:cliff?scope.sectorId:cliffId,visibility:'PUBLIC',generated:false,
+    spatial,sources:[...sources.values()],characteristics:[],media:[],establishment:[],grade:null,
+    sectorIds:[],sectorId:null,parkingId:null,segmentIds:[],line:null}
+  if(cliff)fields.grouping={membership:'EXPLICIT',nameComponents:[]}
+  else{
+    fields.climb={schemaVersion:1,sectorId:scope.sectorId,areaId:scope.areaId,regionId:scope.regionId,
+      ownership:'ROCK',rockId:cliffId,routeId:route?null:routeId,omissions:[],drawings:[]}
+    fields.roped={schemaVersion:1,protectionStyle:'UNKNOWN',lengthMetres,boltCount:null,gearNotes:'',firstAscent:'',
+      obligatoryGrade:null,aidGrade:null,seriousness:null,equipmentObservations:[]}
+    if(route)fields.route={schemaVersion:1,pitchIds,pitchSequenceComplete,statedPitchCount,variantOfId,
+      belays:[],startDirections:'',startSegmentIds:[],descents:[]}
+    else fields.pitch={schemaVersion:1,startBelayId:null,endBelayId:null}
+    if(gradeReadings.length)fields.information={schemaVersion:1,gradeReadings}
+  }
+  const claimIds=[assessment,p.original,listingHash(v),...new Set([name,...aliases].map(nameClaim))]
+  const next=core.RecordStateSchema.parse({record:{id,revision:1,...fields},createdByHuman:false,
+    corrections:geometry?{spatial}:{},contributions:[{key:'rockingest:listing:'+id,revision:1,withdrawn:false,fields,claimIds}]})
+  next.record={...core.resolveRecordState(next),revision:1}
+  for(const k of ['name','description','stage','spatial','sources','information','route','roped','pitch','climb','grade'])
+    assert.deepEqual(next.record[k],fields[k],'Owner changed reviewed '+k+' for '+id)
+  return next
+}
+
+function projectListing(graph,p,core,histories){
+  const {sectorId,actions,context}=p.plan,{revision,seal,listing}=context
+  const {anchor,origins,notice,retire}=listing
+  assert.deepEqual(context,{revision,seal,listing})
+  assert.deepEqual(listing,retire?{anchor,retire}:{anchor,origins,notice})
+  assert(p.operation==='AMEND'&&p.plan.comparison===p.original&&(seal===null||hex(seal))&&
+    revision===(anchor?anchor.parents[0].revision:retire?1:0),'Invalid factual scope')
+  const entries=new Map(),changes=new Map(),reads=new Map()
+  for(const [i,a] of actions.entries()){
+    const id=a.recordId,e=p.edits[i],assessment=listingHash([p.original,id]),value=e.value
+    assert.deepEqual(e,{field:'placeTree',assessment,value,finding:listingHash([assessment,value])})
+    assert(a.finding===e.finding&&a.revision===(retire?1:0)&&a.decision===(retire?'correct':'enrich'),
+      'Unbound listing decision')
+    if(!retire)assert(!graph.has(id),'Member or historical identity already exists '+id)
+    entries.set(id,value)
+  }
+  const containers=p.edits.filter(e=>e.value.mode==='create').length
+  if(!anchor&&!retire){
+    assert(containers&&containers<actions.length&&actions[0].recordId===sectorId,'Provide container chain before members')
+    const tree=projectTree(graph,{...p,plan:{...p.plan,actions:actions.slice(0,containers),
+      context:{revision:0,seal:null}},edits:p.edits.slice(0,containers)},core,histories)
+    for(const [id,next] of tree.changes)changes.set(id,next)
+  }else assert(!containers,'No new containers under an existing anchor')
+  const path=[]
+  let key=sectorId
+  for(const kind of ['SECTOR','AREA','REGION']){
+    const state=changes.get(key)??graph.get(key),r=available(state)
+    assert(r.kind===kind&&!r.sourceResolution?.unresolved?.length,'Unresolved or incorrect listing ancestry')
+    if(!changes.has(key))reads.set(key,listingHash(state))
+    path.push(r)
+    key=r.parentId
+  }
+  const [sector,area,region]=path
+  if(anchor){
+    const s=graph.get(sectorId)
+    assert.deepEqual(anchor.parents,path.map(({id,revision})=>({id,revision})),'Stale factual sector or ancestor')
+    assert(!s.createdByHuman&&!s.corrections.sources&&hex(anchor.creation)&&
+      s.contributions.length===1&&s.contributions.some(c=>!c.withdrawn&&!c.unverified&&!c.markedReview&&
+        c.key==='rockingest:tree:'+sectorId&&isDeepStrictEqual(c.claimIds,[anchor.assessment,anchor.creation])&&
+        isDeepStrictEqual(c.fields.sources,sector.sources)),'Missing active factual sector contribution')
+    assert.deepEqual(sector.sources,[{sourceId:anchor.sourceId,subjectId:sectorId,guide:anchor.guide}])
+  }
+  if(retire){
+    assert(hex(retire))
+    for(const [id,v] of entries){
+      const state=graph.get(id),r=available(state)
+      assert.deepEqual(v,{mode:'retireListing',kind:r.kind,previous:listingHash(state)},'Changed listing '+id)
+      assert(r.revision===1&&!state.createdByHuman&&!state.confirmations?.length&&state.contributions.length===1&&
+        !state.contributions[0].withdrawn&&state.contributions[0].claimIds[1]===retire&&
+        (path.includes(r)&&!anchor||r.kind==='CLIFF'&&r.parentId===sectorId||
+          ['ROUTE','PITCH'].includes(r.kind)&&r.climb?.sectorId===sectorId),'Protected listing '+id)
+      changes.set(id,core.RecordStateSchema.parse({...state,beforeArchiveStage:r.stage,
+        corrections:{...state.corrections,stage:'ARCHIVED'},record:{...r,stage:'ARCHIVED',revision:2}}))
+    }
+    for(const {record:r} of graph.values()){
+      if(entries.has(r.id)||r.stage==='ARCHIVED')continue
+      assert(![r.parentId,r.sectorId,...r.sectorIds,...r.rockIds??[],r.climb?.rockId,r.climb?.routeId,r.climb?.sectorId,
+        r.climb?.areaId,r.climb?.regionId,r.route?.variantOfId,...r.route?.pitchIds??[],
+        ...r.media.flatMap(m=>m.problemIds??[])].some(id=>entries.has(id)),'Active dependency on listing '+r.id)
+    }
+  }else{
+    const sources=new Map()
+    for(const {url,observed} of origins){
+      assert(!sources.has(url)&&url.startsWith('https://')&&/^\d{4}-\d{2}-\d{2}$/.test(observed),'Invalid origin')
+      sources.set(url,{kind:'PUBLIC_FACTS',sourceId:'rockingest:observation:'+listingHash([p.original,url,observed]),url,guide:observed+' '+url})
+    }
+    if(notice!==null){
+      const state=changes.get(sectorId)
+      assert(state&&!anchor&&sources.has(notice.url),'Use a dated notice on the new sector')
+      const {url,text,sourceDate,validFrom,validUntil}=notice
+      const rule={id:'rockingest:advisory:'+p.original,kind:'SITE_PRACTICE',mandatory:false,text,sourceDate,
+        sourceId:p.sourceId,reason:sources.get(url).guide,evidenceIds:[p.edits[0].assessment,p.original],
+        ...(validFrom===undefined?{}:{validFrom}),...(validUntil===undefined?{}:{validUntil})}
+      const information={schemaVersion:1,accessRules:[rule]}
+      state.contributions[0].fields.information=information
+      state.record={...core.resolveRecordState(state),revision:1}
+      assert.deepEqual(state.record.information,information,'Advisory changed')
+      path[0]=state.record
+    }
+    const names=new Set()
+    const reserve=(kind,parent,claim,prior=false)=>{
+      const label=JSON.stringify([kind,parent,claim])
+      assert(prior||!names.has(label),'Duplicate name or alias in branch history under '+parent)
+      names.add(label)
+    }
+    for(const s of graph.values()){
+      const r=s.record
+      if(r.parentId!==sectorId)continue
+      reserve(r.kind,sectorId,nameClaim(r.name),true)
+      for(const c of s.contributions)for(const k of c.claimIds)
+        if(k.startsWith('rockingest:name:'))reserve(r.kind,sectorId,k,true)
+    }
+    for(const [id,v] of entries){
+      if(changes.has(id))continue
+      if(v.kind!=='CLIFF'){
+        assert(entries.get(v.cliffId)?.kind==='CLIFF','Pin a new cliff in this listing')
+        const sameRoute=rid=>entries.get(rid)?.kind==='ROUTE'&&entries.get(rid).cliffId===v.cliffId
+        if(v.kind==='PITCH')assert(sameRoute(v.routeId)&&entries.get(v.routeId).pitchIds.includes(id),
+          'Pitch must occur on its declared owning route')
+        else{
+          assert(v.kind==='ROUTE'&&v.pitchIds.every(pid=>entries.get(pid)?.kind==='PITCH'&&entries.get(pid).cliffId===v.cliffId),
+            'Every pitch must be in this listing on the same cliff')
+          assert(v.variantOfId===null||sameRoute(v.variantOfId)&&entries.get(v.variantOfId).variantOfId===null,
+            'Variant must name a main route on this cliff')
+        }
+      }
+      const labels=[v.name,...v.aliases]
+      assert(new Set(labels).size===labels.length,'Repeated member name or alias')
+      for(const claim of new Set(labels.map(nameClaim)))reserve(v.kind,v.routeId??v.cliffId??sectorId,claim)
+      const next=listingMember(p,id,v,{sectorId,areaId:area.id,regionId:region.id,origins:sources},core)
+      changes.set(id,next)
+    }
+  }
+  const effects=[...changes.keys()].sort().map(id=>{
+    const state=changes.get(id),record=state.record
+    return {id,kind:record.kind,revision:record.revision,parentId:record.parentId,record,
+      before:graph.get(id)?.record??null,afterRecord:listingHash(record),afterState:listingHash(state)}
+  })
+  const accessPath=path.map(({id,kind,revision,information,media})=>({id,kind,revision,accessRules:information?.accessRules??[],
+    maps:media.filter(m=>m.kind==='SOURCE_MAP'&&m.source).map(({assetId,sha256,source})=>
+      ({assetId,sha256,mapId:source.mapId,role:source.role,page:source.page,printedPage:source.printedPage??null}))}))
+  const accessScopes=[{before:anchor||retire?accessPath:[],after:retire&&!anchor?[]:accessPath}]
+  const stamp=listingHash([p.original,listing,[...reads],effects])
+  assert(seal===null||seal===stamp,'Listing changed since preview. Inspect the new projection.')
+  return {changes,tree:{seal:stamp,effects,dependencies:reads.size,accessScopes}}
+}
+
 export function projectTree(graph,p,core,histories=new Map()){
   const {context,actions,sectorId}=p.plan
+  if(Object.hasOwn(context,'listing'))return projectListing(graph,p,core,histories)
   const {revision,seal,destination}=context
   const selfArea=graph.get(sectorId)?.record.kind==='AREA'&&revision>0
   assert.deepEqual(context,{revision,seal,...(destination?{destination}:{}),
@@ -6547,6 +6744,7 @@ async function run(){
     if(tree){
       const fresh=new Set(p.plan.actions.filter(a=>a.revision===0).map(a=>a.recordId))
       if(fresh.size)assert(!(await aliases()).some(x=>fresh.has(x.alias)||fresh.has(x.record_id)),'Place identity is aliased')
+      if(p.plan.context.listing?.retire)assert(!(await aliases()).length,'Aliased listing requires review')
       const pairs=p.edits.flatMap((e,i)=>{
         const proof=e.value.geometry?.withdraw?.retired
         return proof?[[p.plan.actions[i].recordId,proof.child.id]]:[]

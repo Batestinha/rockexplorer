@@ -20,7 +20,10 @@ export function projectRopedRecord(record:ClimbingRecord,readable:ReadonlySet<st
 }
 export function routeSummary(record:ClimbingRecord,lookup:(id:string)=>ClimbingRecord|undefined){
   const route=record.route,pitches=route?.pitchIds.flatMap(id=>{const p=lookup(id);return p?.kind==='PITCH'&&p.stage!=='ARCHIVED'?[p]:[]})??[];
-  const singlePitch=!route?.pitchIds.length&&
+  // An incomplete factual listing may have neither a count nor any identified pitches.
+  // Empty sequences on historical imports retain their existing interpretation.
+  const explicit=record.sources.some(s=>s.kind==='PUBLIC_FACTS');
+  const singlePitch=(!explicit||route?.pitchSequenceComplete===true&&route.statedPitchCount===1)&&!route?.pitchIds.length&&
     (route?.statedPitchCount===1||route?.statedPitchCount==null&&!sourceStatesMultipitch(record.information));
   const complete=singlePitch||Boolean(route?.pitchSequenceComplete&&pitches.length===route.pitchIds.length&&pitches.length);
   // A route aggregate has no provenance field for a pitch's uncertainty. Only definitive
