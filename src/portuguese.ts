@@ -564,6 +564,7 @@ export const portuguese:Record<string,string>={
   "Matching local maps": "Mapas locais correspondentes",
   "Measure distance": "Medir distância",
   "Measurement finished.": "Medição concluída.",
+  "More objects overlap here. Narrow the filters.": "Existem mais objetos sobrepostos aqui. Restrinja os filtros.",
   "More objects overlap here. Zoom to separate or narrow the filters.": "Existem mais objetos sobrepostos aqui. Aproxime para separar ou restrinja os filtros.",
   "More records": "Mais registos",
   "Mostly pathless; climbing up to grade II and very exposed.": "Quase sempre sem caminho; escalada até ao grau II e muito exposto.",

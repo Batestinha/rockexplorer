@@ -2,6 +2,7 @@ import {MARKER_IMAGE_CSS_PIXELS} from './place-artwork.js'
 import {badgeSlots,countBox,leadBadgeSlot} from './marker-badges.js'
 import {markerDisplaySize,OPPORTUNITY_SCALE} from './marker-sizes.js'
 import {compactCount} from './group-artwork.js'
+import {markerPair} from './marker-point.js'
 
 export type Slot={x:number;y:number;radius:number}
 type Position={x:number;y:number}
@@ -150,9 +151,7 @@ export function placeLayout(map:Projector,data:GeoJSON.FeatureCollection){
 // Rendered geometry is rounded to each tile's grid. Keep the original point
 // for both the SVG and its tap target across tile zoom changes.
 export function markerPoint(geometry:GeoJSON.Point,raw:unknown){
-  let point=raw
-  if(typeof point==='string')try{point=JSON.parse(point)}catch{point=null}
-  return (Array.isArray(point)&&point.length===2&&point.every(Number.isFinite)?point:geometry.coordinates) as [number,number]
+  return markerPair(raw)??geometry.coordinates as [number,number]
 }
 
 // Decode sprite units at the size used to encode them. While the camera

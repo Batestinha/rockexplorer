@@ -3,6 +3,7 @@ import { Accordion, BodyText, Button, Space } from "@topomare/ui";
 import {useEffect,useState} from 'react';
 
 import type {MapHit,MapHitCollection,MapHitKind} from './map/map-hits.js';
+import {coincidentPlaceMarkers} from './map/marker-point.js';
 import {useExplorerLanguage as useLanguage} from './ExplorerProvider.js';
 import {markedMapName} from './UnverifiedPresentation.js';
 const PAGE_SIZE=50;
@@ -27,18 +28,21 @@ function HitCategory({hits,onSelect,onHighlight}:{hits:MapHit[];onSelect:(hit:Ma
 export function MapHitChooser({collection,onSelect,onHighlight,onZoom}:{collection:MapHitCollection;onSelect:(hit:MapHit)=>void;
   onHighlight:(hit:MapHit|undefined)=>void;onZoom:()=>void}){
   const {t}=useLanguage(),[expanded,setExpanded]=useState<string[]>(['PLACE']);
+  const coincident=coincidentPlaceMarkers(collection.hits);
   useEffect(()=>{setExpanded(['PLACE']);},[collection.coordinate,collection.zoom,collection.contextPlaceId]);
   useEffect(()=>{onHighlight(undefined);},[collection,onHighlight]);
   useEffect(()=>()=>onHighlight(undefined),[onHighlight]);
   return <Space direction="vertical" className="map-hit-chooser">
     <BodyText>{t('{count} objects at this location',{count:collection.hits.length})}</BodyText>
-    {collection.truncated?<BodyText type="secondary">{t('More objects overlap here. Zoom to separate or narrow the filters.')}</BodyText>:null}
+    {collection.truncated?<BodyText type="secondary">{coincident
+      ?t('More objects overlap here. Narrow the filters.')
+      :t('More objects overlap here. Zoom to separate or narrow the filters.')}</BodyText>:null}
     {collection.hits.length===0?<BodyText role="status">{t('No matching objects remain. Change the filters or choose another location.')}</BodyText>:null}
     {collection.hits.length?<Accordion size="small" value={expanded} onValueChange={keys=>{setExpanded(typeof keys==='string'?[keys]:keys);onHighlight(undefined);}} sections={CATEGORIES.flatMap(([kind,label])=>{
         const hits=collection.hits.filter(hit=>hit.kind===kind);return hits.length?[{key:kind,
           label:<span data-map-hit-category={kind}>{t(label)} ({hits.length})</span>,
           children:<HitCategory key={`${kind}:${collection.coordinate?.join(',')??''}`} hits={hits} onSelect={onSelect} onHighlight={onHighlight}/> }]:[];
       })} />:null}
-    <Button disabled={!collection.hits.length} onClick={onZoom}>{t('Zoom to separate')}</Button>
+    {!coincident&&<Button disabled={!collection.hits.length} onClick={onZoom}>{t('Zoom to separate')}</Button>}
   </Space>;
 }
