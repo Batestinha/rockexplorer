@@ -98,22 +98,33 @@ function recordBlocked(record?:AccessRecord){
   return rules?.some(stopsNavigation)||!!record?.spatial?.evidenceIds?.some(tag=>tag==='access:CLOSED'||tag==='access:WITHHELD')
 }
 
+// A named association may outlive or sit outside the saved detail set.
+// Availability affects only the link, never the owner's walking or access evidence.
+function relatedDetail(ctx:Context,entry:Place){
+  const disabled=ctx.hasSavedDetail?.(entry.id,entry.kind)===false
+  const note=disabled?ctx.t('Details unavailable offline','Detalhes indisponíveis sem ligação'):undefined
+  const open=()=>{if(ctx.hasSavedDetail?.(entry.id,entry.kind)!==false)ctx.navigate('explore',{selected:entry.id})}
+  return {disabled,note,open}
+}
+
 function WalkRow({ ctx, walk, blocked }: { ctx: Context; walk: Walk; blocked:boolean }) {
   const { t } = ctx
+  const link=relatedDetail(ctx,walk.record)
   const text = accessText(walk.record.description)
   const summary = text.notes[0] || text.description
   const facts = [walk.seconds != null && minutes(t, walk.seconds), walk.metres != null && distance(ctx, walk.metres)].filter(Boolean).join(' · ')
-  return <button type="button" className="rx-row rx-walk-row" onClick={() => ctx.navigate('explore', { selected: walk.record.id })}>
+  return <button type="button" className="rx-row rx-walk-row" disabled={link.disabled} onClick={link.open}>
     <ObjectIcon kind="APPROACH" context="type"/>
     <span className="rx-entry">
       <strong><Name entry={walk.record} t={t} />{!blocked && walk.preferred && <Tag color="green">{t('Preferred','Preferida')}</Tag>}</strong>
+      {link.note && <small>{link.note}</small>}
       <small className="rx-access-mode">{blocked ? reference(t) : modeLabel(t, walk.mode)}</small>
       <GapNotice record={walk.record} t={t}/>
       {!blocked && facts && <small>{walk.mode !== 'mapped' && t('Guide estimate · ','Estimativa do guia · ')}{facts}</small>}
       {!blocked && text.notices.map((notice, i) => <small key={i}><strong>{t('Restrictions','Restrições')}</strong>{notice}</small>)}
       {!blocked && (walk.mode === 'mapped' || walk.mode === 'written') && summary && <small className="rx-clamp">{summary}</small>}
     </span>
-    <ChevronRight className="rx-next" aria-hidden size={16} />
+    {!link.disabled && <ChevronRight className="rx-next" aria-hidden size={16} />}
   </button>
 }
 function Walks({ctx,walks,blocked}:{ctx:Context;walks:Walk[];blocked:boolean}){
@@ -152,21 +163,27 @@ function useDestination(ctx:Context,id?:string,area?:Item){
 }
 
 function Section({ ctx, section, scope }: { ctx: Context; section: AccessSection; scope:Scoped['scope'] }) {
-  const { t, navigate } = ctx
+  const { t } = ctx
+  const placeLink=section.place && relatedDetail(ctx,section.place)
   const destination=useDestination(ctx,scope.blocked?undefined:section.place?.id,scope.places.find(p=>p.kind==='AREA'))
   const blocked=scope.blocked||destination.blocked||(!section.place&&['REGION','AREA'].includes(scope.places[0]!.kind))
   return <div className="rx-access">
     {destination.loading&&<small role="status">{t('Checking access notices…','A verificar avisos de acesso…')}</small>}
-    {section.place && <h4><button type="button" onClick={() => navigate('explore', { selected: section.place!.id })}>{section.place.name}</button></h4>}
-    {section.parkings.map(({ parking, walks }) => <div key={parking.id} className="rx-group rx-parking">
-      <button type="button" className="rx-row" onClick={() => navigate('explore', { selected: parking.id })}>
-        <span className="rx-icon" aria-hidden><ObjectIcon kind="PARKING"/></span>
-        <span className="rx-entry"><strong><Name entry={parking} t={t} /></strong>
-          <small>{t('Parking','Estacionamento')}{(blocked||recordBlocked(parking))&&' · '+reference(t)}{!walks.length && <> · {t('no linked approach from here','sem aproximação associada a partir daqui')}</>}</small></span>
-        <ChevronRight className="rx-next" aria-hidden size={16} />
-      </button>
-      {!!walks.length && <Walks ctx={ctx} walks={walks} blocked={blocked||recordBlocked(parking)} />}
-    </div>)}
+    {section.place && placeLink && <h4><button type="button" disabled={placeLink.disabled} onClick={placeLink.open}>
+      {section.place.name}{placeLink.note && <small> · {placeLink.note}</small>}</button></h4>}
+    {section.parkings.map(({ parking, walks }) => {
+      const link=relatedDetail(ctx,parking)
+      return <div key={parking.id} className="rx-group rx-parking">
+        <button type="button" className="rx-row" disabled={link.disabled} onClick={link.open}>
+          <span className="rx-icon" aria-hidden><ObjectIcon kind="PARKING"/></span>
+          <span className="rx-entry"><strong><Name entry={parking} t={t} /></strong>
+            <small>{t('Parking','Estacionamento')}{(blocked||recordBlocked(parking))&&' · '+reference(t)}{!walks.length && <> · {t('no linked approach from here','sem aproximação associada a partir daqui')}</>}</small>
+            {link.note && <small>{link.note}</small>}</span>
+          {!link.disabled && <ChevronRight className="rx-next" aria-hidden size={16} />}
+        </button>
+        {!!walks.length && <Walks ctx={ctx} walks={walks} blocked={blocked||recordBlocked(parking)} />}
+      </div>
+    })}
     {!!section.unknown.length && <div className="rx-group rx-parking">
       <p className="rx-unknown">{t('Approaches without a linked car park','Aproximações sem estacionamento associado')}</p>
       <Walks ctx={ctx} walks={section.unknown} blocked={blocked} />
@@ -501,9 +518,10 @@ function ParkingDestination({ctx,place,walks,scope}:{
   const {t}=ctx
   // An old single-sector breadcrumb may describe a different access scope.
   const checked=scope.places.some(p=>p.kind==='SECTOR'&&p.id===place.id)
+  const link=relatedDetail(ctx,place)
   const check=useDestination(ctx,walks.length&&(scope.shared||(!scope.loading&&!checked))?place.id:undefined)
   return <div className="rx-group rx-parking">
-    <Row entry={place} ctx={ctx} onChoose={() => ctx.navigate('explore', { selected: place.id })} />
+    <Row entry={place} ctx={ctx} disabled={link.disabled} note={link.note} onChoose={link.open} />
     {!walks.length ? <p className="rx-unknown">{t('No approach recorded from here','Sem aproximação registada a partir daqui')}</p>
       : check.loading||scope.loading ? <p role="status">{t('Checking directions…','A verificar indicações…')}</p>
       : scope.blocked||check.blocked ? <p className="rx-unknown">{t('Directions withheld','Indicações omitidas')}</p>
@@ -604,10 +622,11 @@ export function ApproachFacts({ ctx, item, scope }: Scoped) {
   </>
 }
 function End({ ctx, title, entry }: { ctx: Context; title: string; entry: Place }) {
-  return <button type="button" className="rx-row" onClick={() => ctx.navigate('explore', { selected: entry.id })}>
+  const link=relatedDetail(ctx,entry)
+  return <button type="button" className="rx-row" disabled={link.disabled} onClick={link.open}>
     <span className="rx-icon" aria-hidden><ObjectIcon kind={entry.kind}/></span>
-    <span className="rx-entry"><small>{title}</small><strong><Name entry={entry} t={ctx.t} /></strong></span>
-    <ChevronRight className="rx-next" aria-hidden size={16} />
+    <span className="rx-entry"><small>{title}</small><strong><Name entry={entry} t={ctx.t} /></strong>{link.note && <small>{link.note}</small>}</span>
+    {!link.disabled && <ChevronRight className="rx-next" aria-hidden size={16} />}
   </button>
 }
 
