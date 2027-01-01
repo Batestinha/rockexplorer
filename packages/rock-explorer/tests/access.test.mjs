@@ -5,13 +5,14 @@ import {accessDates, credibleSeconds, accessSections, orderWalks, readableLegs, 
 const parking = (id, sectorIds, name = id) => ({ id, kind: 'PARKING', name, sectorIds })
 const walk = (id, sectorId, parkingId, extra = {}) => ({ id, kind: 'APPROACH', name: id, sectorId, parkingId, ...extra })
 const measure = r => ({ preferred: Boolean(r.preferred), seconds: r.seconds ?? null, metres: r.metres ?? null })
-const shape = s => [s.place?.id ?? null, s.parkings.map(g => [g.parking.id, g.walks.map(w => w.record.id)]), s.unknown.map(w => w.record.id)]
+const ids = walks => walks.map(w => w.record.id)
+const shape = s => [s.place?.id ?? null, s.parkings.map(g => [g.parking.id, ids(g.walks)]), ids(s.unlinked), ids(s.unavailable)]
 
-test('a sector lists each parking with the walks that start there, and unknown parking last', () => {
+test('a sector lists each parking with the walks that start there, then independent walks', () => {
   const entries = [walk('c', 's', 'p2'), parking('p2', ['s']), walk('slow', 's', 'p1', { seconds: 900 }), walk('lost', 's', null),
     walk('quick', 's', 'p1', { seconds: 60 }), walk('best', 's', 'p1', { preferred: true, seconds: 1200 }), parking('p1', ['s']), parking('empty', ['s'])]
   assert.deepEqual(accessSections(entries, [], false, measure).map(shape),
-    [[null, [['p1', ['best', 'quick', 'slow']], ['p2', ['c']], ['empty', []]], ['lost']]])
+    [[null, [['p1', ['best', 'quick', 'slow']], ['p2', ['c']], ['empty', []]], ['lost'], []]])
 })
 test('a parking that is not available never hides its walk or adopts it elsewhere', () => {
   const lot = parking('p',['s']), other = parking('elsewhere',['s']), exact = walk('current','s','p')
@@ -22,16 +23,30 @@ test('a parking that is not available never hides its walk or adopts it elsewher
   assert.equal(linkedParking(exact,entries),lot)
   for(const state of stale) assert.equal(linkedParking(exact,[other,{...lot,...state}]),undefined)
   assert.deepEqual(accessSections(entries,[],false,measure,'s').map(shape),
-    [[null,[['elsewhere',['other']],['p',['current']]],[]]])
-  assert.deepEqual(accessSections([walk('a', 's', 'gone'), parking('p', ['s'])], [], false, measure).map(shape), [[null, [['p', []]], ['a']]])
+    [[null,[['elsewhere',['other']],['p',['current']]],[],[]]])
+  assert.deepEqual(accessSections([walk('a', 's', 'gone'), parking('p', ['s'])], [], false, measure).map(shape), [[null, [['p', []]], [], ['a']]])
+})
+test('each sector distinguishes a separate trailhead, an absent linked record and a linked walk', () => {
+  const places = ['a','b','c'].map(id=>({id,kind:'SECTOR',name:id}))
+  const partial = {spatial:{evidenceIds:['rockingest:walk:v1','scope:PARTIAL','start:TRAILHEAD','end:GAP','access:WITHHELD']}}
+  const entries = [parking('p',['a','b']), walk('trail','a',null,partial), walk('linked','b','p'),
+    walk('unlisted','c',null), walk('missing','c','gone'), {...parking('gone',['c']),stage:'ARCHIVED'}]
+  assert.deepEqual(accessSections(entries,places,true,measure).map(shape),[
+    ['a',[['p',[]]],['trail'],[]], ['b',[['p',['linked']]],[],[]], ['c',[],['unlisted'],['missing']]
+  ])
+  assert.deepEqual(accessSections(JSON.parse(JSON.stringify(entries)),[],false,measure,'a').map(shape),
+    [[null,[['p',[]]],['trail'],[]]])
+  assert.equal(fragment(partial).trailhead,true)
+  assert.equal(fragment({...partial,parkingId:'p'}).trailhead,false)
+  assert.equal(fragment({spatial:{evidenceIds:[...partial.spatial.evidenceIds,'start:GAP']}}).trailhead,false)
 })
 test('a wider place groups by sector and repeats a shared parking with only that sector’s walks', () => {
   const places = [{ id: 's2', kind: 'SECTOR', name: 'Beta' }, { id: 's1', kind: 'SECTOR', name: 'Alfa' }]
   const entries = [parking('p', ['s1', 's2']), walk('a', 's1', 'p'), walk('b', 's2', 'p'), walk('b0', 's2', null), parking('loose', [])]
   assert.deepEqual(accessSections(entries, places, true, measure).map(shape),
-    [['s1', [['p', ['a']]], []], ['s2', [['p', ['b']]], ['b0']], [null, [['loose', []]], []]])
+    [['s1', [['p', ['a']]], [], []], ['s2', [['p', ['b']]], ['b0'], []], [null, [['loose', []]], [], []]])
   // Every entry stays reachable when the names of the sectors are not supplied.
-  assert.deepEqual(accessSections(entries, [], true, measure).map(shape), [[null, [['p', ['a', 'b']], ['loose', []]], ['b0']]])
+  assert.deepEqual(accessSections(entries, [], true, measure).map(shape), [[null, [['p', ['a', 'b']], ['loose', []]], ['b0'], []]])
   assert.deepEqual(accessSections([], places, true, measure), [])
 })
 test('unmeasured walks follow measured ones in a natural name order', () => {
@@ -123,6 +138,7 @@ test('cards and sparse saved details report the same explicit gaps independently
     const card = {...record,description:'Text '.repeat(200),spatial:{evidenceIds:[
       'rockingest:walk:v1','scope:PARTIAL','start:'+start,'end:'+end,'access:WITHHELD']}}
     const info = fragment(card)
+    assert.equal(info.trailhead,start==='TRAILHEAD')
     assert.equal(info.startGap,start==='GAP')
     assert.equal(info.endGap,end==='GAP')
     assert.equal(info.status,'WITHHELD')
@@ -137,6 +153,9 @@ test('a reviewed journey owns both endpoints without reviving stale advice or in
   const old = walk('a','s',null,{segmentIds:['leg'],spatial:{evidenceIds:[
     'rockingest:walk:v1','scope:PARTIAL','start:GAP','end:DESTINATION','access:OPEN']}})
   const current = {reviewed:true,scope:'PARTIAL',start:'TRAILHEAD',end:'GAP',status:'UNKNOWN',navigation:false}
+  assert.equal(fragment(old,current).trailhead,true)
+  const staleStart = {...old,spatial:{evidenceIds:['rockingest:walk:v1','scope:PARTIAL','start:TRAILHEAD']}}
+  assert.equal(fragment(staleStart,{...current,start:'GAP'}).trailhead,false)
   assert.equal(fragment(old,current).startGap,false)
   assert.equal(fragment(old,current).endGap,true)
   assert.equal(fragment(old,current).status,'UNKNOWN')

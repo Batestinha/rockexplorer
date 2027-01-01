@@ -55,12 +55,15 @@ export function fragment(record?: AccessRecord, journey?: Journey) {
   const partial = reviewed ? reviewed.scope === 'PARTIAL' : tags.includes('scope:PARTIAL')
   if (!targets.length && !startGap && !endGap && !unknown && !partial) return
   const status = reviewed?.status ?? tags.find(t => t.startsWith('access:'))?.slice(7)
-  return { targets, status, startGap, endGap, unknown, uncertainty: record?.spatial?.horizontalUncertaintyMetres }
+  const starts = tags.filter(t => t.startsWith('start:'))
+  const trailhead = !record?.parkingId && (reviewed ? reviewed.start === 'TRAILHEAD' :
+    starts.length === 1 && starts[0] === 'start:TRAILHEAD')
+  return { targets, status, startGap, endGap, unknown, trailhead, uncertainty: record?.spatial?.horizontalUncertaintyMetres }
 }
 export interface Place { id: string; kind: string; name: string }
 export interface Walk { record: AccessRecord; mode: ApproachMode; preferred: boolean; seconds: number | null; metres: number | null }
 export interface ParkingGroup { parking: AccessRecord; walks: Walk[] }
-export interface AccessSection { place: Place | null; parkings: ParkingGroup[]; unknown: Walk[] }
+export interface AccessSection { place: Place | null; parkings: ParkingGroup[]; unlinked: Walk[]; unavailable: Walk[] }
 export type Measure = (record: AccessRecord) => Omit<Walk, 'record'>
 
 const byName = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' })
@@ -80,7 +83,12 @@ function parkFirst(entries: AccessRecord[], measure: Measure, serves: (parking: 
     .filter(group => group.walks.length || serves(group.parking))
     .sort((a, b) => Number(b.walks.length > 0) - Number(a.walks.length > 0) || byName(a.parking.name, b.parking.name) || byName(a.parking.id, b.parking.id))
   const known = new Set(parkings.map(group => group.parking.id))
-  return { parkings, unknown: orderWalks(walks.filter(w => !w.record.parkingId || !known.has(w.record.parkingId))) }
+  // A missing parking record in a partial save does not erase the walk's link.
+  return {
+    parkings,
+    unlinked: orderWalks(walks.filter(w => !w.record.parkingId)),
+    unavailable: orderWalks(walks.filter(w => w.record.parkingId && !known.has(w.record.parkingId)))
+  }
 }
 
 /** Access for one sector, or for every sector of a wider place. A shared parking appears under each sector it serves,
@@ -97,7 +105,10 @@ export function accessSections(records: AccessRecord[], places: Place[], split: 
     ...parkFirst([...parkings, ...entries.filter(e => e.kind === 'APPROACH' && e.sectorId === id)], measure,
       parking => parking.sectorIds?.includes(id) ?? false)
   })).sort((a, b) => byName(a.place!.name, b.place!.name))
-  const placed = new Set(sections.flatMap(s => [...s.parkings.flatMap(g => [g.parking, ...g.walks.map(w => w.record)]), ...s.unknown.map(w => w.record)]).map(e => e.id))
+  const placed = new Set(sections.flatMap(s => [
+    ...s.parkings.flatMap(g => [g.parking.id, ...g.walks.map(w => w.record.id)]),
+    ...s.unlinked.map(w => w.record.id), ...s.unavailable.map(w => w.record.id)
+  ]))
   const rest = entries.filter(e => !placed.has(e.id))
   return rest.length ? [...sections, { place: null, ...parkFirst(rest, measure, () => true) }] : sections
 }
