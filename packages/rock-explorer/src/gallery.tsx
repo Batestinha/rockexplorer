@@ -319,12 +319,12 @@ function LegendRow({ctx, image, item, route, note, lookup,highlighted}: {
   </li>
 }
 
-function PrintedProblem({ctx,item,image,rock,id}:{
-  ctx:Context; item:Item; image:Slide; rock:string; id:string
+function PrintedProblem({ctx,item,holder,image,rock,id}:{
+  ctx:Context; item:Item; holder:Item; image:Slide; rock:string; id:string
 }) {
   const other=useRead<Item>(ctx,id===item.id ? null : '/v1/explorer/detail?'+new URLSearchParams({id}),{acrossRefresh:true})
   const problem=id===item.id ? item : other.data
-  const number=printedNumber(problem,rock,image,item)
+  const number=printedNumber(problem,rock,image,holder)
   if (other.failed) return <li><Button flat onClick={other.retry}>{ctx.t('Retry climb','Repetir escalada')}</Button></li>
   if (problem?.id!==id || (!number && (problem.parentId!==rock || item.kind!=='BOULDER'))) return null
   return <LegendRow ctx={ctx} item={item} image={image} note={problem} lookup={false}
@@ -340,7 +340,7 @@ function PrintedLegend({ctx,item,image}:{ctx:Context;item:Item;image:Slide}) {
   if (!rock || !holder || (image.rock && image.rock!==item.id && (holder.id!==rock || holder.parentId!==item.id))) return null
   const ids=printedMembers(holder,image)
   return ids.length ? <ol className="rx-group">{ids.map(id=>
-    <PrintedProblem key={id} ctx={ctx} item={item} image={image} rock={rock} id={id} />)}</ol> : null
+    <PrintedProblem key={id} ctx={ctx} item={item} holder={holder} image={image} rock={rock} id={id} />)}</ol> : null
 }
 
 type GalleryProps={ctx:Context;item:Item;rows?:Item[];panels?:Slide[];overview?:Slide[];guide?:GuideActions;childrenHere?:Entry[]}

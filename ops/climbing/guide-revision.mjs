@@ -2141,11 +2141,38 @@ function standalonePhoto(p,state,member,link,witness){
   return photo
 }
 
+// rock record exposes the exact citation, never private contribution keys.
+// Resolve it by source AND subject before comparing all its public fields.
+// A retired delivery with the same subject cannot vouch for a live route.
+function webSourceMember(state,member,assessment,subjects){
+  const {record:r}=state
+  const {number,source,sourceAssessment,panelAssessment}=member
+  const reason=message=>message+' on route '+r.id
+  assert(typeof source?.sourceId==='string'&&source.sourceId&&typeof source.subjectId==='string'&&source.subjectId&&hex(sourceAssessment)&&
+    panelAssessment===assessment,reason('Expected exact citation and both assessments'))
+  assert.deepEqual(member,{id:r.id,revision:r.revision,number,source,sourceAssessment,panelAssessment},
+    reason('Wrong panel order, route revision or witness fields'))
+  const key=JSON.stringify([source.sourceId,source.subjectId])
+  assert(!subjects.has(key),reason('Duplicate source subject'))
+  subjects.add(key)
+  const same=s=>s.sourceId===source.sourceId&&s.subjectId===source.subjectId
+  assert(!r.generated&&!Object.hasOwn(state.corrections,'sources')&&
+    isDeepStrictEqual(r.sources.filter(same),[source]),reason('Missing, protected or ambiguous route citation'))
+  const claims=state.contributions.filter(c=>!c.withdrawn&&c.fields.sources.some(same))
+  const [claim]=claims
+  assert(claims.length===1&&claim.fields.kind==='ROUTE'&&!claim.unverified&&!claim.markedReview&&
+    isDeepStrictEqual(claim.fields.sources.filter(same),[source]),
+    reason('Expected one verified active contribution for the exact citation'))
+  assert(typeof number==='string'&&number&&number===number.trim()&&!/\p{Cc}/u.test(number)&&
+    r.printedLabel===number&&claim.fields.printedLabel===number&&
+    (!claim.assertedFields||claim.assertedFields.includes('printedLabel')),reason('Printed mark differs from route or contribution'))
+}
+
 function webGallery(graph,p,core,histories){
   const {actions,sectorId}=p.plan
-  const {field,value}=p.edits[0],panel=field==='webPanel'
+  const {field,value}=p.edits[0],mixed=field==='webSourcePanel',panel=mixed||field==='webPanel'
   const past=field==='webHistoryPanel'
-  assert(p.operation==='AMEND'&&(panel||past||field==='webPhoto'),'Expected webPanel, webHistoryPanel or webPhoto')
+  assert(p.operation==='AMEND'&&(panel||past||field==='webPhoto'),'Expected webPanel, webSourcePanel, webHistoryPanel or webPhoto')
   const {asset,caption,sectorRevision,parent,members}=value
   assert.deepEqual(value,{asset,caption,sectorRevision,parent,members})
   const sector=available(graph.get(sectorId)),holder=referenced(graph,parent)
@@ -2155,29 +2182,41 @@ function webGallery(graph,p,core,histories){
     (panel?actions.length===members.length+1:past?actions.length===members.length:members.length===1&&actions.length===1),'Missing gallery actions')
   const ids=panel||past?members.map(m=>m.id):[]
   const shared=webImage(p,asset,caption,ids)
-  const marks=new Set(),changes=new Map()
+  if(mixed){
+    assert(asset.web.variant==='original','Use the exact indexed original for a source panel')
+    assert(!sector.sourceResolution?.unresolved.includes('parentId'),'Unresolved sector parent')
+    // This immutable association revision is distinct from the JPEG digest.
+    // Every link signs the complete ordered panel, including both assessments.
+    shared.versionId='web-panel:'+actions[0].finding
+  }
+  const marks=new Set(),subjects=new Set(),changes=new Map()
   for(const [i,a] of actions.entries()){
     const state=graph.get(a.recordId),r=available(state)
     assert(r.id===a.recordId&&r.revision===a.revision&&Boolean(state.routeHistory)===past&&!state.beforeArchiveStage&&!state.createdByHuman,
-      'Stale or protected gallery target')
+      'Stale or protected gallery target '+a.recordId)
     const {assessment,value:link}=p.edits[i]
-    const bind=panel&&i>0&&p.edits[i].field==='webBind'
+    const bind=field==='webPanel'&&i>0&&p.edits[i].field==='webBind'
     const input=i?{parent:holder.id,hash:shared.sha256,id:r.id,
+      ...(mixed?{panel:actions[0].finding}:{}),
       ...(bind?{request:link.request,mediaRevision:link.mediaRevision}:{})}:value
-    assert.deepEqual(p.edits[i],{field:i?(bind?'webBind':'webLink'):field,assessment,value:input,finding:a.finding})
+    assert.deepEqual(p.edits[i],{field:i?(bind?'webBind':'webLink'):field,assessment,value:input,finding:a.finding},
+      'Wrong gallery edit or panel binding for '+r.id)
     assert(a.decision==='enrich'&&hex(assessment)&&a.finding===digestValue([assessment,input]),'Wrong gallery finding')
     let image=shared
     if(panel&&!i)assert.equal(r.id,holder.id,'First action must bind the cliff')
     else{
       const member=members[panel?i-1:i],{number,subjectId}=member
-      assert.deepEqual(member,{id:r.id,revision:r.revision,number,subjectId})
       assert(r.kind==='ROUTE'&&r.parentId===holder.id&&r.climb?.sectorId===sectorId&&
         (holder===sector?r.climb.ownership==='SECTOR'&&r.climb.rockId===null:
-          r.climb.ownership==='ROCK'&&r.climb.rockId===holder.id),'Wrong route placement')
-      const matches=s=>s.guide===p.guide&&s.sourceId===p.sourceId&&s.subjectId===subjectId&&s.url===asset.web.url
-      assert(subjectId&&!state.corrections.sources&&r.sources.filter(matches).length===1&&
-        state.contributions.some(c=>!c.withdrawn&&!c.unverified&&!c.markedReview&&c.fields.sources.some(matches)),
-        'Expected matching active route source, subject and captured URL')
+          r.climb.ownership==='ROCK'&&r.climb.rockId===holder.id),'Wrong route placement on '+r.id)
+      if(mixed)webSourceMember(state,member,assessment,subjects)
+      else{
+        assert.deepEqual(member,{id:r.id,revision:r.revision,number,subjectId})
+        const matches=s=>s.guide===p.guide&&s.sourceId===p.sourceId&&s.subjectId===subjectId&&s.url===asset.web.url
+        assert(subjectId&&!state.corrections.sources&&r.sources.filter(matches).length===1&&
+          state.contributions.some(c=>!c.withdrawn&&!c.unverified&&!c.markedReview&&c.fields.sources.some(matches)),
+          'Expected matching active route source, subject and captured URL')
+      }
       if(past){
         // A historical reference changes only the named routes. Its marks belong
         // to this capture, never to the digital numbering or a new rock.
@@ -2190,13 +2229,24 @@ function webGallery(graph,p,core,histories){
         image=webImage(p,asset,caption+' · Mark '+number,ids)
       }
       assert(number&&(r.printedLabel===number||past&&r.printedLabel==null)&&!marks.has(normalize(number))&&
-        !r.verification?.unverified.some(m=>['printedLabel','sources'].includes(m.field)),'Missing, duplicate or unverified mark')
+        !r.verification?.unverified.some(m=>['printedLabel','sources'].includes(m.field)),'Missing, duplicate or unverified mark on '+r.id)
       marks.add(normalize(number))
     }
     const old=bind?standalonePhoto(p,state,members[i-1],link,histories.get(r.id)):null
     const other=m=>!old||m.id!==old.id
     const prior=[...r.media.filter(other),...(state.providerMedia??[]).flatMap(s=>s.media),
       ...(state.corrections.media??[]).filter(other)]
+    if(mixed){
+      const refs=[image.id,image.assetId,image.sha256,'guide-photo:'+image.sha256]
+      assert(!r.sourceResolution?.unresolved.some(key=>['parentId','climb','sources','printedLabel','media'].includes(key)),
+        'Unresolved gallery placement, source, mark or media on '+r.id)
+      assert(!state.suppressedMediaIds?.some(id=>refs.includes(id))&&
+        !state.contributions.some(c=>c.fields.media?.some(m=>refs.includes(m.id)||refs.includes(m.assetId)||m.sha256===image.sha256))&&
+        !prior.some(m=>[m.publication?.photoSha256,m.publication?.originalSha256,m.imageView?.originalSha256,
+          m.preparation?.originalSha256].includes(image.sha256))&&
+        !r.climb?.drawings.some(d=>refs.includes(d.photoId)||d.photoSha256===image.sha256),
+        'Protected, previously contributed or drawn original on '+r.id)
+    }
     assert(!prior.some(m=>m.id===image.id||m.assetId===image.assetId||m.sha256===image.sha256)&&
       !state.suppressedMediaIds?.some(id=>[image.id,image.assetId].includes(id)),'Existing or suppressed gallery asset')
     const local=state.corrections.media??r.media
@@ -2226,6 +2276,10 @@ function webGallery(graph,p,core,histories){
     assert.deepEqual(next.contributions,state.contributions)
     changes.set(r.id,next)
   }
+  // The signer authenticates the page and index. Keep the public credit
+  // grounded in an exact, active page citation, never a publisher-root guess.
+  if(mixed)assert(members.some(({source:s})=>s.sourceId===p.sourceId&&(s.guide??s.title)===p.guide&&s.url===asset.web.url),
+    'No reviewed member cites the exact capture URL, guide and source')
   return changes
 }
 

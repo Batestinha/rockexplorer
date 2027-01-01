@@ -176,7 +176,8 @@ export interface Item extends Entry {
     record?: { information?: Facts['information']; sources?:Array<{sourceId:string;subjectId?:string;guide?:string;title?:string}>; visibility?:string; review?:string; printedLabel?: string; spatial?: { precision?: string; point?: Shape; footprint?: Shape } }
     children: Entry[]
     media?: Array<{ id: string; sha256?: string; problemIds?: string[]; documentaryPhoto?: unknown
-      assetId?: string; kind?: string; status?: string; source?: Media['source'] }>
+      assetId?: string; kind?: string; status?: string; source?: Media['source']
+      versionId?: string | null }>
     access: Entry[]
     ancestors: Entry[]
     located?: boolean
