@@ -282,3 +282,19 @@ c.DBOS.destroy()
             self.assertEqual(base64.b64decode(a.related_bytes('one',w.sha(image)),validate=True),image)
             with self.assertRaises(ValueError):
                 a.related_bytes('one',w.sha(b'wrong'))
+
+    def test_disputed_resolution_preserves_investigation(self):
+        claims={'173-0':dict(at='left',kind='unknown',climbs=[])}
+        proposal=dict(id='173-0',kind='route',why='other panel',climbs=['missing'])
+        answer=dict(action='association',resolutions=[proposal],
+                    marks=[dict(at='left',kind='route',climbs=['missing'],why='other panel')])
+        self.assertFalse(a.reconcile_marks(answer,claims,{'one'}))
+        self.assertEqual(answer['action'],'association')
+        self.assertEqual(answer['disputed'],[proposal])
+        self.assertEqual(answer['marks'][0]['proposed'],['missing'])
+        self.assertIn('173-0',claims)
+        proposal=dict(id='173-0',kind='route',why='matched key',climbs=['one'])
+        decision=dict(marks=[dict(at='left',kind='route',climbs=['one'],why='visible')],
+                      resolutions=[proposal])
+        self.assertTrue(a.reconcile_marks(decision,claims,{'one'}))
+        self.assertFalse(claims)

@@ -27,7 +27,9 @@ engineering for a tool or software limitation, investigate for an independent di
 or inspect for one or more related public photos. For inspect supply "photos":[{"id":"bound climb UUID",
 "sha256":"exact hash from the public record"}]. First request investigate to see the records if needed.
 verify for an already fully published edition.
-Review all earlier unresolved marks in priorClaims. To classify an earlier unresolved mark include
+Review all earlier unresolved marks in priorClaims. If a previous proposed resolution is in disputed,
+use its evidence and identify the correct priorClaims key. A route outside this binding stays open.
+You may request association changes or gather evidence without resolving these marks. To classify an earlier unresolved mark include
 "resolutions":[{"id":"exact claim id","why":"specific evidence","kind":"route|other","climbs":["bound UUID"]}].
 If inherited climbs are already removed by owner correction, choose transfer with
 "transfers":[{"photo":"destination photo sha256","climb":"old UUID","citation":"binding evidence"}]
@@ -220,6 +222,38 @@ def unresolved(db,key):
     return claims
 
 
+def reconcile_marks(answer,claims,ids):
+    """Retain proposed associations as evidence. Credit only current bindings."""
+    applied=[]
+    disputed=[]
+    for resolution in answer.get('resolutions') or []:
+        if not isinstance(resolution,dict):
+            disputed.append(resolution)
+            continue
+        claim=resolution.get('id')
+        linked=resolution.get('climbs')
+        supported=(isinstance(claim,str) and claim in claims and
+            isinstance(resolution.get('why'),str) and resolution['why'].strip() and
+            (resolution.get('kind')=='other' or (resolution.get('kind')=='route' and
+            isinstance(linked,list) and linked and all(isinstance(i,str) and i in ids for i in linked))))
+        if supported:
+            claims.pop(claim)
+            applied.append(resolution)
+        else:
+            disputed.append(resolution)
+    answer['resolutions']=applied
+    if disputed:
+        answer['disputed']=disputed
+    for mark in answer.get('marks') or []:
+        if not isinstance(mark,dict) or not isinstance(mark.get('climbs'),list):
+            continue
+        proposed=[i for i in mark['climbs'] if not isinstance(i,str) or i not in ids]
+        if proposed:
+            mark.update(proposed=proposed,kind='unknown',
+                        climbs=[i for i in mark['climbs'] if isinstance(i,str) and i in ids])
+    return inventory(answer.get('marks'),ids) and not disputed
+
+
 def decide(db,row,source,root):
     key,phase=row['key'],row['phase']
     ids={c['id'] for c in source['climbs']}
@@ -278,15 +312,14 @@ def decide(db,row,source,root):
         instructions+='\nReview why whole-photo closure stalled. Change strategy, consider a shared software fix.'
         case['backlog']=ledger.status(db)
     answer=w.invoke('vision',prompt=instructions+'\n'+encode(case),images=images)
+    # The unmodified response is durable before any interpretation. Even a
+    # malformed reference is useful to the next independent investigator.
+    evidence=dict(input=w.digest(case),images=[w.sha(base64.b64decode(i)) for i in images])
+    with db:
+        opinion=ledger.log(db,key,'opinion',dict(response=answer,**evidence))
     if not all(isinstance(answer.get(k),str) and answer[k].strip() for k in ('reason','next')):
         raise ValueError('reason and next required')
-    covered=inventory(answer.get('marks'),ids)
-    for resolution in answer.get('resolutions',[]):
-        if (resolution['id'] not in claims or not str(resolution.get('why') or '').strip()
-            or resolution.get('kind') not in ('route','other')
-            or (resolution['kind']=='route' and not (resolution.get('climbs') and set(resolution['climbs'])<=ids))):
-            raise ValueError('unsubstantiated mark resolution')
-        claims.pop(resolution['id'])
+    covered=reconcile_marks(answer,claims,ids)
     action=answer['action']
     if action not in ROLES|{'verify','accept','draw','investigate','transfer','inspect'}:
         raise ValueError('unsupported case action')
@@ -319,7 +352,7 @@ def decide(db,row,source,root):
     if action=='draw' and edition and not trace:
         action='publish'
     return action,dict(decision=answer,consumed=[r['id'] for r in replies],
-                       input=w.digest(case),images=[w.sha(base64.b64decode(i)) for i in images]),0
+                       opinion=opinion,**evidence),0
 
 
 def execute(db,row):
