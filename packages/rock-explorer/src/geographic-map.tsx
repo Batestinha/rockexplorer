@@ -9,7 +9,7 @@ import {mapContainerScreen} from '@topomare/rockexplorer/map/selection-camera'
 import {branchTarget,landingBounds,countryFlag,geographicPins,readRoots,SUBDIVISION_OPEN_ZOOM,type GeographicPin,type GeoTarget} from './geography'
 import {useGeographicIndex,type useSearchAreas,type Visibility} from './geographic-index'
 import {browsePath} from './visibility'
-import {useBrowsePage} from './LocationScope'
+import {useBrowsePage,useLocationScope} from './LocationScope'
 import {listing} from './results'
 
 export function useGeographicMap(ctx:Context,map:LibreMap|undefined,enabled:boolean,query:string,
@@ -34,7 +34,11 @@ export function useGeographicMap(ctx:Context,map:LibreMap|undefined,enabled:bool
   const page=useBrowsePage(ctx,active?browsePath('items',request,ctx.access):null,{load:readRoots,acrossRefresh:true})
   const index=useGeographicIndex(ctx,active?page.data:undefined,query,visibility,search)
   const {groups,pending,failed,partial}=index
-  const unavailable=active&&!!(page.failed||failed||partial)
+  const scope=useLocationScope()
+  // The index resolves identities independently of optional point lookups.
+  // Keep the available pins with the totals warning. With no resolved group
+  // the detail view remains available as before.
+  const unavailable=active&&!!(page.failed||partial)
   const pins=useMemo(()=>{
     if(!active||!groups||!map||camera?.map!==map||pending||unavailable)return []
     const screen=mapContainerScreen(map)
@@ -46,7 +50,7 @@ export function useGeographicMap(ctx:Context,map:LibreMap|undefined,enabled:bool
   // One switch for every marker source, including while the authorized outline loads.
   // If the summary fails or nothing has a geographic parent, retain the detail view.
   const overview=active&&!unavailable&&(!groups||pending||pins.length>0)
-  return {pins,overview,unavailable,filtered:!opening}
+  return {pins,overview,unavailable:unavailable||!!(active&&failed)||!!scope?.data?.incomplete,filtered:!opening}
 }
 
 // Measure both variants when fonts or contents change. Camera movement only reprojects the anchors.

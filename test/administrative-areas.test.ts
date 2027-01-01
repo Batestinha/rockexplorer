@@ -1,6 +1,8 @@
-import {describe,expect,it} from 'vitest';
+import {describe,expect,it,vi} from 'vitest';
+import {readFileSync} from 'node:fs';
 import {ATTRIBUTION,COUNTRIES,GRID,REGION_LOADERS} from '@topomare/administrative-areas';
-import {ADMINISTRATIVE_ATTRIBUTION,administrativeOpenZoom,locateAdministrativeAreas,type AdministrativeAssignment} from '../src/map/administrative-areas.js';
+import {ADMINISTRATIVE_ATTRIBUTION,administrativeOpenZoom,locateAdministrativeAreas,resolveAdministrativeAreas,type AdministrativeAssignment} from '../src/map/administrative-areas.js';
+import {directory} from '../src/map/administrative-directory.js';
 import {buildMapNodesV1,isCountGroup,mapHierarchyExpansion,type HierarchyPlace} from '../src/map/hierarchy.js';
 import {hierarchyFeatures} from '../src/map/hierarchy-features.js';
 
@@ -21,6 +23,36 @@ const PLACES={
 } as const satisfies Record<string,[number,number]>;
 
 describe('administrative areas (plans/marker-collapse-pipeline.md, step 5)',()=>{
+  it('resolves saved identities on a cold start without fetching regional polygons',async()=>{
+    const loaders=['ES','PT'].map(id=>vi.spyOn(REGION_LOADERS,id).mockRejectedValue(new Error('offline')));
+    try{
+      const found=await resolveAdministrativeAreas(new Map([
+        ['a',{country:'country:ES',region:'region:nuts:ES24'}],
+        ['b',{country:'country:PT',region:'region:nuts:PT11'}],
+        ['c',{country:'country:PT',region:null}],
+        ['d',{country:'country:ES',region:'region:nuts:PT11'}],
+        ['e',{country:null,region:null}]
+      ]),'pt');
+      expect(found.get('a')).toMatchObject({country:{name:'Espanha'},region:{id:'region:nuts:ES24'}});
+      expect(found.get('b')).toMatchObject({country:{name:'Portugal'},region:{name:'Norte'}});
+      expect(found.get('c')?.region).toBeNull();
+      expect(found.get('d')).toMatchObject({country:{id:'country:ES'},region:null});
+      expect(found.has('e')).toBe(false);
+      for(const loader of loaders)expect(loader).not.toHaveBeenCalled();
+    }finally{for(const loader of loaders)loader.mockRestore();}
+  });
+  it('keeps the public directory in sync with all pinned names, labels and navigation bounds',()=>{
+    const entries=[];
+    for(const country of Object.keys(REGION_LOADERS).sort()){
+      // Avoid compiling every optional chunk in the test runner.
+      const file=new URL('../packages/administrative-areas/regions/'+country+'.js',import.meta.url);
+      const records=JSON.parse(readFileSync(file,'utf8').split('export default ')[1]!.trim().slice(0,-1));
+      for(const {id,name,names,label,bounds} of records){
+        entries.push({country,id,name,names,label,bounds});
+      }
+    }
+    expect(directory).toEqual(entries);
+  });
   it('ships the licence attribution and a region module for every country the grid names',()=>{
     expect(ATTRIBUTION).toContain('© EuroGeographics');expect(ADMINISTRATIVE_ATTRIBUTION).toContain('© EuroGeographics');
     const named=new Set(Object.values(GRID).flat());

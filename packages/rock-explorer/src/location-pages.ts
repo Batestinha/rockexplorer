@@ -8,10 +8,19 @@ import type {Item,PageData} from './records'
 
 export async function locationsOf(rows:readonly Item[],lang?:string){
   const points=new Map(rows.flatMap(row=>!row.details?.administrative&&row.geometry?.type==='Point'?[[row.id,row.geometry.coordinates] as const]:[]))
-  const assignments=await locateAdministrativeAreas(points,lang)
   const guides=guideRegions(rows)
-  if(guides.size)for(const [id,area] of await resolveAdministrativeAreas(guides,lang))assignments.set(id,area)
-  return assignments
+  const areas=await resolveAdministrativeAreas(guides,lang)
+  // An unrelated saved point can need an uncached boundary file. Preserve
+  // explicit identities and report incomplete results to the filter and view.
+  if(points.size){
+    try{
+      for(const [id,area] of await locateAdministrativeAreas(points,lang))if(!guides.has(id))areas.set(id,area)
+    }catch(error){
+      if(!areas.size)throw error
+      return {areas,incomplete:true}
+    }
+  }
+  return {areas,incomplete:false}
 }
 
 // A few specific places are cheaper to read individually than the full
@@ -59,8 +68,8 @@ export async function loadLocations(path:string,read:(url:string)=>Promise<PageD
     for(const row of ancestors.items)if(missing.has(row.id))known.set(row.id,row)
   }
   const roots=Array.from(known.values()).filter(row=>row.details?.administrative||!row.path?.length||row.path[0].id===row.id)
-  const assignments=administrative?await locationsOf(roots):new Map()
-  const items=page.items.filter(row=>matchLocation(row,ids,assignments))
+  const {areas,incomplete}=administrative?await locationsOf(roots):{areas:new Map(),incomplete:false}
+  const items=page.items.filter(row=>matchLocation(row,ids,areas))
   // Keep only matches and their paths in memory while navigating the list.
   const context=new Map<string,Item>()
   for(const row of items){
@@ -70,7 +79,7 @@ export async function loadLocations(path:string,read:(url:string)=>Promise<PageD
       if(ancestor)context.set(node.id,ancestor)
     }
   }
-  return {items,known:context,revision:page.revision}
+  return {items,known:context,revision:page.revision,incomplete}
 }
 
 export type LocationData=Awaited<ReturnType<typeof loadLocations>>
