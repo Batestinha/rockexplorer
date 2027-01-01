@@ -222,6 +222,9 @@ Use ASSIGNED for exactly one branch. MIXED lists two to 32 distinct supported br
 
 Compare projection.rows[0].administrative and previous to your review. After a successful publication check the verified receipt, repeat the read-only inspection with a fresh UUID, and compare record fields and membership. Inspect both world and country discovery, list, filters and saved views as applicable. A country label belongs to its administrative area and never represents a climbing location. Old unreviewed coverage remains a fallback until reviewed.
 
+Inspect the target, ancestors and narrower exceptions together. Compare the deciding recordId, request and revision in `details.administrative` with the receipt. Each item and exported record carries its nearest decision. When a folded outline leads to different decisions, `details.administrativeScopes` reports the deciding records and requests, members, match and discipline counts, descendant presence and camera bounds for the matching rows. Null members mean unreviewed coverage. An empty array means reviewed unknown. An ancestor can provide a browse path to a differently classified child. Camera bounds do not change either record's geometry.
+
+Check each exception with the shared viewer's country and subdivision pickers. On the authenticated Explorer API, pass the country or subdivision ID as `within` on items, snapshot and export. A record ID or alias takes precedence. Compare the item matches with the download, which also includes required ancestors and linked records as context. Repeat in a refreshed saved pack. Offline district queries can match only signed decisions on the saved rows.
 
 ## Withdraw a formation position while preserving its source
 

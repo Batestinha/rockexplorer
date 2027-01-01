@@ -694,13 +694,16 @@ export class ClimbingExplorerIndex{
       total:groups.length,unlocated:groups.filter(g=>{const i=this.item(g.id)!;return !i.geometry&&!i.extent;}).length,offset:q.offset,limit:q.limit,revision:this.revision,
       matches:found.matches,unplaced:found.unplaced};
   }
-  private selection(raw:unknown,maximum:number){
+  private selection(raw:unknown,maximum:number,district?:readonly string[]){
     const q=ClimbingExplorerQuerySchema.parse(raw),selected=new Set<string>();
     // A selected path is itself a download target. Request its kind only
     // inside the export, keeping normal browse suppression and every filter.
     const root=q.within?this.records.get(this.resolve(q.within)??''):undefined;
     const scope=root?.kind==='PATH_SEGMENT'&&!q.kind&&root.stage!=='ARCHIVED'?{...q,kind:root.kind}:q;
-    for(let offset=0;;offset+=5000){
+    if(district){
+      if(district.length>maximum)throw new ClimbingExplorerBoundError('Explorer snapshot exceeds its bound');
+      for(const id of district)for(const p of this.item(id)?.path??[])selected.add(p.id);
+    }else for(let offset=0;;offset+=5000){
       const page=this.page({...scope,mode:'FLAT',offset,limit:5000,hideEmptyBoulders:false});
       if(page.total>maximum)throw new ClimbingExplorerBoundError('Explorer snapshot exceeds its bound');
       for(const item of page.items)for(const p of item.path)selected.add(p.id);
@@ -731,16 +734,16 @@ export class ClimbingExplorerIndex{
     for(const id of [...selected])for(const p of this.item(id)?.path??[])selected.add(p.id);
     return [...selected].sort();
   }
-  snapshot(raw:unknown){
-    const q=ClimbingExplorerQuerySchema.parse(raw),selected=this.selection(q,5000);
+  snapshot(raw:unknown,district?:readonly string[]){
+    const q=ClimbingExplorerQuerySchema.parse(raw),selected=this.selection(q,5000,district);
     if(selected.length>10000)throw new ClimbingExplorerBoundError('Explorer snapshot exceeds its bound');
     return {schemaVersion:1 as const,contract:'rockexplorer.explorer-snapshot.v1' as const,
       items:selected.flatMap(id=>this.item(id)??[]),revision:this.revision,createdAt:new Date().toISOString(),coverage:q};
   }
   /** Paginated owner closure for large collections. Callers retain pages only
    * when every page has the same authorized revision, never a mixed snapshot. */
-  exportPage(raw:unknown){
-    const q=ClimbingExplorerQuerySchema.parse(raw),selected=this.selection(q,50000),end=Math.min(q.offset+q.limit,selected.length);
+  exportPage(raw:unknown,district?:readonly string[]){
+    const q=ClimbingExplorerQuerySchema.parse(raw),selected=this.selection(q,50000,district),end=Math.min(q.offset+q.limit,selected.length);
     return {schemaVersion:1 as const,contract:'rockexplorer.explorer-export-page.v1' as const,
       items:selected.slice(q.offset,end).flatMap(id=>this.item(id)??[]),revision:this.revision,createdAt:new Date().toISOString(),
       offset:q.offset,total:selected.length,next:end<selected.length?end:null};

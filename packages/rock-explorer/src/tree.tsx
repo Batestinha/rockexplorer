@@ -1,3 +1,4 @@
+import {branchRow} from './guide-regions'
 import { usePitchDirectory, matchingPitch } from './use-pitch-directory'
 import { browseFrame } from './cartography'
 import {useBrowsePage} from './LocationScope'
@@ -14,7 +15,7 @@ import type {LeadSummary} from './exploration'
 import {leadTitle} from './leads'
 import {GeographicMetrics,geographicSummary} from '@topomare/rockexplorer/GeographicSymbol'
 import type {useGeographicIndex} from './geographic-index'
-import { branchTarget, countryFlag, type GeoTarget, type AreaBranch } from './geography'
+import { branchTarget, countryFlag, selectedBranch, type GeoTarget, type AreaBranch } from './geography'
 import { browsePath } from './visibility'
 
 export type Branches = { scope: string; openCountries:boolean; geography: Map<string,boolean>; expanded: Map<string,boolean>; automatic: boolean }
@@ -27,6 +28,7 @@ interface Props {
   state:Branches
   setState:(next:Branches)=>void
   filtered:boolean
+  scopes?:AreaBranch['scopes']
 }
 
 function countLabel({ctx,filtered}:Props, count:number) {
@@ -81,7 +83,7 @@ export function GeographicTree({index,nav,...props}:Props & {index:ReturnType<ty
       })
     }else if(nav.selectedPath.length && selection.current!==nav.selectedPath.join('/')){
       const path=nav.selectedPath
-      const leaf=countries.flatMap(c=>c.children.length?c.children:[c]).find(b=>b.items.some(i=>path.includes(i.id)))
+      const leaf=selectedBranch(countries,path)
       if(!leaf)return
       selection.current=path.join('/')
       geography.set(leaf.country,true).set(leaf.id,true)
@@ -92,8 +94,9 @@ export function GeographicTree({index,nav,...props}:Props & {index:ReturnType<ty
   const title = (group:OpeningGroup) => group === 'GYMS' ? t('Climbing gyms','Ginásios de escalada')
     : group === 'SEARCH_AREAS' ? t('Search areas','Zonas de pesquisa') : t('Places to climb','Locais para escalar')
   function records(branch:AreaBranch,nested=true) {
-    const {items:rows,areas,leads}=branch
-    if (!areas.length&&!leads&&rows.every(item=>openingGroup(item.kind)==='PLACES')) return <TreeRows {...props} items={rows} nested={nested} />
+    const {areas,leads}=branch
+    const rows=branch.items.flatMap(row=>branchRow(row,branch.scopes?.get(row.id))??[])
+    if (!areas.length&&!leads&&rows.every(item=>openingGroup(item.kind)==='PLACES')) return <TreeRows {...props} items={rows} scopes={branch.scopes} nested={nested} />
     const key='leads/'+branch.id
     const open=state.geography.get(key)??false
     const path=leadPath+'&branch='+encodeURIComponent(branch.id)
@@ -102,7 +105,7 @@ export function GeographicTree({index,nav,...props}:Props & {index:ReturnType<ty
       const search=group==='SEARCH_AREAS'&&areas.length>0
       return entries.length||search ? <section key={group} className="rx-opening">
         <h3>{title(group)}</h3>
-        {!!entries.length&&<TreeRows {...props} items={entries} nested />}
+        {!!entries.length&&<TreeRows {...props} items={entries} scopes={branch.scopes} nested />}
         {search&&<ul className="rx-branch">{areas.map(area=><li key={area.id}>
           <button type="button" className="rx-row" onClick={()=>ctx.navigate('area',{selected:area.id,lead:null,at:null})}>
             <span className="rx-icon"><ObjectIcon kind="SEARCH_AREA" target={area.target} busted={area.state==='BUSTED'}/></span>
@@ -177,14 +180,15 @@ function Children({props, path, offset=0}: {props:Props; path:string[]; offset?:
   const [more,setMore] = useState(false)
   if (failed) return <Button flat onClick={retry}>{t('Could not load. Retry','Erro ao carregar. Tentar de novo')}</Button>
   if (!data) return <LoadingIndicator label={t('Loading places…','A carregar locais…')} />
-  const items = data.items.filter(item => !path.includes(item.id))
+  const scopes=props.scopes?.get(path[0])
+  const items = data.items.flatMap(item=>path.includes(item.id)?[]:branchRow(item,scopes)??[])
   const next = offset + data.items.length
   return <>
-    {items.length > 0 ? <TreeRows {...props} items={items} path={path} /> :
-      <p className="rx-hint">{t('No matching items','Sem correspondências')}</p>}
-    {!!items.length && next < data.total && (more ?
+    {items.length>0&&<TreeRows {...props} items={items} path={path} />}
+    {!items.length&&!offset&&next>=data.total&&<p className="rx-hint">{t('No matching items','Sem correspondências')}</p>}
+    {!!data.items.length && next < data.total && (more ?
       <Children key={next} props={props} path={path} offset={next} /> :
-      <Button flat fullWidth onClick={() => setMore(true)}>{t('Show more','Mostrar mais')} · {data.total-next}</Button>)}
+      <Button flat fullWidth onClick={() => setMore(true)}>{t('Show more','Mostrar mais')}{!scopes&&' · '+(data.total-next)}</Button>)}
   </>
 }
 
@@ -198,7 +202,8 @@ export function TreeRows({items,path=[],nested=false,...props}:Props & {items:It
       const name = entryName(row,t)
       const count = row.details.matches ?? 0
       const expanded = !!row.hasChildren && (state.expanded.get(row.id) ?? (state.automatic && path.length < 6))
-      const note = row.hasChildren && count ? countLabel(props,count) : undefined
+      const via=row.details.administrativeScopes?.every(s=>s.recordId!==(row.details.administrative?.recordId??null))
+      const note=[via&&t('Matching descendants','Descendentes correspondentes'),row.hasChildren&&count?countLabel(props,count):null].filter(Boolean).join(' · ')
       return <li key={row.id}>
         {access === row && path.length > 0 && <h4 className="rx-access-heading">{t('Access','Acesso')}</h4>}
         <div className="rx-node" data-open={expanded}>
