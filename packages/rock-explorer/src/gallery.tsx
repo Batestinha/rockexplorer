@@ -143,11 +143,13 @@ export function PlaceMaps({ctx,item}:{ctx:Context;item:Item}) {
   const {t}=ctx
   const views=placeMapViews(item)
   const [index,setIndex]=useState<number>()
+  const [cropId,setCropId]=useState<string>()
   const [zoom,setZoom]=useState(false)
   const [failed,setFailed]=useState(false)
-  function select(next?:number){
+  function select(next?:number,crop?:string){
     setZoom(false)
     setFailed(false)
+    setCropId(crop)
     setIndex(next)
   }
   if (!views.length) return ctx.openOriginal && item.details.originals?.length
@@ -159,13 +161,16 @@ export function PlaceMaps({ctx,item}:{ctx:Context;item:Item}) {
   const groupName=(n:number)=>t('Map','Mapa')+' '+n
   const figureName=(m:Slide)=>m.source?.joinedPages?t('Joined figure','Figura unida'):t('Figure','Figura')
   const title=t('Original guide map','Mapa original do guia')
-  const image=index===undefined?undefined:views[index]
+  const selected=index===undefined?undefined:views[index]
+  const crop=selected?.catalogueCrop
+  const alternate=!!crop&&crop.id===cropId
+  const image=alternate?crop:selected
   function caption(m:Slide) {
     const s=m.source
     const web=webCaption(m,t)
     if(web)return [web, m.attribution].filter(Boolean).join(' · ')
     const figure=s?.role==='FIGURE'||m.pages
-    const role=s?.joinedPages?t('Joined figure','Figura unida'):figure?t('Figure','Figura'):s?.role==='PAGE'?t('Full page','Página inteira'):t('Guide map','Mapa do guia')
+    const role=m===crop?t('Catalogue crop','Recorte do catálogo'):s?.joinedPages?t('Joined figure','Figura unida'):figure?t('Figure','Figura'):s?.role==='PAGE'?t('Full page','Página inteira'):t('Guide map','Mapa do guia')
     return [mapPurpose(m,t), mapAttribution(m), role,mapPagination(m,t)].filter(Boolean).join(' · ')
   }
   function context(m:Slide,i:number){
@@ -199,8 +204,12 @@ export function PlaceMaps({ctx,item}:{ctx:Context;item:Item}) {
         </select>
         <span className="rx-map-caption" aria-hidden="true">{index+1} / {views.length} · {context(image,index)}</span>
       </label> : <strong className="rx-map-caption">{caption(image)}</strong>}
+      {crop&&<Button flat className="rx-map-crop" aria-pressed={alternate}
+        onClick={()=>select(index,alternate?undefined:crop.id)}>
+        {t('Catalogue crop','Recorte do catálogo')}
+      </Button>}
       {failed ? <div role="alert">{t('Image unavailable','Imagem indisponível')}
-        <Button onClick={()=>select(index)}>{t('Retry','Repetir')}</Button></div>
+        <Button onClick={()=>select(index,cropId)}>{t('Retry','Repetir')}</Button></div>
         : <div key={image.id} className="rx-lightbox" data-zoom={zoom} tabIndex={0}>
           <img alt={context(image,index)+' · '+item.name} src={'/api/v1/explorer/media/'+image.sha256} onError={()=>setFailed(true)}/>
         </div>}

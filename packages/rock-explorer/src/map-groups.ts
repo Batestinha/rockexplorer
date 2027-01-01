@@ -1,23 +1,18 @@
 import type { Slide } from './album'
-import type { Item, Media } from './records'
-
-// Older snapshots can lack the full PDF identity or the owner media list.
-type Reference = Slide & { assetId?: string; source?: Media['source'] & {
-  sourceId?: string; sourceDocumentId?: string
-} }
+import type { Item } from './records'
 
 export interface MapGroup {
   number: number
   mapId: string
-  figure: Reference
-  members: Reference[]
+  figure: Slide
+  members: Slide[]
 }
 
 // A page belongs to its own mapId even when another map uses the same asset.
 // The display order and numbering of the global picker stay independent.
-export function mapGroups(item: Item, views: Reference[]) {
+export function mapGroups(item: Item, views: Slide[]) {
   const result=new Map<string,MapGroup>()
-  const groups=new Map<string,Reference[]>()
+  const groups=new Map<string,Slide[]>()
   const native=item.view?.media&&new Map(item.view.media.map(m=>[m.id,m]))
   for(const view of views){
     const s=view.source
@@ -26,7 +21,7 @@ export function mapGroups(item: Item, views: Reference[]) {
     // Exclude catalogue additions and stale projections. The same bytes may
     // have had a different map assignment before a source revision.
     if(native){
-      const owner:Partial<Pick<Reference,'sha256'|'source'>>|undefined=native.get(view.id)
+      const owner:Partial<Pick<Slide,'sha256'|'source'>>|undefined=native.get(view.id)
       if(!owner||owner.sha256!==view.sha256)continue
       const original=owner.source
       if(original&&(original.mapId!==s.mapId||original.sourceId!==s.sourceId||

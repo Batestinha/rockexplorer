@@ -34,10 +34,12 @@ export interface Media {
   attribution: string
   revisionId?: string | null
   provider?: string
+  assetId?: string
   documentaryPhoto?: unknown
   imageView?: { id?:string; role: 'ORIGINAL' | 'CLEANED' | 'PROCESSED'; originalSha256: string; processing: string }
   preparation?: { originalSha256: string; outputSha256: string; outcome: string; owner: string; recipe: string; verificationId: string; schemaVersion: number }
-  source?: { page?: number; purpose?: 'OVERVIEW'|'ACCESS_DRAWING'|'HISTORICAL'
+  source?: { sourceId?: string; sourceDocumentId?: string; crop?: number[] | null
+    page?: number; purpose?: 'OVERVIEW'|'ACCESS_DRAWING'|'HISTORICAL'
     web?: {gallery:number;entry:number;variant:'original'|'image'}
     joinedPages?: number[]; printedPage?: number; role?: string; mapId?: string; order?: number }
   publication?: {
@@ -173,7 +175,8 @@ export interface Item extends Entry {
   view?: {
     record?: { information?: Facts['information']; sources?:Array<{sourceId:string;subjectId?:string;guide?:string;title?:string}>; visibility?:string; review?:string; printedLabel?: string; spatial?: { precision?: string; point?: Shape; footprint?: Shape } }
     children: Entry[]
-    media?: Array<{ id: string; sha256?: string; problemIds?: string[]; documentaryPhoto?: unknown }>
+    media?: Array<{ id: string; sha256?: string; problemIds?: string[]; documentaryPhoto?: unknown
+      assetId?: string; kind?: string; status?: string; source?: Media['source'] }>
     access: Entry[]
     ancestors: Entry[]
     located?: boolean
