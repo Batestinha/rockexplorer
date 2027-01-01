@@ -51,6 +51,33 @@ function inspect(img: HTMLImageElement, image: Slide): Sheet {
   return {width,height,panels:photoPanels(pixels.data,canvas.width,canvas.height,image.publication?.routes.map(r=>r.color))}
 }
 
+// Key this component by the requested URL. A cover, a lazy panel and a
+// lightbox can share bytes without sharing a loaded, decoded image element.
+function GuideArtwork({image,loadingLabel,onFailure,children}:{
+  image:React.ImgHTMLAttributes<HTMLImageElement>;loadingLabel?:string
+  onFailure:()=>void;children:React.ReactNode
+}){
+  const [ready,setReady]=useState(false)
+  async function loaded(img:HTMLImageElement){
+    try {
+      await img.decode()
+    } catch {
+      if(img.isConnected)onFailure()
+      return
+    }
+    if(!img.isConnected)return
+    if(!img.complete || !img.naturalWidth || !img.naturalHeight || img.currentSrc!==img.src){
+      onFailure()
+      return
+    }
+    setReady(true)
+  }
+  return <>
+    <img {...image} aria-busy={!ready} onLoad={event=>void loaded(event.currentTarget)} onError={onFailure}/>
+    {ready ? children : loadingLabel && <span className="rx-artwork-loading">{loadingLabel}</span>}
+  </>
+}
+
 // Inspect only a requested image. Never download the rest of the gallery to
 // decide what to show, or save additional copies outside the offline vault.
 function useAlbum(item: Item, rows?: Item[], preview?: Context['originalPreview'], panels?: Slide[], overview?: Slide[]) {
@@ -83,7 +110,7 @@ function useAlbum(item: Item, rows?: Item[], preview?: Context['originalPreview'
     if(unavailable.has(image.sha256!) || (image.inspect && sheets.get(image.sha256!)?.panels.length!==0))return ''
     return toneQuery(image)
   }
-  function render(image: Slide, alt: string, thumbnail=false, enhanced=true, active?:string) {
+  function render(image: Slide, alt: string, thumbnail=false, enhanced=true, active?:string, loadingLabel?:string) {
     const hash=image.sha256!, sheet=image.size ? {width:image.size[0],height:image.size[1]} : sheets.get(hash)
     const layer=image.layer && image.crop && image.size && image.background && !failed.has(image.background.sha256!) ? image.layer : undefined
     const src=layer?image.background!.sha256!:hash
@@ -91,29 +118,34 @@ function useAlbum(item: Item, rows?: Item[], preview?: Context['originalPreview'
     const box=image.crop
     const raster=image.frame?.raster
     const query=enhanced&&!layer?tone(image):''
-    const img=<img key={raster ?? src+query} src={raster && preview ? preview(raster) : '/api/v1/explorer/media/'+src+query} alt={alt}
-      loading={thumbnail?'lazy':'eager'} decoding="async"
-      style={box?{position:'absolute',width:(100/box.width)+'%',height:(100/box.height)+'%',
+    const url=raster && preview ? preview(raster) : '/api/v1/explorer/media/'+src+query
+    const attributes:React.ImgHTMLAttributes<HTMLImageElement>={
+      src:url,alt,loading:thumbnail?'lazy':'eager',decoding:'async',
+      style:box?{position:'absolute',width:(100/box.width)+'%',height:(100/box.height)+'%',
         left:(-100*box.x/box.width)+'%',top:(-100*box.y/box.height)+'%',maxWidth:'none',maxHeight:'none'}
-        :pending?{visibility:'hidden'}:undefined}
+        :pending?{visibility:'hidden'}:undefined
+    }
+    function onFailure(){
+      if(query){setUnavailable(current=>new Set(current).add(hash));return}
+      if(layer && image.background?.id.startsWith('guide-frame:')){
+        setFailed(current=>new Set(current).add(src))
+        return
+      }
+      const original=image.originalPhoto?.sha256
+      if(original && !raster)setUnloaded(current=>new Map(current).set(hash,original))
+      else setFailed(current=>new Set(current).add(raster ?? hash))
+    }
+    const img=<img key={raster ?? src+query} {...attributes} onError={onFailure}
       onLoad={pending?event=>{
         const measured=inspect(event.currentTarget,image)
         setSheets(current=>new Map(current).set(hash,measured))
-      }:undefined}
-      onError={()=>{
-        if(query){setUnavailable(current=>new Set(current).add(hash));return}
-        if(layer && image.background?.id.startsWith('guide-frame:')){
-          setFailed(current=>new Set(current).add(src))
-          return
-        }
-        const original=image.originalPhoto?.sha256
-        if(original && !raster)setUnloaded(current=>new Map(current).set(hash,original))
-        else setFailed(current=>new Set(current).add(raster ?? hash))
-      }} />
+      }:undefined} />
     if (!box || !sheet) return img
     const ratio=sheet.width*box.width/(sheet.height*box.height)
-    return <span className="rx-frame" style={{aspectRatio:ratio,maxWidth:'min(100%, calc(var(--rx-fit-height, 60dvh) * '+ratio+'))'}}>{img}
-      {layer && <GuideOverlay lines={layer} crop={box} size={image.size!} active={active}/>}
+    return <span className="rx-frame" style={{aspectRatio:ratio,maxWidth:'min(100%, calc(var(--rx-fit-height, 60dvh) * '+ratio+'))'}}>
+      {layer ? <GuideArtwork key={url} image={attributes} loadingLabel={loadingLabel} onFailure={onFailure}>
+        <GuideOverlay lines={layer} crop={box} size={image.size!} active={active}/>
+      </GuideArtwork> : img}
     </span>
   }
   return {documentary,media,render,tone,failed:new Set([...failed,...unloaded.keys()]),sheets,retry:()=>{setUnavailable(new Set());setFailed(new Set());setUnloaded(new Map())}}
@@ -438,7 +470,8 @@ function Photo({ctx,item,rows,guide,album,current,index,stack,setPosition,siblin
     onClick={()=>setNatural(value=>!value)}>
     {natural?t('Auto brightness','Brilho automático'):t('Original lighting','Luz original')}
   </Button>
-  const photo = render(picture,kind+' · '+item.name,stack&&!large,Boolean(lighting)&&!natural,active)
+  const photo = render(picture,kind+' · '+item.name,stack&&!large,Boolean(lighting)&&!natural,active,
+    t('Loading topo…','A carregar o croqui…'))
   const bound=!measuring && !legend && !printed ? depicted(item,image) : []
   return <>
     {rock && <Button flat onClick={()=>ctx.navigate('explore',{selected:rock.id})}>{rock.name}</Button>}
