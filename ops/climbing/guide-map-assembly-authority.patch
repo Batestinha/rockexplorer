@@ -1,0 +1,40 @@
+--- a/authorize.py
++++ b/authorize.py
+@@ -408,5 +408,10 @@
+         group=packet['edits'][0]['value']['mapId']
++        if 'assembly' in packet['edits'][0]['value']:
++            views=packet['edits'][0]['value']['views']
++            check(len(read(Path('plans.json'))['packets'])==1 and
++                  set(read(Path('assets.json')))=={v['crop'] for v in views},
++                  'Bind just the assembly figure or no assets for reuse')
+         if 'chapter' in packet['edits'][0]['value']:
+             verify_chapter(packet,packet['edits'][0]['value']['chapter'],owner['id'],owner['revision'])
+-        elif {'replacePage','sharePages'}.intersection(packet['edits'][0]['value']):
++        elif {'replacePage','sharePages','assembly'}.intersection(packet['edits'][0]['value']):
+             # Several chapters may share a title. The locked owner independently
+@@ -914,2 +919,11 @@
+                 done[-1].update(chapter=binding,citation=citation,inspection=e['value']['chapter']['delivery'])
++            if 'assembly' in e['value']:
++                assembly=e['value']['assembly']
++                retired={l['retireFigure']['source']['mapId'] for l in assembly['leaves']}
++                check(projected[rid]['assembly']==assembly and digest(after[rid])==projected[rid]['afterRecord']
++                      and not any((m.get('source') or {}).get('mapId') in retired for m in after[rid]['media'])
++                      and all(any(v['assetId']==l['page']['assetId'] and v['hash']==l['page']['hash']
++                                  and v['source']['role']=='PAGE' for v in views) for l in assembly['leaves']),
++                      'Mixed map assembly readback drift')
++                done[-1]['assembly']=assembly
+             if 'sharePages' in e['value']:
+--- a/project.py
++++ b/project.py
+@@ -273,3 +273,3 @@
+         history['mapChapter']=query("SELECT coalesce(json_agg(g),'[]') FROM ("+audit.replace('$1',literal(selection['witnessId']))+") g")
+-    if selection or not map_inspect and {'replacePage','sharePages','webMap','edition'}.intersection(p['edits'][0]['value']):
++    if selection or not map_inspect and {'replacePage','sharePages','assembly','webMap','edition'}.intersection(p['edits'][0]['value']):
+         target=literal(ref['id'] if map_inspect else p['plan']['actions'][0]['recordId'])
+--- a/ops/project.mjs
++++ b/ops/project.mjs
+@@ -69,2 +69,4 @@
+         stage:next.record.stage,parent:next.record.parentId,origin:p.original,head:p.edits[i].value.head}}:{}),
++      ...(p.plan.subject==='sourceMapSpread'&&p.edits[i].value.assembly?
++        {assembly:p.edits[i].value.assembly}:{}),
+       ...(p.plan.subject==='sourceMapSpread'&&p.edits[i].value.replacePage?
