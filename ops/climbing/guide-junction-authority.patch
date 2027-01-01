@@ -1,0 +1,22 @@
+--- a/authorize.py
++++ b/authorize.py
+@@ -570,5 +570,10 @@
+                 if v['kind']=='APPROACH':
+                     ids.update(r['id'] for r in v['segments'])
++                    for side in ('startJunction','endJunction'):
++                        junction=v.get('journey',{}).get(side,{})
++                        if 'segment' in junction:
++                            # Read-only dependency. The owner checks the exact reviewed vertex.
++                            ids.add(str(uuid.UUID(junction['segment']['id'])))
+                     if 'toward' in v:
+                         refs=v['toward']
+                         check(type(refs) is list and 1<=len(refs)<=32,'Expected scoped partial target references')
+@@ -837,4 +842,8 @@
+             done[-1]['walkingNetwork']=dict(kind=after[rid]['kind'],anchor=packet['plan']['sectorId'],
+                 previous=digest(before.get(rid)),stored=digest(geometry),record=digest(after[rid]))
++            junctions=[tag for tag in geometry['spatial']['evidenceIds'] if tag.startswith('junction:')]
++            if junctions:
++                # Already checked against the committed spatial field above.
++                done[-1]['walkingNetwork']['junctions']=junctions
+             if e['value'].get('anchor')=='AREA':
+                 v=e['value']

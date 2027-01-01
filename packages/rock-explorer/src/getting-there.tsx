@@ -12,7 +12,7 @@ import { sectionStatus, walkEvidence } from './walk-evidence'
 import { WalkSections } from './walk-sections'
 import { shownPreferred } from '@topomare/rockexplorer/climbing/access-presentation'
 import { accessSections, approachMode, type ApproachMode, credibleSeconds, orderWalks, readableLegs, shownMetres, type AccessRecord, type AccessSection, type Leg, type Place, type Walk } from './access'
-import { useRead, ancestors, isClimb, label, marked, type Item, type Observation, type Translate } from './records'
+import { useRead, ancestors, isClimb, label, marked, type Item, type Observation, type Translate, type WalkJunction } from './records'
 import { Mark, Name, Row } from './entries'
 import { accessDates, currentAccess, fragment, linkedParking, parkingWalks } from './access'
 
@@ -47,9 +47,10 @@ function journeyNotice(item: Item, text: string, t: Translate) {
   if (text !== [prefix, suffix].filter(Boolean).join(' · ')) return text
   const scope = j.scope === 'COMPLETE' ? t('Complete coverage','Cobertura completa') :
     j.scope === 'UNKNOWN' ? t('Coverage unknown','Cobertura desconhecida') : t('Partial coverage','Cobertura parcial')
-  const start = j.start === 'PARKING' ? t('Car park','Estacionamento') :
+  const junction = t('Network junction','Cruzamento de caminhos')
+  const start = j.start === 'NETWORK_JUNCTION' ? junction : j.start === 'PARKING' ? t('Car park','Estacionamento') :
     j.start === 'TRAILHEAD' ? t('Trailhead','Início do trilho') : j.start === 'UNKNOWN' ? t('Start unknown','Início desconhecido') : null
-  const end = j.end === 'DESTINATION' ? t('Destination','Destino') :
+  const end = j.end === 'NETWORK_JUNCTION' ? junction : j.end === 'DESTINATION' ? t('Destination','Destino') :
     j.end === 'UNKNOWN' ? t('End unknown','Fim desconhecido') : null
   const warning = j.blocked || j.status === 'WITHHELD' ? t('Directions withheld','Indicações omitidas') :
     suffix === 'Disconnected or unavailable path' ? t('Disconnected or unavailable path','Trilho descontínuo ou indisponível') :
@@ -59,6 +60,15 @@ function journeyNotice(item: Item, text: string, t: Translate) {
     [start, end].filter(Boolean).join(' → '), passageLabel(t, j.status), warning].filter(Boolean).join(' · ')
 }
 
+function junctionLabel(t: Translate, start: boolean, junction?: WalkJunction) {
+  const title = start ? t('Starts at a network junction','Início num cruzamento de caminhos') :
+    t('Ends at a network junction','Fim num cruzamento de caminhos')
+  const path = junction?.segment
+  if (!path) return title
+  const name = path.current ? path.name : t('Linked path changed or unavailable','Caminho associado alterado ou indisponível')
+  return [title, name].filter(Boolean).join(' · ')
+}
+
 function GapNotice({record, t, journey}: {record: AccessRecord | undefined; t: Translate; journey?: Item['details']['journey']}) {
   const info = fragment(record, journey)
   if (!info) return null
@@ -66,7 +76,10 @@ function GapNotice({record, t, journey}: {record: AccessRecord | undefined; t: T
     gapLabel(t, info.startGap, info.endGap)
   return <small className="rx-connection-limits">{[
     info.trailhead && t('Starts at a trailhead','Partida no início do trilho'),
-    coverage, passageLabel(t, info.status),
+    coverage,
+    info.startJunction && junctionLabel(t, true, journey?.reviewed ? journey.startJunction : undefined),
+    info.endJunction && junctionLabel(t, false, journey?.reviewed ? journey.endJunction : undefined),
+    passageLabel(t, info.status),
     (journey?.blocked || info.status === 'WITHHELD') && t('Directions withheld','Indicações omitidas'),
     info.uncertainty != null && t('Position uncertainty','Incerteza da posição')+' ±'+info.uncertainty+' m'
   ].filter(Boolean).join(' · ')}</small>
@@ -623,10 +636,11 @@ export function ApproachFacts({ ctx, item, scope }: Scoped) {
   // The owner's single UNVERIFIED leg withholds turns for the whole trace.
   // It says nothing about how the published geometry was obtained.
   const journey = item.details.journey
+  const limits = fragment(record, journey)
   const referenceOnly = (journey?.reviewed && !journey.navigation) || (record && fragment(record))
   const summary = referenceOnly && measured?.mode === 'partial' ? { ...measured, mode: 'unverified' as const } : measured
   const route = item.view?.walks?.[item.id]
-  const mode = summary?.mode ?? (fragment(record,item.details.journey) ? 'fragment' : item.description?.trim() ? 'written' : 'unmapped')
+  const mode = summary?.mode ?? (limits ? 'fragment' : item.description?.trim() ? 'written' : 'unmapped')
   const mapped = mode === 'mapped'
   const walk = mapped && record && derived(record).walk, time = summary?.seconds
   const metres = mapped ? item.details.distanceMetres ?? summary?.metres : summary?.metres
@@ -651,7 +665,7 @@ export function ApproachFacts({ ctx, item, scope }: Scoped) {
     <section className="rx-there">
       <h3>{scope.blocked?reference(t):modeLabel(t, mode)}</h3>
       <GapNotice record={record} journey={item.details.journey} t={t}/>
-      {record && !!fragment(record)?.targets.length && <ul>{fragment(record)!.targets.slice(0,32).map(id=>
+      {record && !!limits?.targets.length && <ul>{limits.targets.slice(0,32).map(id=>
         <IntendedRock key={id} ctx={ctx} sector={record.sectorId} id={id}/>)}</ul>}
       {record && <WalkSections key={item.id} ctx={ctx} item={item} record={record} />}
       {mode === 'partial' && route?.legs.some(l => l.instruction === 'UNVERIFIED') &&

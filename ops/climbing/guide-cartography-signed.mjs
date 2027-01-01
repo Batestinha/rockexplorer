@@ -453,6 +453,24 @@ export async function signedCartography(db,store,url,packets){
           console.log('PASS signed standalone leg without parking or invented journey')
           continue
         }
+        if(v.journey?.endJunction){
+          const {segment}=v.journey.endJunction
+          assert.deepEqual(after.find(s=>s.record.id===segment.id),before.find(s=>s.record.id===segment.id))
+          const developer=await new store.constructor(db).explorer(['PUBLIC'],'live')
+          for(const result of [item,developer.item(id),index.snapshot({within:plan.sectorId}).items.find(x=>x.id===id),
+            index.exportPage({within:plan.sectorId}).items.find(x=>x.id===id)]){
+            const j=result.details.journey
+            assert.deepEqual(j.startJunction,v.journey.startJunction)
+            assert.equal(j.endJunction.segment.current,true)
+            assert.equal(j.endJunction.segment.vertex,segment.vertex)
+            assert.equal(j.blocked,true)
+            assert.equal(j.navigation,false)
+            assert.equal(result.view.record.parkingId,null)
+            assert(!result.view.record.rockIds?.length)
+            assert(result.view.walks[id].legs.every(l=>l.instruction==='UNVERIFIED'))
+          }
+          console.log('PASS signed junction, unchanged path and no directions')
+        }
         if(v.toward){
           for(const ref of v.toward)assert(stored.record.spatial.evidenceIds.includes('toward:'+ref.id+':'+ref.revision))
           assert(!stored.record.rockIds?.length)
