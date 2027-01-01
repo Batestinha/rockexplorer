@@ -295,7 +295,9 @@ export default function ExplorerMap({ ctx, browseArea, onVisibility, query, sele
     : global && places.data && !extent(frameItems) ? t('No mapped results','Sem resultados no mapa') : null
   return <><section className="rx-map rockexplorer-workspace" aria-label={t('Map','Mapa')}>
     {choices.length>0&&<DialogPanel open unmountOnClose title={t('Choose an object','Escolha um objeto')} onDismiss={()=>setChoices([])}>
-      <div className="rx-group">{choices.map(hit=><button type="button" className="rx-row" key={hit.kind+':'+hit.id} onClick={()=>openChoice(hit)}>
+      <div className="rx-group" data-map-place-chooser={choices.every(hit=>hit.kind==='place')||undefined}>
+      {choices.map(hit=><button type="button" className="rx-row" key={hit.kind+':'+hit.id}
+        data-place-id={hit.kind==='place'?hit.id:undefined} onClick={()=>openChoice(hit)}>
         <ObjectIcon kind={hit.kind==='place'?hit.target:hit.kind==='lead'?'LEAD':'SEARCH_AREA'} target={hit.target}
           areaType={hit.areaType} artwork={hit.artwork} mix={hit.mix} lang={ctx.lang} busted={hit.busted}/>
         <span className="rx-entry">{hit.name||(hit.kind!=='lead'?t('Unnamed','Sem nome'):leadTitle({label:null,scope:hit.areaType?'AREA':'OBJECT',target:hit.target==='CLIFF'?'CLIFF':'BOULDER',areaType:hit.areaType??null},t))}

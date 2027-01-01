@@ -15,7 +15,9 @@ function HitCategory({hits,onSelect,onHighlight}:{hits:MapHit[];onSelect:(hit:Ma
   const currentPage=Math.min(page,pages-1);
   useEffect(()=>setPage(current=>Math.min(current,pages-1)),[pages]);
   return <Space direction="vertical" style={{width:'100%'}}>
-    {hits.slice(currentPage*PAGE_SIZE,(currentPage+1)*PAGE_SIZE).map(hit=><Button key={hit.key} className="map-hit-choice" onMouseEnter={()=>onHighlight(hit)} onMouseLeave={()=>onHighlight(undefined)} onFocus={()=>onHighlight(hit)} onBlur={()=>onHighlight(undefined)} onClick={()=>onSelect(hit)}>
+    {hits.slice(currentPage*PAGE_SIZE,(currentPage+1)*PAGE_SIZE).map(hit=><Button key={hit.key} className="map-hit-choice"
+      data-object-id={hit.id} data-map-hit-kind={hit.kind}
+      onMouseEnter={()=>onHighlight(hit)} onMouseLeave={()=>onHighlight(undefined)} onFocus={()=>onHighlight(hit)} onBlur={()=>onHighlight(undefined)} onClick={()=>onSelect(hit)}>
       <strong>{['PLACE','APPROACH','PARKING','AUTHORED_TRAIL','TRAIL'].includes(hit.kind) && <ObjectIcon kind={hit.kind==='PLACE'?hit.objectType:hit.kind} mix={hit.properties?.disciplineMix} context="type"/>} {markedMapName(hit.name,hit.properties,t)}</strong><span>{t(hit.objectType)}{hit.stage?` · ${t(hit.stage)}`:''}</span>{hit.context?<small>{hit.context}</small>:null}
     </Button>)}
     {pages>1?<Space><Button disabled={currentPage===0} onClick={()=>setPage(value=>value-1)}>{t('Previous')}</Button><span>{currentPage+1} / {pages}</span>
