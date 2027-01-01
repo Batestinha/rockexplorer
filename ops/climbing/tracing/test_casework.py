@@ -1,0 +1,247 @@
+"""Fault injection for the private dispatcher. No live RPCs or catalogue mutations."""
+import base64
+import contextlib
+import json
+from pathlib import Path
+import sqlite3
+import tempfile
+import time
+import unittest
+from unittest.mock import patch
+import uuid
+
+import caseactions as a
+import caseledger as l
+import workflow as w
+try:
+    import caseworker as c
+except ModuleNotFoundError as e:
+    if e.name!='dbos':
+        raise
+    c=None
+
+
+class Ledger(unittest.TestCase):
+    def setUp(self):
+        tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root=Path(tmp.name)
+        self.enterContext(patch.object(w,'STATE',self.root))
+        self.enterContext(patch.object(w,'RESIDENT',self.root))
+        self.enterContext(patch.object(w,'ROOT',self.root))
+        self.db=w.connect(w.STATE/'queue.sqlite')
+        self.addCleanup(self.db.close)
+        self.photo=w.sha(b'marked')
+        self.key=self.add(self.photo,'verified')
+        self.db.execute('insert into baseline values(?,?)',(self.photo,'one'))
+        self.db.commit()
+        self.inbox=self.root/'events.sqlite'
+        self.src=sqlite3.connect(self.inbox)
+        self.addCleanup(self.src.close)
+        self.src.execute('create table event(id integer primary key,at,kind,detail)')
+
+    def add(self,photo,stage,ids=('one',)):
+        source=dict(photo=photo,parent='parent',climbs=[dict(id=i) for i in ids])
+        key=w.digest(source)
+        with self.db:
+            self.db.execute('insert into job(key,photo,source,stage,updated) values(?,?,?,?,unixepoch())',
+                            (key,photo,w.encode(source),stage))
+        return key
+
+    def send(self,key,owner='one'):
+        message=dict(owner=owner,description=w.encode(dict(trace=key,citation='page 11',finding='look closer')))
+        with self.src:
+            self.src.execute("insert into event values(null,unixepoch(),'evidence',?)",(w.encode(message),))
+
+    def test_cutover_and_disappearing_binding(self):
+        self.add('old','verified')
+        held=self.add('held','owner-hold')
+        self.add('unbound','binding-review')
+        l.migrate(self.db)
+        self.add('late','pending')
+        l.migrate(self.db)
+        stats=l.status(self.db)
+        self.assertEqual(stats['scope'],3)
+        self.assertEqual(stats['cohorts'],dict(original=1,cutover=2,later=1))
+        self.assertEqual(stats['phases']['held'],2)
+        self.db.execute('update job set live=0 where key=?',(self.key,))
+        l.enroll(self.db)
+        self.assertEqual(l.status(self.db)['phases']['lost-binding'],1)
+        self.send(held)
+        l.ingest(self.db,self.inbox)
+        l.awaken(self.db,'changed')
+        self.assertEqual(l.status(self.db)['phases']['held'],2)
+
+    def test_reply_race_exact_binding_and_replay(self):
+        l.migrate(self.db)
+        self.send(self.key)
+        self.send(self.key,'wrong')
+        self.send('wrong')
+        l.ingest(self.db,self.inbox)
+        self.assertEqual(len(l.answers(self.db,self.key)),1)
+        self.send(self.key)
+        l.ingest(self.db,self.inbox)
+        seq=l.move(self.db,self.key,'research',dict(consumed=[1]),100)
+        l.consume(self.db,self.key,[1],seq)
+        l.awaken(self.db,'same')
+        self.assertEqual(l.status(self.db)['phases'],{'investigate':1})
+        l.put(self.db,'inbox',0)
+        l.ingest(self.db,self.inbox)
+        self.assertEqual([x['id'] for x in l.answers(self.db,self.key)],[4])
+
+    def test_unknown_ink_survives_omission(self):
+        l.migrate(self.db)
+        mark=dict(kind='unknown',at='right',climbs=[],why='extra mark')
+        seq=l.log(self.db,self.key,'investigate',dict(decision=dict(marks=[mark])))
+        l.log(self.db,self.key,'draw',dict(decision=dict(marks=[])))
+        self.assertEqual(a.unresolved(self.db,self.key),{f'{seq}-0':mark})
+        self.assertFalse(a.inventory([mark],{'one'}))
+
+    def test_alarm_independent_of_partial_receipts(self):
+        l.migrate(self.db)
+        l.put(self.db,'cutover',int(time.time())-3600)
+        w.recovery.receipt(self.db,self.key,dict(lines=[dict(climbId='one')],version='v'))
+        l.sweep(self.db)
+        self.assertEqual(l.status(self.db)['phases'],{'recovery':1})
+        self.assertEqual(l.status(self.db)['accepted'],0)
+
+    def test_transfer_requires_destination_acceptance(self):
+        self.db.execute('insert into baseline values(?,?)',(self.photo,'two'))
+        target=self.add('new','verified',['two'])
+        l.migrate(self.db)
+        l.transfer(self.db,self.key,dict(transfers=[dict(photo='new',climb='two',citation='p. 7')]))
+        self.assertFalse(l.transfers_clear(self.db,self.key))
+        w.recovery.receipt(self.db,target,dict(lines=[dict(climbId='two')],version='v'))
+        self.assertFalse(l.transfers_clear(self.db,self.key))
+        l.move(self.db,target,'accepted',{})
+        self.assertTrue(l.transfers_clear(self.db,self.key))
+
+    def test_interrupted_rotation_retains_approved_files(self):
+        version=str(uuid.uuid4())
+        root=self.root/self.key
+        root.mkdir()
+        w.write(root/'verified.json',dict(version=version))
+        w.write(root/'edition.json',dict(trace=dict(version=version)))
+        with self.assertRaises(ValueError):
+            a.archive(self.db,self.key,root)
+        w.recovery.receipt(self.db,self.key,dict(lines=[dict(climbId='one')],version=version))
+        a.archive(self.db,self.key,root)
+        a.archive(self.db,self.key,root)
+        self.assertFalse((root/'edition.json').exists())
+        self.assertTrue((root/('published-'+version)/'edition.json').exists())
+
+    @unittest.skipUnless(c,'install requirements-casework.lock for durable workflow tests')
+    def test_queue_recovery_and_fairness(self):
+        for lane in ['publish','draw','recovery','audit','browser','inventory']:
+            self.add(lane,'pending')
+        l.migrate(self.db)
+        with self.db:
+            self.db.execute('update topo_case set phase=photo where key!=?',(self.key,))
+        with patch.object(w,'visual_capacity',return_value=4),patch.object(c,'dispatch') as submit:
+            c.schedule(self.db)
+            self.assertEqual({call.args[1] for call in submit.call_args_list},set(c.LANES.values()))
+            c.schedule(self.db)
+            self.assertEqual(submit.call_count,6)
+            token=submit.call_args_list[0].args[0]
+            c.finish(self.db,token,error=w.Pause('pressure'))
+            c.finish(self.db,token,('accepted',{},0))
+            self.assertEqual(l.status(self.db)['accepted'],0)
+
+    @unittest.skipUnless(c,'install requirements-casework.lock for durable workflow tests')
+    def test_durable_delivery_through_both_viewers(self):
+        root=w.STATE/self.key
+        root.mkdir()
+        trace=dict(lines=[dict(climbId='one')],version='v',clean='clean')
+        w.write(root/'original.jpg',b'marked')
+        w.write(root/'edition.json',dict(trace=trace))
+        w.write(root/'verified.json',dict(version='v'))
+        l.migrate(self.db)
+        calls=[]
+        def rpc(op,body):
+            if op=='jobs':
+                return dict(holds=[],admission='clear',browserInspections=[],activeBrowser=None,heavySlot='free')
+            self.assertEqual(op,'browser')
+            app=body[0]['app']
+            calls.append(app)
+            return dict(run='demo',ticket='receipt',views=[dict(app=app,selected='one',media=[dict(sha256='clean')],
+                captureDigest=w.sha(b'view'),image=base64.b64encode(b'view').decode()) for _ in body])
+        def adapter(role,**kw):
+            if role=='owner':
+                return dict(version='v',pages=[dict(id=i) for i in ('parent','one')])
+            self.assertEqual(role,'vision')
+            return dict(action='accept' if len(kw['images'])==5 else 'verify',reason='visible',next='check',
+                marks=[dict(at='left',kind='route',climbs=['one'],why='visible')])
+        with patch.object(w,'visual_capacity',return_value=4),patch.object(w,'check'),\
+                patch.object(a,'rock',side_effect=rpc),patch.object(w,'invoke',side_effect=adapter):
+            c.launch(self.root/'casework')
+            try:
+                for _ in range(160):
+                    c.reconcile(self.db)
+                    c.schedule(self.db)
+                    if l.status(self.db)['accepted']:
+                        break
+                    time.sleep(.15)
+                self.assertEqual(calls,['rockdb','rockdev'])
+                self.assertEqual(l.status(self.db)['accepted'],1)
+                self.assertEqual(l.status(self.db)['active'],{})
+            finally:
+                c.DBOS.destroy(workflow_completion_timeout_sec=10)
+
+    def test_browser_ticket_survives_lost_ack(self):
+        root=w.STATE/self.key
+        root.mkdir()
+        trace=dict(lines=[dict(climbId='one')],version='v',clean='clean')
+        w.write(root/'edition.json',dict(trace=trace))
+        l.migrate(self.db)
+        (w.RESIDENT/'jobs/active').mkdir(parents=True)
+        replies=[]
+        def rpc(op,body):
+            if op=='jobs':
+                return dict(holds=[],admission='clear',browserInspections=[],activeBrowser=None,heavySlot='free')
+            replies.append(body)
+            if isinstance(body,list):
+                path=w.RESIDENT/'jobs/active'/w.sha(b'browser'+w.encode(body).encode())
+                w.write(path,'returned')
+                raise TimeoutError()
+            return dict(queued=body['ticket'])
+        with patch.object(a,'rock',side_effect=rpc),patch.object(a,'verify_owner'):
+            with self.assertRaises(TimeoutError):
+                a.browser(self.db,dict(key=self.key),{},root)
+            a.browser(self.db,dict(key=self.key),{},root)
+        self.assertEqual(len(replies),2)
+        self.assertEqual(replies[1],dict(ticket='returned'))
+
+    @unittest.skipUnless(c,'install requirements-casework.lock for durable workflow tests')
+    def test_resume_after_process_death(self):
+        import subprocess,sys
+        l.migrate(self.db)
+        row=self.db.execute('select * from topo_case').fetchone()
+        with self.db:
+            token=l.claim(self.db,row,'research')
+        script="""import caseworker as c,sys,time,os
+from pathlib import Path
+c.w.STATE=Path(sys.argv[1])
+c.w.check=lambda: None
+db=c.connection()
+def work(db,row):
+    if sys.argv[2]=='interrupt':
+        (c.w.STATE/'first').touch()
+        os._exit(17)
+    raise AssertionError('must reconcile the earlier claim')
+c.actions.execute=work
+c.launch(c.w.STATE/'casework')
+for _ in range(120):
+    c.reconcile(db)
+    if not c.ledger.status(db)['active']: break
+    time.sleep(.15)
+c.DBOS.destroy()
+"""
+        for mode,expected in [('interrupt',17),('resume',0)]:
+            p=subprocess.run([sys.executable,'-B','-c',script,str(w.STATE),mode],
+                             cwd=Path(__file__).parent,timeout=32,capture_output=True)
+            self.assertEqual(p.returncode,expected,p.stderr[-800:])
+        self.assertTrue((w.STATE/'first').exists())
+        self.assertEqual(l.status(self.db)['active'],{})
+        self.assertEqual(self.db.execute('select state from topo_run where token=?',(token,)).fetchone()[0],'failed')
+        last=self.db.execute('select detail from topo_event order by seq desc limit 1').fetchone()[0]
+        self.assertIn('interrupted action',last)

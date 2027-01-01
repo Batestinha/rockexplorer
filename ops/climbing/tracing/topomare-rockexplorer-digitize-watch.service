@@ -1,0 +1,15 @@
+[Unit]
+Description=Check RockExplorer topo executor heartbeat and outstanding actions
+[Service]
+Type=oneshot
+WorkingDirectory=/var/lib/topomare/rockexplorer-climbing/digitize/current
+Environment=PYTHONPATH=/var/lib/topomare/rockexplorer-climbing/digitize/case-runtime
+ExecStart=/usr/bin/python3 -Bu caseworker.py --watch
+UMask=0077
+Nice=15
+IOSchedulingClass=idle
+MemoryMax=180M
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes

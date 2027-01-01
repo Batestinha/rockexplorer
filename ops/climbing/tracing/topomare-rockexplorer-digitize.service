@@ -7,7 +7,11 @@ Type=exec
 KillMode=mixed
 TimeoutStopSec=infinity
 WorkingDirectory=/var/lib/topomare/rockexplorer-climbing/digitize/current
-ExecStart=/usr/bin/python3 -Bu workflow.py --drain
+Environment=PYTHONPATH=/var/lib/topomare/rockexplorer-climbing/digitize/case-runtime
+ExecStart=/usr/bin/python3 -Bu caseworker.py
+PrivateTmp=yes
+Restart=on-failure
+RestartSec=45
 UMask=0077
 TimeoutStartSec=infinity
 Nice=15
@@ -17,3 +21,4 @@ NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes
 ReadWritePaths=/var/lib/topomare/rockexplorer-climbing/digitize/state
+ReadWritePaths=/var/lib/topomare/rockingest/resident/control/engineering

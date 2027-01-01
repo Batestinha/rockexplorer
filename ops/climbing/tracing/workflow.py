@@ -9,7 +9,7 @@ import json
 import math
 import os
 from pathlib import Path
-import signal
+import sys
 import sqlite3
 import threading
 import subprocess
@@ -402,6 +402,9 @@ def inspect_waits(db,through):
 def handoff(db,stalled=()):
     report=casebook.report(db,stalled)
     recovery.decorate(db,report)
+    if db.execute("select 1 from sqlite_master where name='topo_case'").fetchone():
+        import caseledger
+        caseledger.project(db,report)
     report_path=STATE/'handoff.json'
     if not report_path.exists() or report_path.read_bytes()!=encode(report).encode():
         write(report_path,report)
@@ -632,6 +635,9 @@ def review(db,job,source,root):
     state=root/'review.json'
     memo=json.loads(state.read_bytes()) if state.exists() else {}
     brief=recovery.brief(db,key)
+    director=dict(job).get('director')
+    if director is not None:
+        brief=dict(brief or {},tools=recovery.TOOLS,caseOwner=director)
     if brief and job['stage']=='reinspect':
         memo={k:v for k,v in memo.items() if k not in ('supervisor','extension','inspect','consult')}
         memo.update(pairedTools=True,recoveryTools=True)
@@ -651,6 +657,8 @@ def review(db,job,source,root):
     upgrade=job['stage']=='reinspect' and not memo.get('recoveryTools')
     if upgrade and not paired:
         used=casebook.SUPERVISOR_TURNS-1
+    if director is not None:
+        used=0
     if used>=casebook.SUPERVISOR_TURNS+memo.get('extension',{}).get('turns',0):
         # A previous process may have stopped between the checkpoint and SQLite.
         advance(db,key,'partial' if (root/f'partial-{n}.json').exists() else 'needs-evidence',
@@ -837,7 +845,11 @@ def review(db,job,source,root):
     if decision=='approve' and ('trial' in answer or 'trials' in answer):
         save.update(issue='Adopt a trial before approving it. Approve only the primary rendering.',consult=reason)
         decision='consult'
-    if decision=='approve' and art and published and not set(published)<{c['id'] for c in selection(display,source)}:
+    if decision=='approve' and art and published:
+        selected={c['id'] for c in selection(display,source)}
+        repair=director is not None and director.get('correction') is True
+    if decision=='approve' and art and published and not (
+            set(published)<selected or (repair and set(published)==selected)):
         save['issue']='Already published. Keep prior routes and add new lines, or state the remaining evidence gap.'
         decision='consult'
     if decision=='approve' and art and display.get('missing') and (
@@ -1446,10 +1458,16 @@ def main():
             result=summary(db)
             if db.execute("select 1 from sqlite_master where name='recovery_clock'").fetchone():
                 result['backlog']=recovery.progress(db)
+            if db.execute("select 1 from sqlite_master where name='topo_case'").fetchone():
+                import caseledger
+                result['casework']=caseledger.status(db)
             print(encode(result))
         finally:
             db.close()
         return
+    if args.drain:
+        os.execve(sys.executable,[sys.executable,'-Bu',str(Path(__file__).with_name('caseworker.py'))],
+                  dict(os.environ,PYTHONPATH=str(ROOT/'case-runtime')))
     with (STATE/'lock').open('a') as lock:
         try:
             fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
@@ -1458,11 +1476,7 @@ def main():
             return
         db=connect(STATE/'queue.sqlite')
         try:
-            if args.drain:
-                stop=threading.Event()
-                signal.signal(signal.SIGTERM,lambda *_:stop.set())
-                serve(db,stop)
-            elif args.scan:
+            if args.scan:
                 ensure_runtimes()
                 scan(db)
             else:
