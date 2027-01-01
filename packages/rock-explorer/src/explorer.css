@@ -549,3 +549,4 @@
     padding-block:env(safe-area-inset-top) env(safe-area-inset-bottom) }
   .rx-media-dialog [data-ui=modal-footer] { padding-inline:8px; gap:4px }
 }
+.rx-map-crop[aria-pressed=true] { box-shadow:inset 0 0 0 2px currentColor }

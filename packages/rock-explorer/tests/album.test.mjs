@@ -733,3 +733,59 @@ test('authored spread survives stale recipes, inset aliases and competing catalo
   const entry={kind:'SECTOR',details:{},view:{media:[inset,legacy]},media:[inset,legacy,{...crop,source:inset.source}]}
   assert.deepEqual(guideAlbum(entry,[]).map(v=>v.id),['crop'])
 })
+
+test('only the catalogue rendition of a verified one-page figure shares its chooser entry',()=>{
+  const base={mapId:'map',sourceId:'guide',sourceDocumentId:'chapter',page:12,order:0}
+  const scan=(id,c,source)=>({...original,id,assetId:id,kind:'SOURCE_MAP',sha256:c.repeat(64),revisionId:null,source})
+  const page=scan('page','1',{...base,role:'PAGE',crop:null})
+  const figure=scan('figure','2',{...base,role:'FIGURE',printedPage:24,crop:[0,.51,1,.49]})
+  const auto=scan('derived','3',{...base,role:'FIGURE',crop:[0,.515,1,.485]})
+  const inset=scan('inset','4',{...figure.source,mapId:'inset',order:2})
+  const sheet=scan('sheet','8',{...page.source,mapId:'inset',order:2})
+  const joined=scan('overview','5',{...base,mapId:'other',order:1,page:13,role:'FIGURE',crop:null,joinedPages:[13,14]})
+  const left=scan('left','6',{...page.source,mapId:'other',order:1,page:13})
+  const right=scan('right','7',{...left.source,page:14})
+  const native=[figure,joined,left,right,page,inset,sheet]
+  for(const kind of ['REGION','AREA','SECTOR']){
+    const entry={kind,details:{},media:[...native,auto],view:{media:native}}
+    const saved=JSON.stringify(entry)
+    for(const input of [entry,JSON.parse(saved),{...entry,media:[...entry.media].reverse()}]){
+      const choices=placeMapViews(input)
+      assert.deepEqual(choices.map(m=>m.id),['figure','overview','inset','page','left','right','sheet'])
+      assert.deepEqual(choices[0].catalogueCrop,auto)
+      assert.deepEqual(choices.filter(m=>m.catalogueCrop).map(m=>m.id),['figure'])
+      assert.equal(guideAlbum(input,[])[0].sha256,figure.sha256)
+    }
+    assert.equal(JSON.stringify(entry),saved)
+  }
+  const item={kind:'AREA',details:{},view:{media:[page,figure]},media:[page,figure,auto]}
+  const signed=[figure,joined,left,right,page]
+  const book=placeMapViews({...item,view:{media:signed},media:[...signed,auto]})
+  assert.deepEqual(book.map(m=>m.id),['figure','overview','page','left','right'])
+  assert.equal(book[0].catalogueCrop.sha256,auto.sha256)
+  const exact={...auto,source:{...auto.source,crop:figure.source.crop}}
+  assert.equal(placeMapViews({...item,media:[page,figure,exact]})[0].catalogueCrop,exact)
+  const kept=entry=>{
+    const views=placeMapViews(entry)
+    assert.ok(views.some(m=>m.id==='derived'))
+    assert.ok(!views.some(m=>m.catalogueCrop))
+  }
+  const shared={...sheet,sha256:page.sha256}
+  kept({...item,media:[...item.media,shared],view:{media:[page,figure,shared]}})
+  kept({...item,view:{media:[page,{...figure,assetId:'stale'}]}})
+  kept({...item,view:undefined})
+  kept({...item,view:{media:[page,figure,auto]}})
+  kept({...item,view:{media:[page,{...figure,sha256:raw}]}})
+  kept({...item,view:{media:[page,{...figure,status:'PENDING'}]}})
+  kept({...item,view:{media:[page,{...figure,source:{...figure.source,order:1}}]}})
+  kept({...item,view:{media:[figure]}})
+  kept({...item,media:[figure,auto]})
+  kept({...item,media:[page,auto],view:{media:[page]}})
+  kept({...item,media:[page,figure,auto,{...auto,id:'another'}]})
+  for(const source of [{mapId:'alt'},{page:13},{sourceId:'other'},{sourceDocumentId:'another'},
+    {sourceId:undefined},{joinedPages:[12,13]},{crop:null},{crop:[0,0,0,1]},{crop:[0,.9,1,.2]},
+    {crop:'nope'},{order:2},{printedPage:1},{purpose:'HISTORICAL'},{web:{gallery:1,entry:1,variant:'original'}}])
+    kept({...item,media:[page,figure,{...auto,source:{...auto.source,...source}}]})
+  for(const change of [{provider:'ROCKDEV'},{assetId:'other'},{revisionId:'native'},{attribution:'Independent credit'}])
+    kept({...item,media:[page,figure,{...auto,...change}]})
+})

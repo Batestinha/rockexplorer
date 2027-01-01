@@ -47,10 +47,69 @@ function eligible(m: Media) {
 
 export const guidePlace = (item: Item) => ['SECTOR','AREA','REGION'].includes(item.kind)
 
+type MapView = Slide & { catalogueCrop?: Media }
+
+function pageCrop(c?: number[] | null) {
+  if(!Array.isArray(c)||c.length!==4||!c.every(Number.isFinite))return false
+  const [x,y,w,h]=c
+  return x>=0&&y>=0&&w>0&&h>0&&x+w<=1+1e-9&&y+h<=1+1e-9
+}
+
+// The owner permits one FIGURE per map. RockDB can additionally project a
+// catalogue crop from the PAGE without changing view.media. Match the role,
+// never the picture or approximate bounds. Keep both renditions accessible.
+function groupCatalogueCrops(item: Item, views: Slide[]): MapView[] {
+  const native=item.view?.media
+  if(!native?.length)return views
+  const groups=new Map<string,Slide[]>()
+  for(const view of views){
+    const key=view.source?.mapId
+    if(!key)continue
+    const group=groups.get(key)??[]
+    group.push(view)
+    groups.set(key,group)
+  }
+  const variants=new Map<Slide,Slide>()
+  const grouped=new Set<Slide>()
+  for(const [key,group] of groups){
+    if(group.length!==3)continue
+    const page=group.find(m=>m.source?.role==='PAGE'&&m.source.crop===null)
+    const source=page?.source
+    if(!page||!source?.sourceId||!source.sourceDocumentId||!source.page||source.page<1||
+       !Number.isSafeInteger(source.page)||source.order===undefined||source.order<0||!Number.isSafeInteger(source.order))continue
+    const matches=(s:Media['source'])=>!!s&&s.sourceId===source.sourceId&&
+      s.sourceDocumentId===source.sourceDocumentId&&s.page===source.page&&s.order===source.order&&
+      s.purpose===source.purpose&&!s.joinedPages&&!s.web
+    if(group.some(m=>m.pages||!matches(m.source)))continue
+    const figures=group.filter(m=>m.source?.role==='FIGURE'&&pageCrop(m.source.crop))
+    if(figures.length!==2)continue
+    // The catalogue projection finds its input by digest. A shared scan
+    // alone cannot establish which map the alternate was prepared for.
+    if(native.filter(m=>m.kind==='SOURCE_MAP'&&m.sha256===page.sha256).length!==1)continue
+    const members=native.filter(m=>m.kind==='SOURCE_MAP'&&m.source?.mapId===key)
+    const verified=(m:Slide)=>members.some(v=>v.status==='READY'&&v.id===m.id&&v.sha256===m.sha256&&
+      (v.assetId===undefined||v.assetId===m.assetId)&&matches(v.source)&&
+      v.source?.role===m.source?.role&&v.source?.printedPage===m.source?.printedPage&&
+      JSON.stringify(v.source?.crop)===JSON.stringify(m.source?.crop))
+    if(members.length!==2||!verified(page))continue
+    const figure=figures.find(verified)
+    const crop=figures.find(m=>m.provider==='CATALOG'&&m.assetId===m.id&&m.revisionId===null&&
+      m.attribution===page.attribution&&m.source?.printedPage===source.printedPage&&!native.some(v=>v.id===m.id))
+    if(!figure||!crop)continue
+    if(source.printedPage&&figure.source?.printedPage&&source.printedPage!==figure.source.printedPage)continue
+    variants.set(figure,crop)
+    grouped.add(crop)
+  }
+  return views.filter(m=>!grouped.has(m)).map(m=>{
+    const catalogueCrop=variants.get(m)
+    return catalogueCrop?{...m,catalogueCrop}:m
+  })
+}
+
 // The compact gallery can prefer a crop or a stitched spread. The map
 // reader must also expose every signed view, including the input pages.
 // Keep role and identity even when two references share identical bytes.
-export function placeMapViews(item: Item): Slide[] {
+export function placeMapViews(item: Item): MapView[] {
   if (!guidePlace(item)) return []
   const owner=cited(item)
   const originals=owner.media.filter(m=>eligible(m)&&!m.documentaryPhoto&&m.kind==='SOURCE_MAP')
@@ -58,7 +117,7 @@ export function placeMapViews(item: Item): Slide[] {
   const shown=new Set(views.map(m=>m.id))
   const rest=originals.filter(m=>!shown.has(m.id)).sort((a,b)=>
     (a.source?.order??0)-(b.source?.order??0) || (a.source?.page??0)-(b.source?.page??0))
-  return [...views,...rest]
+  return groupCatalogueCrops(owner,[...views,...rest])
 }
 
 export function photos(item: Item, failed = new Set<string>()): Slide[] {
