@@ -1580,12 +1580,19 @@ SELECT o.id,o.revision::integer AS head,o.delivery,o.current_delivery,o.source,o
 
 function deliveredNotice(state,p,value,rows){
   const r=state.record,refs=r.sources,active=state.contributions.filter(c=>!c.withdrawn)
-  assert.deepEqual(value,{sectorRevision:value.sectorRevision,noticeBasis:'delivery',noticeCitation:value.noticeCitation},
+  // The signer resolves noticeEdition against its own registry. The sealed
+  // delivery and signed access history must still use the original filename.
+  const legacy=Object.hasOwn(value,'noticeEdition')
+  if(legacy)assert(typeof value.noticeEdition==='string'&&value.noticeEdition.trim()&&value.noticeEdition!==p.guide&&
+    /^[^/\\\x00-\x1f]+\.[pP][dD][fF]$/.test(p.guide)&&refs.every(s=>s.guide===null&&s.title===p.guide),
+    'Expected the exact legacy filename on every null-guide subject and a distinct noticeEdition')
+  assert.deepEqual(value,{sectorRevision:value.sectorRevision,noticeBasis:'delivery',noticeCitation:value.noticeCitation,
+    ...(legacy?{noticeEdition:value.noticeEdition}:{})},
     'Use a citation-only delivery amendment')
   assert(p.edits.length===1&&['AREA','SECTOR'].includes(r.kind)&&value.noticeCitation&&
     active.length===1&&active[0].key==='rocksuite:'+p.sourceId+':'+r.id&&!active[0].markedReview&&!active[0].unverified&&
     isDeepStrictEqual(active[0].fields.sources,refs)&&refs.length&&new Set(refs.map(s=>s.subjectId)).size===refs.length&&
-    refs.every(s=>uuid(s.subjectId)&&s.sourceId===p.sourceId&&s.kind==='file'&&!s.url&&s.guide===p.guide),
+    refs.every(s=>uuid(s.subjectId)&&s.sourceId===p.sourceId&&s.kind==='file'&&!s.url&&(legacy||s.guide===p.guide)),
     'Expected one active delivered file with unchanged distinct subjects')
   const rules=r.information?.accessRules??[],rule=rules.find(x=>x.id===value.noticeCitation.ruleId)
   assert(rule&&rules.filter(x=>x.sourceId===p.sourceId).every(x=>x.evidenceIds?.length===2&&x.evidenceIds[1]===p.original),
@@ -2205,7 +2212,7 @@ function placeAccess(graph,p,core,histories){
           state.contributions.some(c=>!c.withdrawn&&c.fields.sources?.some(matches)),'Missing active formation source subject')
       }else assert(r.id===sector.id||(r.kind==='AREA'&&r.id===sector.parentId),'Outside the verified sector and area')
       const allowed=rock?['sectorRevision','subjectId','environment','accessRules']:['sectorRevision','description','navigation','accessRules']
-      if(!rock&&value.noticeCitation&&!value.webCapture&&value.noticeBasis==='delivery')allowed.push('noticeBasis')
+      if(!rock&&value.noticeCitation&&!value.webCapture&&value.noticeBasis==='delivery')allowed.push('noticeBasis','noticeEdition')
       assert(Object.keys(value).every(k=>allowed.includes(k)||k==='noticeCitation'),'Unexpected access field')
       patch={}
       if(Object.hasOwn(value,'description')){

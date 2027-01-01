@@ -89,6 +89,22 @@ it('binds notice references to the exact public owner and rule in detail and par
     expect(matchesNoticeCitation({...citation,supporting:[{...page!,url}]},id,rule)).toBe(false)
   const current=view()
   expect(current.item(id)!.details.noticeCitations).toEqual([citation])
+  const filename='Old export.pdf'
+  const legacy=view({...area,sources:[id,'second'].map(subjectId=>({
+    sourceId:'guide',subjectId,guide:null,title:filename,kind:'file' as const,url:null
+  }))})
+  const full=legacy.snapshot({within:id}).items
+  const partial=legacy.snapshot({within:'s'}).items
+  for(const row of [legacy.item(id),full.find(x=>x.id===id)]){
+    const details=ClimbingExplorerItemSchema.parse(row).details
+    expect(details.noticeCitations).toEqual([citation])
+    expect(details.information).toMatchObject({accessRules:[rule]})
+  }
+  for(const row of [legacy.item('wall'),full.find(x=>x.id==='wall'),partial.find(x=>x.id==='wall')]){
+    const details=ClimbingExplorerItemSchema.parse(row).details
+    expect(details.accessNotices).toContainEqual(expect.objectContaining({placeId:id,rule,citation,guide:filename}))
+    expect(details.noticeCitations).toBeUndefined()
+  }
   expect(current.item('s')!.details.noticeCitations).toBeUndefined()
   for(const row of [current.item('wall'),current.snapshot({within:'s'}).items.find(x=>x.id==='wall')]){
     const notices=ClimbingExplorerItemSchema.parse(row).details.accessNotices as {citation?:unknown}[]
