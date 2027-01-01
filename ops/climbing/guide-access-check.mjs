@@ -1,9 +1,9 @@
 // Run in the credential-free, networkless climbing owner image.
-import {createHash,randomUUID} from 'node:crypto'
+import {createHash,generateKeyPairSync,randomUUID,sign} from 'node:crypto'
 import {readFileSync} from 'node:fs'
 import assert from 'node:assert/strict'
 import * as core from '/workspace/dist/climbing/record-state.js'
-import {packet,revise,accessSQL,gradeDeliverySQL,noticeDeliverySQL} from './guide-revision.mjs'
+import {authenticate,packet,revise,accessSQL,gradeDeliverySQL,noticeDeliverySQL} from './guide-revision.mjs'
 
 const sorted=v=>Array.isArray(v)?v.map(sorted):v&&typeof v==='object'?
   Object.fromEntries(Object.keys(v).sort().map(k=>[k,sorted(v[k])])):v
@@ -29,12 +29,12 @@ const sector={sectorRevision:1,navigation:{status:'withheld',text:'Fixture'},acc
   {...rule,id:'b',capacity:{maximum:2,unit:'CLIMBERS_PER_SECTOR'}},
   {id:'c',kind:'CLOSURE',sourceId,evidenceIds:rule.evidenceIds,text:'Fixture',recurrence:{start:'12-01',end:'02-29'}},
   {id:'d',kind:'PERMISSION',mandatory:true,sourceId,evidenceIds:rule.evidenceIds,text:'Fixture'}]}
-function request(values=[area,sector],ids=[areaId,sectorId],revision=1){
+function request(values=[area,sector],ids=[areaId,sectorId],revision=1,title=guide){
   const edits=values.map(value=>({field:value.role?'locationHint':'placeAccess',value,assessment,finding:hash(encode([assessment,value]))}))
   const actions=edits.map(({finding},i)=>({recordId:ids[i],decision:'correct',finding,revision}))
   const plan={job:assessment,comparison:assessment,subject:'placeAccess',sectorId,actions}
   return packet(Buffer.from(encode({contract:'rockingest.guide-revision.v1',request:mutation,scope:decision,original,plan,
-    operation:'AMEND',guide,sourceId,importer,edits,review:hash(encode(plan))})))
+    operation:'AMEND',guide:title,sourceId,importer,edits,review:hash(encode(plan))})))
 }
 const before=encode([...graph])
 const next=revise(graph,request(),core)
@@ -124,6 +124,51 @@ assert.deepEqual(revise(graph,request([{...area,noticeCitation}],[areaId]),core,
     assert.throws(()=>attach(2,2,sectorId),/Stale access/)
     assert.throws(()=>attach(7,7,sectorId),/Stale access/)
     assert.throws(()=>attach(7,2,id),/sealed delivery/)
+    const filename='Old export.pdf'
+    parent.record.sources=refs.map(s=>({...s,guide:null,title:filename}))
+    parent.contributions[0].fields.sources=structuredClone(parent.record.sources)
+    const value={sectorRevision:7,noticeBasis:'delivery',noticeEdition:guide,noticeCitation:citation}
+    const draft=(delta={},title=filename)=>request([{...value,...delta}],[areaId],2,title)
+    const p=draft(),manifest=hash(encode(p)),nonce=hash(randomUUID())
+    const {publicKey,privateKey}=generateKeyPairSync('ed25519')
+    const pin=Buffer.from(publicKey.export({format:'jwk'}).x,'base64url')
+    const bytes=Buffer.from(encode({nonce,grant:{contract:'platform.guide-revision.v1',destination:'rockdb',
+      kind:'SERVICE',actor:randomUUID(),id:decision,expires:Math.floor(Date.now()/1000)+120,
+      operation:p.operation,request:p.request,sector:sectorId,original,scope:p.scope,manifest,importer,actions:1}}))
+    const signature=sign(null,bytes,privateKey)
+    const grant=authenticate(p,manifest,nonce,bytes,signature,pin)
+    const other=draft({noticeEdition:'Different'})
+    assert.throws(()=>authenticate(other,hash(encode(other)),nonce,bytes,signature,pin))
+    const witness={...origin,id:areaId,guide:filename}
+    const amend=(packet=p,rows=[witness])=>revise(branch,packet,core,
+      history(true).set('noticeDocument',grant.original).set('noticeDelivery',rows))
+    const result=amend()
+    assert.deepEqual([...result.keys()],[areaId])
+    assert.deepEqual(result.get(areaId),{...parent,record:{...parent.record,revision:3},noticeCitations:[citation]})
+    if(process.env.CHECK_NOTICE_PROJECTOR==='1'){
+      const {execFileSync}=await import('node:child_process')
+      const audit=history(true).set('noticeDelivery',[witness])
+      const input=JSON.stringify([[p],[...branch.values()],false,null,Object.fromEntries(audit)])
+      const {rows}=JSON.parse(execFileSync(process.execPath,['/proof/project.mjs'],{input}))
+      assert.equal(rows.length,1)
+      assert.equal(rows[0].manifest,manifest)
+      assert.equal(rows[0].after,hash(encode(result.get(areaId))))
+      assert.deepEqual(rows[0].access.noticeCitations,[citation])
+      assert.deepEqual(rows[0].access.accessRules,parent.record.information.accessRules)
+    }
+    for(const delta of [{guide},{sector:areaId},{original:hash('changed')},{source:id},{id:sectorId},{head:1}])
+      assert.throws(()=>amend(p,[{...witness,...delta}]),/sealed delivery/)
+    assert.throws(()=>amend(p,[witness,witness]),/ambiguous/)
+    assert.throws(()=>amend(draft({},'Old Export.pdf')),/legacy filename/)
+    assert.throws(()=>amend(draft({sectorRevision:2})),/Stale access/)
+    assert.throws(()=>amend(draft({accessRules:[rule]})),/citation-only/)
+    assert.throws(()=>amend(draft({noticeCitation:{...citation,ruleSha256:assessment}})),/exact rule/)
+    parent.reviewHold={}
+    assert.throws(()=>amend(),/hold/i)
+    delete parent.reviewHold
+    parent.record.sources[1].guide=filename
+    assert.throws(()=>amend(),/legacy filename/)
+    console.log('PASS signed legacy filename, exact delivered AREA, anchor, protected state and rule digest')
   }
   const testDatabase=process.env.CLIMBING_TEST_DATABASE_URL??process.env.NOTICE_TEST_DATABASE_URL
   if(testDatabase){
@@ -390,6 +435,12 @@ if(process.env.CLIMBING_TEST_DATABASE_URL){
       await client.query(readFileSync(new URL(file,dir),'utf8'))
     await client.query('UPDATE climbing.contract_activation SET active=true WHERE version=2')
     const actor='service:rockingest'
+    const filename='Old export.pdf',owner=notes.get(areaId),claim=owner.contributions[0]
+    owner.record.sources=[areaId,randomUUID()].map(subjectId=>({
+      kind:'file',guide:null,title:filename,url:null,sourceId,subjectId}))
+    claim.key='rocksuite:'+sourceId+':'+areaId
+    claim.fields={...claim.fields,sources:structuredClone(owner.record.sources)}
+    const context={id:areaId,revision:claim.revision,fields:claim.fields,evidenceIds:claim.claimIds}
     for(const [key,state] of notes)
       await client.query('INSERT INTO climbing.records(id,revision,state) VALUES($1,1,$2)',[key,state])
     await client.query(`INSERT INTO climbing.changes(record_id,revision,state,operation,actor,mutation_id,decision_id)
@@ -397,7 +448,7 @@ if(process.env.CLIMBING_TEST_DATABASE_URL){
     const revisionId=randomUUID(),idempotencyKey=randomUUID(),assembly={id:randomUUID(),dependencySha256:assessment}
     const payload={contract:'rocksuite.source-contribution.v2',schemaVersion:2,operation:'UPSERT',sourceId,
       climbId:child,revision:1,revisionId,idempotencyKey,assembly,sourceDocumentId:witness.document,sourceSha256:original,
-      sources:[{sourceDocumentId:witness.document,sha256:original}],records:[entry]}
+      sources:[{sourceDocumentId:witness.document,sha256:original}],records:[entry,context]}
     const payloadSha256=hash(encode(payload))
     const receipt={contract:'rocksuite.climb-receipt.v1',idempotencyKey,revisionId,payloadSha256}
     const proof={contract:'rocksuite.climb-seal.v1',idempotencyKey,payloadSha256,assemblyId:assembly.id,
@@ -405,7 +456,9 @@ if(process.env.CLIMBING_TEST_DATABASE_URL){
     await client.query(`INSERT INTO climbing.climb_deliveries(id,idempotency_key,source_id,climb_id,revision,revision_id,
       payload_sha256,payload,proof,receipt) VALUES($1,$2,$3,$4,1,$5,$6,$7,$8,$9)`,
       [randomUUID(),idempotencyKey,sourceId,child,revisionId,payloadSha256,payload,proof,receipt])
-    await client.query("INSERT INTO climbing.climb_heads VALUES($1,$2,1,$3,'UPSERT','{}')",[sourceId,child,revisionId])
+    await client.query("INSERT INTO climbing.climb_heads VALUES($1,$2,1,$3,'UPSERT',$4)",[sourceId,child,revisionId,[areaId]])
+    await client.query(`INSERT INTO climbing.changes(record_id,revision,state,operation,actor,mutation_id,decision_id)
+      VALUES($1,1,$2,'CLIMB_DELIVERY',$3,$4,$5)`,[areaId,owner,actor,idempotencyKey,assembly.id])
     let revision=1
     for(const value of [note,clear,{...note,role:'VERIFIED_NAVIGATION'}]){
       await client.query('BEGIN')
@@ -441,6 +494,41 @@ if(process.env.CLIMBING_TEST_DATABASE_URL){
       assert.deepEqual((await client.query('SELECT state FROM climbing.changes WHERE revision=1 AND record_id=$1',[child])).rows[0].state,leaf)
     }
     console.log('PASS locked hint edit, clear, repeat, immutable contribution and public readback')
+    const cite={sectorRevision:1,noticeBasis:'delivery',noticeEdition:guide,noticeCitation}
+    for(const [rev,value,rehearse] of [[1,{sectorRevision:1,accessRules:[rule]},false],[2,cite,true],[2,cite,false]]){
+      await client.query('BEGIN')
+      await client.query("SELECT pg_advisory_xact_lock(hashtextextended('climbing:write',0))")
+      const before=await store.loadGraph(client),p=request([value],[areaId],rev,filename)
+      p.request=randomUUID()
+      const g={...grant,id:randomUUID(),request:p.request,manifest:hash(encode(p))}
+      const audit=new Map([[areaId,(await client.query(accessSQL,[[areaId]])).rows]])
+      if(rev===2){
+        const rows=(await client.query(noticeDeliverySQL,[areaId])).rows
+        assert.equal(rows.length,1)
+        audit.set('noticeDocument',g.original).set('noticeDelivery',rows)
+      }
+      const after=revise(before,p,core,audit)
+      const expected=structuredClone(after.get(areaId))
+      await store.persistGraph(client,{id:actor,decisionId:g.id},p.request,before,after,new Map(),'EDIT',p.request,false)
+      assert.deepEqual([...after.keys()],[areaId])
+      assert.deepEqual((await store.loadGraph(client)).get(areaId),expected)
+      await client.query("INSERT INTO climbing.mutations(actor,mutation_id,request_sha256,response,request) VALUES($1,$2,$3,'{}',$4)",
+        [actor,p.request,g.manifest,{grant:g,p}])
+      await client.query(rehearse?'ROLLBACK':'COMMIT')
+      const actual=(await store.loadGraph(client)).get(areaId)
+      assert.deepEqual(actual,rehearse?before.get(areaId):expected)
+      assert.deepEqual(actual.record.sources,owner.record.sources)
+      assert.deepEqual(actual.record.information.accessRules,[rule])
+    }
+    const explorer=await store.explorer(['PUBLIC'])
+    assert.deepEqual(explorer.item(areaId).details.noticeCitations,[noticeCitation])
+    for(const row of [explorer.item(child),explorer.snapshot({within:sectorId}).items.find(x=>x.id===child)]){
+      const inherited=row.details.accessNotices.find(n=>n.placeId===areaId)
+      assert.deepEqual(inherited.citation,noticeCitation)
+      assert.equal(inherited.guide,filename)
+      assert.deepEqual(inherited.rule,rule)
+    }
+    console.log('PASS locked legacy notice rollback, commit, public detail and inherited download')
   }finally{await client.query('ROLLBACK');client.release();await db.end()}
 }
 }
