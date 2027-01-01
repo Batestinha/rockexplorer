@@ -118,27 +118,53 @@ async function run({source,edition,expected}){
   assert.equal(inspection.original,photo)
   assert.equal(inspection.render,trace.render)
   assert.equal(trace.contract,'rockexplorer.trace.v2')
-  assert.deepEqual(trace.lines.map(l=>[l.climbId,l.revision,l.label]),climbs.map(l=>[l.id,l.revision,l.label]))
+  const covered=trace.lines.map(l=>l.climbId)
+  const included=climbs.filter(c=>covered.includes(c.id))
+  const holders=[...new Set(included.map(c=>c.parent??parent))]
+  assert.ok(included.length)
+  assert.deepEqual(trace.lines.map(l=>[l.climbId,l.revision,l.label]),included.map(l=>[l.id,l.revision,l.label]))
+  if(trace.coverage){
+    const claims=climbs.map(c=>({id:c.id,parent:c.parent??parent,revision:c.revision,label:c.label,members:c.members??ids}))
+    const missing=ids.filter(id=>!covered.includes(id))
+    assert.deepEqual(trace.coverage,{contract:'rockexplorer.coverage.v1',claims,missing})
+    assert.deepEqual(inspection.coverage,trace.coverage)
+    if(missing.length){
+      assert.ok(inspection.cleanSubset===true&&typeof inspection.next==='string'&&inspection.next.trim())
+      assert.ok(!trace.equivalents?.length)
+    }
+  }else assert.equal(covered.length,ids.length)
   for(const [i,l] of trace.lines.entries()){
-    assert.equal(l.parent,climbs[i].parent)
-    assert.deepEqual(l.members,climbs[i].members)
+    assert.equal(l.parent,trace.coverage?(included[i].parent??parent):included[i].parent)
+    assert.deepEqual(l.members,trace.coverage?(included[i].members??ids):included[i].members)
   }
   const mutation=trace.version
   const existing=(await c.query('SELECT request,response FROM climbing.mutations WHERE actor=$1 AND mutation_id=$2',[actor,mutation])).rows[0]
   if(existing){
     assert.deepEqual(existing.request.edition,edition)
-    for(const key of parents)assert.ok(states.get(key).record.media.some(m=>m.id==='guide-frame:'+trace.clean&&m.versionId===mutation&&m.status==='READY'))
+    for(const key of holders)assert.ok(states.get(key).record.media.some(m=>m.id==='guide-frame:'+trace.clean&&m.versionId===mutation&&m.status==='READY'))
     return {committed:true,...existing.response}
   }
   if(action==='lookup')return {committed:false}
   assert.ok(['preview','rehearse','apply'].includes(action))
+  // A newer edition may add routes but cannot silently take any away.
+  const versions=[...new Set(parents.flatMap(id=>states.get(id).record.media.filter(m=>
+    m.id==='guide-frame:'+m.sha256&&m.status==='READY'&&m.versionId).map(m=>m.versionId)))]
+  if(versions.length){
+    const saved=await c.query('SELECT request FROM climbing.mutations WHERE actor=$1 AND mutation_id=ANY($2::uuid[])',[actor,versions])
+    for(const {request} of saved.rows){
+      const prior=request.edition?.trace
+      if(prior?.original!==photo||prior.asset!==asset)continue
+      const retained=prior.lines.filter(l=>climbs.some(c=>c.id===l.climbId&&c.revision===l.revision))
+      assert.ok(retained.every(l=>covered.includes(l.climbId)),'would discard a verified line')
+    }
+  }
   const before=[],after=[],updates=[]
-  for(const parent of parents){
+  for(const parent of holders){
     const holder=states.get(parent),rock=holder.record
     const id='guide-frame:'+trace.clean
     const media={id,assetId:receipt.assetId,versionId:mutation,kind:'PHOTO',status:'READY',provider:'CATALOG',
-      problemIds:ids,revision:1,sha256:trace.clean,byteSize:receipt.byteSize,mimeType:receipt.mimeType,
-      attribution:states.get(ids[0]).record.media.find(m=>m.id===origin).attribution??''}
+      problemIds:covered,revision:1,sha256:trace.clean,byteSize:receipt.byteSize,mimeType:receipt.mimeType,
+      attribution:states.get(covered[0]).record.media.find(m=>m.id===origin).attribution??''}
     const previous=rock.media.find(m=>m.id===id)
     if(!previous&&holder.corrections.media?.some(m=>m.id===id))throw Error('protected frame')
     if(holder.providerMedia?.some(p=>p.assetIds.includes(id)))throw Error('protected frame')
@@ -176,9 +202,9 @@ async function run({source,edition,expected}){
     before.push(hash(holder))
     after.push(hash(resolved))
   }
-  const request={operation:'PUBLISH_OWNER_TRACE',edition,parents,before,after}
+  const request={operation:'PUBLISH_OWNER_TRACE',edition,parents:holders,before,after}
   const seal=hash(request)
-  const response={mutation,seal,parents,revisions:updates.map(({state})=>state.record.revision)}
+  const response={mutation,seal,parents:holders,revisions:updates.map(({state})=>state.record.revision)}
   const writer={id:actor,decisionId:'guide-trace:'+seal,scope:['PUBLIC']}
   await authorizeFrames(c,store,writer,updates,trace)
   if(!writable)return response
@@ -186,10 +212,10 @@ async function run({source,edition,expected}){
   await persistFrames(c,writer,mutation,updates)
   await c.query('INSERT INTO climbing.mutations(actor,mutation_id,request_sha256,response,request) VALUES($1,$2,$3,$4,$5)',
     [actor,mutation,seal,JSON.stringify(response),JSON.stringify(request)])
-  const saved=new Map((await snapshot(parents)).map(r=>[r.id,r.state]))
-  for(const [i,key] of parents.entries())assert.equal(hash(RecordStateSchema.parse(saved.get(key))),after[i])
+  const saved=new Map((await snapshot(holders)).map(r=>[r.id,r.state]))
+  for(const [i,key] of holders.entries())assert.equal(hash(RecordStateSchema.parse(saved.get(key))),after[i])
   const changes=(await c.query('SELECT record_id FROM climbing.changes WHERE mutation_id=$1',[mutation])).rows
-  assert.deepEqual(changes.map(r=>r.record_id).sort(),[...parents].sort())
+  assert.deepEqual(changes.map(r=>r.record_id).sort(),[...holders].sort())
   return response
 }
 
@@ -197,8 +223,22 @@ function checkPages(index){
   return packets.map(({source,edition})=>{
     const pages=[...new Set([source.parent,...source.climbs.map(l=>l.parent??source.parent),...source.climbs.map(l=>l.id)])].map(k=>{
       const item=index.item(k),trace=edition.trace
-      assert.ok(item?.details?.ownerTraces?.some(t=>t.version===trace.version&&t.clean===trace.clean&&t.original===trace.original))
-      assert.ok([trace.clean,trace.original].every(h=>item.media.some(m=>m.sha256===h&&m.status==='READY')))
+      const ids=trace.lines.map(l=>l.climbId)
+      const visible=trace.lines.some(l=>l.climbId===k||(l.parent??trace.parent)===k)
+      const resolved=item?.details?.ownerTraces?.find(t=>t.version===trace.version&&t.clean===trace.clean&&t.original===trace.original)
+      assert.ok(item)
+      if(visible){
+        assert.ok(resolved)
+        assert.deepEqual(resolved.lines.map(l=>l.climbId),ids)
+        assert.ok([trace.clean,trace.original].every(h=>item.media.some(m=>m.sha256===h&&m.status==='READY')))
+        if(trace.coverage){
+          assert.ok(resolved.incremental,'incremental presentation reader required')
+          assert.deepEqual(item.view.media.find(m=>m.id===trace.origin).problemIds,ids)
+        }
+      }else{
+        assert.ok(trace.coverage&&!resolved)
+        assert.ok(item.media.some(m=>m.sha256===trace.original&&m.status==='READY'))
+      }
       return action==='view'?item:{id:k,revision:item.revision}
     })
     return {version:edition.trace.version,pages}

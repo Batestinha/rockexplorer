@@ -187,6 +187,41 @@ try{
   await assert.rejects(store.authorizeWrite(pool,author,[state.record]),/Record unavailable/)
   const writer={id:'fixture',decisionId:'fixture'}
   await assert.rejects(persistFrames(pool,writer,randomUUID(),[{raw,state}]),/stale holder/)
+  // The incomplete original stays visible on the second climb. A later
+  // revision can add that line without re-publishing the source.
+  const shared=await fixture('one')
+  const ids=['one','two'],{source,edition}=shared
+  const {trace}=edition
+  const row=(await rows("SELECT state FROM climbing.records WHERE id='one'"))[0].state.record
+  row.media[0].problemIds=ids
+  await record('two','PROBLEM',source.parent,{grade:row.grade,printedLabel:'13',climb:row.climb,media:row.media})
+  await pool.query("UPDATE climbing.records SET state=jsonb_set(state,'{record,media}',$1) WHERE id='one'",[JSON.stringify(row.media)])
+  source.climbs.push({...source.climbs[0],id:'two',name:'two',label:'13'})
+  const claims=source.climbs.map(({id,revision,label})=>({id,revision,label,parent:source.parent,members:ids}))
+  trace.coverage={contract:'rockexplorer.coverage.v1',claims,missing:['two']}
+  Object.assign(trace.lines[0],{parent:source.parent,members:ids})
+  Object.assign(edition.inspection,{coverage:trace.coverage,cleanSubset:true,next:'side view'})
+  const issue=()=>{
+    shared.expected=run('preview',shared).seal
+    run('rehearse',shared)
+    run('apply',shared)
+    run('verify',shared)
+    return run('view',shared).pages
+  }
+  const first=issue()
+  assert.ok(first.find(i=>i.id==='one').details.ownerTraces[0].incremental)
+  assert.ok(!first.find(i=>i.id==='two').details.ownerTraces)
+  assert.deepEqual(first.find(i=>i.id==='one').view.record.media[0].problemIds,ids)
+  const bad=structuredClone(shared)
+  bad.edition.trace.version=randomUUID()
+  bad.edition.trace.lines[0].climbId='two'
+  run('preview',bad,/AssertionError/)
+  trace.version=randomUUID()
+  trace.coverage.missing=[]
+  trace.lines.push({...trace.lines[0],climbId:'two',label:'13'})
+  const next=issue()
+  assert.equal(next.find(i=>i.id==='two').details.ownerTraces[0].lines.length,2)
+  console.log('Passed incremental rehearsal, fallback, readback and extension')
   await pool.query(`UPDATE climbing.records SET state=jsonb_set(state,'{record,stage}','"ARCHIVED"') WHERE id='area'`)
   run('verify',a,/AssertionError/)
   run('view',a,/AssertionError/)

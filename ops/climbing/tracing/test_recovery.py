@@ -24,11 +24,11 @@ class Recovery(unittest.TestCase):
             return self.db.execute('select stage from job').fetchone()[0]
         w.advance(self.db,k,'needs-evidence','key please')
         self.assertEqual(schedule(),'reinspect')
-        w.advance(self.db,k,'partial','still missing')
-        self.assertEqual(schedule(),'partial')
+        w.advance(self.db,k,'needs-evidence','still missing')
+        self.assertEqual(schedule(),'needs-evidence')
         reply=dict(citation='page 10',finding='number 8b')
         w.write(p,{'x':reply})
-        self.assertEqual(schedule(),'partial')
+        self.assertEqual(schedule(),'needs-evidence')
         w.write(p,{k:reply})
         self.assertEqual(schedule(),'reinspect')
         with patch.object(w,'invoke',wraps=self.invoke) as calls:
@@ -86,3 +86,31 @@ class Recovery(unittest.TestCase):
         self.assertEqual(x['lines'],[{'climbId':'a'},change['lineEdits'][0]])
         with self.assertRaises(ValueError):
             w.revise(self.answer,dict(change,lineEdits=[dict(climbId='unknown')]))
+
+    def test_subset_is_public_only_after_independent_review_and_readback(self):
+        self.row['members']=['p','q']
+        self.page['rows'].append(dict(self.row,id='q',label='9'))
+        self.page['ids'].append('q')
+        k=self.start()
+        self.answer['lines'][0]['climbId']='p'
+        self.answer.update(missing=['q'])
+        w.tick(self.db)
+        self.answer=dict(decision='approve',reason='ink accounted for')
+        w.tick(self.db)
+        self.assertNotIn('apply',self.actions)
+        self.answer.update(cleanSubset=True,next='second face')
+        w.tick(self.db)
+        with self.assertRaises(OSError):
+            w.tick(self.db)
+        self.assertEqual(r.progress(self.db)['cohortLinks'],2)
+        self.db.execute('update job set due=0')
+        w.tick(self.db)
+        self.assertEqual(r.progress(self.db)['cohortLinks'],1)
+        self.assertEqual(r.progress(self.db)['cohortOpen'],1)
+        self.assertEqual(self.db.execute('select stage from job').fetchone()[0],'partial')
+        self.assertEqual(self.actions.count('apply'),1)
+        root=self.state/k
+        proof=json.loads((root/'verified.json').read_bytes())
+        r.schedule(self.db,self.state,self.state/'empty')
+        self.assertTrue((root/('published-'+proof['version'])/'verified.json').exists())
+        self.assertFalse((root/'approved.json').exists())

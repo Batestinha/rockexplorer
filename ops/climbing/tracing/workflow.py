@@ -452,12 +452,26 @@ def paths(plan,size):
     return dict(plan,lines=[sample(line) for line in plan['lines']])
 
 
+def selection(plan,source):
+    members=source['climbs']
+    if 'missing' not in plan:
+        return members
+    missing=plan['missing']
+    ids={c['id'] for c in members}
+    if not isinstance(missing,list) or len(missing)!=len(set(missing)) or not set(missing)<ids:
+        raise ValueError('list distinct unresolved climb IDs and at least one supported route')
+    if not all(row.get('climbId') in ids for row in plan['lines']):
+        raise ValueError('explicit climb IDs required for incremental drawings')
+    return [c for c in members if c['id'] not in missing]
+
+
 def validate(plan,source):
-    labels=[c['label'] for c in source['climbs']]
+    members=selection(plan,source)
+    labels=[c['label'] for c in members]
     rows=plan['lines']
     if len(rows)!=len(labels) or not all(labels):
         raise ValueError('each climb needs its printed label')
-    for climb in source['climbs']:
+    for climb in members:
         matching=[line for line in rows if line['label']==climb['label'] and
                   line.get('climbId',climb['id'] if labels.count(climb['label'])==1 else None)==climb['id']]
         if len(matching)!=1:
@@ -477,11 +491,21 @@ def edition(source,plan,art,approval,renders,equivalents=None):
     def norm(pt):
         return dict(x=pt[0]/w,y=pt[1]/h)
     lines=[]
-    for climb in source['climbs']:
+    coverage=None
+    if 'missing' in plan:
+        ids=[c['id'] for c in source['climbs']]
+        claims=[dict(id=c['id'],revision=c['revision'],label=c['label'],parent=c.get('parent',source['parent']),
+                     members=c.get('members',ids)) for c in source['climbs']]
+        coverage=dict(contract='rockexplorer.coverage.v1',claims=claims,missing=[i for i in ids if i in plan['missing']])
+        if coverage['missing'] and (approval.get('cleanSubset') is not True or not str(approval.get('next') or '').strip()):
+            raise ValueError('independent clean subset review and reopening evidence required')
+    for climb in selection(plan,source):
         row=next(l for l in plan['lines'] if l['label']==climb['label'] and l.get('climbId',climb['id'])==climb['id'])
         lines.append(dict(climbId=climb['id'],revision=climb['revision'],label=row['label'],
                           points=list(map(norm,row['points'])),gaps=row.get('gaps',[]),placement=dict(**norm(row['badge']),point=row['anchor'])))
-        if 'members' in climb:
+        if coverage:
+            lines[-1].update(parent=climb.get('parent',source['parent']),members=climb.get('members',ids))
+        elif 'members' in climb:
             lines[-1].update(parent=climb['parent'],members=climb['members'])
     clean=renders['clean']
     render=renders['overlay']
@@ -489,11 +513,15 @@ def edition(source,plan,art,approval,renders,equivalents=None):
         raise ValueError('cleanup did not change original')
     inspection=dict(decision=approval['decision'],reason=approval['reason'],original=source['photo'],
                     plan=digest(plan),mask=art['mask'],clean=clean,render=render)
+    if coverage:
+        inspection.update(coverage=coverage,cleanSubset=approval.get('cleanSubset'),next=approval.get('next'))
     if equivalents:
         inspection['equivalents']=equivalents
     version=str(uuid.uuid5(uuid.NAMESPACE_URL,'rockexplorer/trace/v2/'+digest([source,lines,inspection])))
     trace=dict(contract='rockexplorer.trace.v2',version=version,parent=source['parent'],origin=source['origin'],
                asset=source['asset'],original=source['photo'],clean=clean,size=[w,h],lines=lines,render=render)
+    if coverage:
+        trace['coverage']=coverage
     if equivalents:
         trace['equivalents']=equivalents
     assetId='-'.join((clean[:8],clean[8:12],'5'+clean[13:16],'a'+clean[17:20],clean[20:32]))
@@ -539,7 +567,7 @@ def revise(plan,answer):
         if len(edits)!=len(answer['lineEdits']) or not edits.keys()<={l.get('climbId') for l in plan['lines']}:
             raise ValueError('edit distinct existing climbs by ID')
         result['lines']=[edits.get(l.get('climbId'),l) for l in plan['lines']]
-    for field in ('lines','erase','restoration'):
+    for field in ('lines','erase','restoration','missing'):
         if field in answer:
             result[field]=answer[field]
     edits=answer.get('maskEdits',[])
@@ -555,7 +583,7 @@ def revise(plan,answer):
                 raise ValueError('expected an existing zero-based mask index')
             masks[index]=edit['mask']
         result['erase']=masks
-    if all(result.get(field)==plan.get(field) for field in ('lines','erase','restoration')):
+    if all(result.get(field)==plan.get(field) for field in ('lines','erase','restoration','missing')):
         raise ValueError('expected a change when revising a drawing')
     return result
 
@@ -625,7 +653,10 @@ def review(db,job,source,root):
         return
     size=[info['width'],info['height']]
     images=[info.get('overview') or source_args['image']]
-    context=dict(relatedCount=len(related),extraImages=[],toolResults=[],decoder=decoder)
+    published=[i for i, in db.execute('select climb from coverage where key=?',(key,))]
+    context=dict(published=published,relatedCount=len(related),extraImages=[],toolResults=[],decoder=decoder)
+    if memo.get('checkpoints'):
+        context['pastWindows']=len(memo['checkpoints'])
     if brief:
         context['assignment']=brief
         previous=casebook.decision(root,n).get('answer',{})
@@ -748,6 +779,13 @@ def review(db,job,source,root):
     extension=casebook.extension(memo,answer,supervisor)
     if extension:
         save['extension']=extension
+    if decision=='approve' and art and published and not set(published)<{c['id'] for c in selection(display,source)}:
+        save['issue']='Already published. Keep prior routes and add new lines, or state the remaining evidence gap.'
+        decision='consult'
+    if decision=='approve' and art and display.get('missing') and (
+            answer.get('cleanSubset') is not True or not isinstance(answer.get('next'),str) or not answer['next'].strip()):
+        save.update(issue='For a subset, explicitly verify cleanSubset and give next or defer',consult=reason)
+        decision='consult'
     if decision=='approve' and art:
         ticket=edition(source,display,art,answer,renders)
         entry['proposal']=plan
@@ -793,7 +831,9 @@ def review(db,job,source,root):
         # direction. Repeating the same inputs needs new independent evidence.
         mark=digest([casebook.fingerprint(save.get('plan')),save.get('inspect'),brief])
         prior=memo.get('checkpoints',[])
-        if mark not in prior:
+        if mark not in prior and (not prior or (
+                isinstance(answer.get('progress'),str) and answer['progress'].strip()
+                and isinstance(answer.get('next'),str) and answer['next'].strip())):
             save.update(supervisor=0,consult='Review the checkpoint independently. Continue a productive new tactic, approve a faithful rendering, or specify missing evidence.',
                         checkpoints=prior+[mark])
             save.pop('extension',None)
@@ -846,6 +886,9 @@ def compare(db,job,source,root):
     if (root/'edition.json').exists() or (root/'paired.json').exists():
         return True
     ticket=json.loads((root/'approved.json').read_bytes())
+    if ticket['trace'].get('coverage',{}).get('missing'):
+        # A partial drawing never suppresses a comparison carrying other routes.
+        return True
     comparisons=invoke('owner',action='current',source=source).get('comparisons',[])
     if not comparisons:
         return True
@@ -1012,7 +1055,12 @@ def publish(db,job,source,root):
         trace=packet['edition']['trace']
         if 'lines' in trace:
             recovery.receipt(db,record['key'],trace)
-        advance(db,record['key'],'verified')
+        missing=trace.get('coverage',{}).get('missing')
+        if missing:
+            inspection=packet['edition']['inspection']
+            advance(db,record['key'],'partial',inspection['reason']+' '+inspection['next'])
+        else:
+            advance(db,record['key'],'verified')
 
 
 VISUAL=('pending','review','approved','deferred','waiting-owner','recovery','reinspect')

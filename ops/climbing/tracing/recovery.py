@@ -97,8 +97,13 @@ def schedule(db,state,inbox,active=()):
         and key not in (select key from source_wait)""").fetchall()
     with db:
         for key,photo,stage,reason,tools,evidence in candidates:
-            if key in active or (state/key/'approved.json').exists() or (state/key/'edition.json').exists():
+            if key in active:
                 continue
+            root=state/key
+            proof=root/'verified.json'
+            if (root/'approved.json').exists() or (root/'edition.json').exists():
+                if stage!='partial' or not proof.exists():
+                    continue
             reply=replies.get(key)
             if not isinstance(reply,dict) or not all(isinstance(reply.get(k),str) and 0<len(reply[k])<=3200
                     for k in ('citation','finding')):
@@ -106,15 +111,28 @@ def schedule(db,state,inbox,active=()):
             if reply:
                 reply={k:reply[k] for k in ('citation','finding')}
             signature=hashlib.sha256(json.dumps(reply,sort_keys=True).encode()).hexdigest() if reply else None
-            # A saved subset gets its own new capability when the partial
-            # publisher is commissioned. Text evidence can arrive earlier.
-            if stage=='partial' and not signature:
+            capability='coverage-1' if stage=='partial' else TOOLS
+            if (tools==capability or tools=='coverage-1') and (not signature or signature==evidence):
                 continue
-            if tools==TOOLS and (not signature or signature==evidence):
-                continue
-            brief=dict(previous=stage,request=reason,tools=TOOLS,reply=reply)
+            if proof.exists():
+                # Archive an already verified revision before another offer.
+                # A crash during link removal resumes from the immutable copy.
+                version=json.loads(proof.read_bytes())['version']
+                if not db.execute('select 1 from coverage where key=? and version=?',(key,version)).fetchone():
+                    continue
+                archive=root/('published-'+version)
+                archive.mkdir(exist_ok=True)
+                files=['approved','paired','comparison','preview','rehearsal','edition','commit','verified']
+                for field in files:
+                    original=root/(field+'.json')
+                    saved=archive/original.name
+                    if original.exists() and not saved.exists():
+                        saved.hardlink_to(original)
+                for field in files:
+                    (root/(field+'.json')).unlink(missing_ok=True)
+            brief=dict(previous=stage,request=reason,tools=capability,reply=reply)
             db.execute('insert or replace into assignment values(?,?,?,?)',
-                       (key,TOOLS,signature or evidence,json.dumps(brief)))
+                       (key,capability,signature or evidence,json.dumps(brief)))
             db.execute("update job set stage='reinspect',due=0,attempts=0 where key=?",(key,))
 
 

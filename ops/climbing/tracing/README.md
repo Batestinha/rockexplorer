@@ -22,6 +22,12 @@ An inactive formation, protected holder or source, stale source binding or prior
 
 Keep the dispatcher, casebook and both mounted owner modules on the same release. Drain before switching. The additive SQLite source_wait table is local to the dispatcher. Preserve it and the job/event history on rollback. Older readers ignore the extra handoff fields. The resident port reads this snapshot with `rock trace` without executing any owner operation.
 
+## Incremental guide publication
+
+An explicit missing list opts into rockexplorer.coverage.v1 within the existing v2 owner trace. The visual reviewer must see the actual cleaned image and both renderings, confirm cleanSubset and give a next evidence request. A private partial never authorizes publication. The owner checks every original claim, publishes only selected IDs, then confirms that covered pages contain the exact trace and that the others retain the original. The shared record view exposes the signed subset in display media only. Its source record keeps the full original membership. New editions may add lines without dropping current verified ones. Older receipts and reviewed renderings remain available for recovery.
+
+Install the owner projection before enabling the subset writer. An older projection refuses the rehearsal. After a successful partial readback the queue stays open and exposes published IDs. Fresh evidence archives the prior proof and resumes the same drawing. A rollback must keep coverage-aware readers for already committed frames.
+
 ## Public guide frames
 
 The private owner authorizes a reviewed guide frame and its public subjects separately from a gallery replacement. The actor keeps PUBLIC scope. The source and frame must be independent of suppressed or restricted gallery items by identity and content hash. Other items can share the same climb. A human-created holder, a pending contribution or a collision with protected content remains on hold.
