@@ -159,7 +159,7 @@ class Ledger(unittest.TestCase):
         calls=[]
         def rpc(op,body):
             if op=='jobs':
-                return dict(holds=[],admission='clear',browserInspections=[],activeBrowser=None,heavySlot='free')
+                return dict(holds=[],admission='clear',browserInspections=[],activeBrowser={'ticket':'other'},heavySlot='shared')
             self.assertEqual(op,'browser')
             app=body[0]['app']
             calls.append(app)
@@ -197,7 +197,7 @@ class Ledger(unittest.TestCase):
         replies=[]
         def rpc(op,body):
             if op=='jobs':
-                return dict(holds=[],admission='clear',browserInspections=[],activeBrowser=None,heavySlot='free')
+                return dict(holds=[],admission='clear',browserInspections=[],activeBrowser={'ticket':'other'},heavySlot='shared')
             replies.append(body)
             if isinstance(body,list):
                 path=w.RESIDENT/'jobs/active'/w.sha(b'browser'+w.encode(body).encode())
@@ -265,3 +265,20 @@ c.DBOS.destroy()
         c.finish(self.db,token,('accepted',dict(decision=dict(marks=[])),0))
         self.assertEqual(l.status(self.db)['phases'],{'investigate':1})
         self.assertEqual(l.status(self.db)['consumed'],0)
+
+    def test_only_one_visit_waits_on_the_shared_queue(self):
+        l.migrate(self.db)
+        (w.RESIDENT/'jobs/inputs').mkdir(parents=True)
+        (w.RESIDENT/'jobs/results').mkdir(parents=True)
+        l.put(self.db,'views-'+self.key,dict(visits=dict(rockdb=dict(ticket='abc'))))
+        (w.RESIDENT/'jobs/inputs/abc').touch()
+        self.assertTrue(a.waiting_visit(self.db))
+        (w.RESIDENT/'jobs/results/abc').touch()
+        self.assertFalse(a.waiting_visit(self.db))
+
+    def test_related_images_preserve_hash_and_strip_transport_wrapping(self):
+        image=b'guide view'*20
+        with patch.object(a,'rock',return_value=base64.encodebytes(image).decode()):
+            self.assertEqual(base64.b64decode(a.related_bytes('one',w.sha(image)),validate=True),image)
+            with self.assertRaises(ValueError):
+                a.related_bytes('one',w.sha(b'wrong'))

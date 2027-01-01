@@ -66,6 +66,16 @@ def read(path,default=None):
     return json.loads(path.read_bytes()) if path.exists() else default
 
 
+def related_bytes(owner,h):
+    # PostgreSQL wraps base64 lines. Authenticate the bytes before supplying
+    # a single canonical string to the strict visual adapter.
+    text=rock('photo',[owner,h])
+    raw=base64.b64decode(''.join(text.split()),validate=True)
+    if w.sha(raw)!=h:
+        raise ValueError('related photo hash mismatch')
+    return base64.b64encode(raw).decode()
+
+
 def source_bytes(root,source):
     path=root/'original.jpg'
     if not path.exists():
@@ -125,6 +135,19 @@ def verify_owner(source,edition):
     return result
 
 
+def waiting_visit(db):
+    # The resident serializes the shared browser. Keep one place in its queue
+    # instead of racing other callers for an idle instant. Completed or failed
+    # tickets cannot starve the next case, even after a source change.
+    for ticket, in db.execute('''select json_extract(v.value,'$.ticket')
+            from topo_meta m,json_each(m.value,'$.visits') v
+            where m.name like 'views-%' and json_type(v.value,'$.complete') is null'''):
+        if ticket and (w.RESIDENT/'jobs/inputs'/ticket).is_file() and not (
+                        w.RESIDENT/'jobs/results'/ticket).is_file():
+            return True
+    return False
+
+
 def browser(db,row,source,root):
     edition=read(root/'edition.json')
     trace=edition['trace']
@@ -150,13 +173,23 @@ def browser(db,row,source,root):
         if not ticket:
             capacity=rock('jobs',{'browserStatus':None})
             if (capacity['holds'] or capacity['admission']!='clear' or capacity['browserInspections']
-                or capacity['activeBrowser'] or capacity['heavySlot'] not in ('free','shared')):
+                or waiting_visit(db) or capacity['heavySlot'] not in ('free','shared')):
                 raise w.Pause('browser admission')
             visit=dict(submitted=int(time.time()),prior=read(index))
             state['visits'][app]=visit
             with db:
                 ledger.put(db,'views-'+key,state)
-        result=rock('browser',dict(ticket=ticket) if ticket else views)
+        try:
+            result=rock('browser',dict(ticket=ticket) if ticket else views)
+        except RuntimeError:
+            failed=ticket or read(index)
+            if (failed and failed!=visit.get('prior') and
+                (rock('jobs',{'browserStatus':failed}).get('job') or {}).get('result')=='failed'):
+                with db:
+                    ledger.log(db,key,'failed-view',dict(app=app,ticket=failed))
+                    state['visits'].pop(app)
+                    ledger.put(db,'views-'+key,state)
+            raise
         visit['ticket']=result.get('queued') or result['ticket']
         if 'queued' not in result:
             if len(result['views'])!=2:
@@ -220,10 +253,7 @@ def decide(db,row,source,root):
                 owner,h=item['id'],item['sha256']
                 if owner not in ids:
                     raise ValueError('photo must be attached to a bound climb')
-                photo=rock('photo',[owner,h])
-                if w.sha(base64.b64decode(photo))!=h:
-                    raise ValueError('related photo hash mismatch')
-                images.append(photo)
+                images.append(related_bytes(owner,h))
                 case['images'].append(item)
             except (KeyError,TypeError,RuntimeError,ValueError,OSError) as exc:
                 case['imageFailure']=str(exc)[:240]
