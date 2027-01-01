@@ -41,6 +41,26 @@ describe('what nothing places on the map',()=>{
   it('a climb with its own stated point is placed even without a rock',()=>{
     expect(graph([record('sector','SECTOR',null),climb('pinned','sector',null,placed)])('pinned')).toBe(false);
   });
+  it('places a segment only by its line without locating the parent or making an approach',()=>{
+    const line={type:'LineString',coordinates:[[0,1],[2,3],[4,1]]};
+    const path=record('trace','PATH_SEGMENT','area',{line});
+    const area=record('area','AREA',null);
+    expect(recordUnlocatedLocally(path)).toBe(false);
+    expect(recordUnlocatedLocally({...path,spatial:{...path.spatial,point},line:null})).toBe(true);
+    setRecordViewLocation(true);
+    const index=new ClimbingExplorerIndex([area,path].map(record=>({record,updatedAt:'2026-11-21T00:00:00.000Z'})),new Map(),'paths');
+    expect(index.item('area')?.view).toMatchObject({located:false,children:[{id:'trace',located:true}]});
+    expect(index.item('trace')?.view?.walks).toBeUndefined();
+    const branch={outline:true,parent:'area'};
+    expect(index.page(branch).items).toEqual([]);
+    expect(index.page({...branch,q:'trace'}).items.map(row=>row.id)).toEqual(['trace']);
+    expect(index.page({...branch,kind:'PATH_SEGMENT'}).items.map(row=>row.id)).toEqual(['trace']);
+    for(const result of [index.item('trace'),index.page({q:'trace'}).items[0],
+      index.page({kind:'PATH_SEGMENT',bounds:'1.5,2.5,2.5,3.5'}).items[0],
+      index.snapshot({within:'trace'}).items.find(row=>row.id==='trace')])
+      expect(result).toMatchObject({id:'trace',geometry:line,extent:null,details:{certainty:'UNKNOWN'}});
+    expect(index.item('trace')?.view).toMatchObject({located:true,record:{line,spatial:{point:null}}});
+  });
   it('tells what one record can tell when the owner does not say',()=>{
     expect(recordUnlocatedLocally(climb('listed','sector',null))).toBe(true);
     expect(recordUnlocatedLocally(climb('on-rock','rock','rock'))).toBe(false);

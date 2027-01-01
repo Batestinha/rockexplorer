@@ -499,12 +499,7 @@ export function SourceLocation({ctx:{t},item}:Pick<Scoped,'ctx'|'item'>){
 export function GettingThere({ ctx, item, scope }: Scoped) {
   const { t } = ctx
   const [limit, setLimit] = useState(6)
-  if (!item.view || ['PARKING','APPROACH','CLIMBING_FACILITY','SEARCH_AREA'].includes(item.kind)) return null
-  if (item.kind === 'PATH_SEGMENT') return item.geometry?.type === 'LineString' && item.view.located !== false
-    ? <section className="rx-there"><h3>{t('Mapped path segment','Troço de caminho no mapa')}</h3>
-      <p>{t('The circles mark the ends of the recorded line. This line alone does not establish a connection or permission to pass.',
-        'Os círculos marcam os extremos da linha registada. A linha por si só não confirma uma ligação nem autorização de passagem.')}</p>
-    </section> : null
+  if (!item.view || ['PARKING','APPROACH','PATH_SEGMENT','CLIMBING_FACILITY','SEARCH_AREA'].includes(item.kind)) return null
   const places = placesOf(item), names = new Map(places.map(p => [p.id, p.name]))
   const destination=['BOULDER','CLIFF'].includes(item.kind)?item.id:formationRef(item)?.id
   const entries = (item.view.access as AccessRecord[]).filter(e=>{
@@ -587,7 +582,7 @@ export function FromParking({ctx,item,scope}:Scoped){
 // instead of trying to decide which sentences still describe a usable route.
 export function GuideDescription({ctx:{t},item,scope,description}:Scoped & {description:string}){
   if(scope.loading)return null
-  const historical=scope.blocked||scope.shared
+  const historical=item.kind==='PATH_SEGMENT'||scope.blocked||scope.shared
   const selection=scope.passages.get(item.id)
   // What a climb or a rock says about itself is not a way in: it reads directly, also where directions are withheld
   // (user, 2027-01-01). Only text that carries an "Access:" paragraph, and the text of places, walks and parking, stays

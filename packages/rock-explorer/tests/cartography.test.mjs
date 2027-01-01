@@ -1,6 +1,6 @@
 const { test } = process.env.VITEST ? await import('vitest') : await import('node:test')
 import assert from 'node:assert/strict'
-import { firstZoom, extendMapStyle, overlayChoices, tileChoices } from '../src/cartography.ts'
+import { extent, segmentLine, pathResults, firstZoom, extendMapStyle, overlayChoices, tileChoices } from '../src/cartography.ts'
 
 const osm = { id: 'world', title: 'OSM', kind: 'vector', role: 'VECTOR_BASEMAP',
   vectorSchema: 'PROTOMAPS', revision: 'r1', tileSize: 256, minzoom: 0, maxzoom: 14, offlineAllowed: true }
@@ -78,4 +78,32 @@ test('empty roots use a valid published opening box for framing only', async () 
     for (const change of [{kind:'ROUTE'},{kind:'PARKING'},{view:{located:false}},{lifecycle:'ARCHIVED'}])
       assert.equal(browseFrame({...row,...change}),undefined)
   }
+})
+
+test('a segment frames every original vertex, never a point, enclosing area or derived connection', () => {
+  const geometry = {type:'LineString',coordinates:[[3,2],[9,7],[6,1]]}
+  const row = {kind:'PATH_SEGMENT',id:'s',revision:4,geometry,
+    extent:{type:'Polygon',coordinates:[[[-10,-10],[10,-10],[10,10],[-10,-10]]]}}
+  const record = {kind:row.kind,id:row.id,revision:row.revision,line:structuredClone(geometry)}
+  for (const view of [undefined, {located:true}, {located:false,record}]) {
+    const item = {...row,view}
+    assert.equal(segmentLine(item),geometry)
+    assert.deepEqual(extent([item]),[3,1,9,7])
+  }
+  for (const changed of [{id:'different'}, {kind:'APPROACH'}, {revision:3}, {stage:'ARCHIVED'}, {line:null},
+    {line:{...geometry,coordinates:[[3,2],[8,7],[6,1]]}}]) {
+    assert.equal(extent([{...row,view:{located:false,record:{...record,...changed}}}]),null)
+  }
+  for (const geometry of [null, {type:'Point',coordinates:[3,2]},
+    ...[[],[[3,2]],[[3,2],null,[6,1]],[[3,2],[6,91]],[[3,2],[NaN,1]]].map(coordinates=>({type:'LineString',coordinates}))]) {
+    assert.equal(extent([{...row,geometry,view:{located:true,record}}]),null)
+  }
+  assert.equal(extent([{...row,lifecycle:'ARCHIVED'}]),null)
+  assert.equal(segmentLine({...row,kind:'APPROACH'}),undefined)
+})
+
+test('only a path filter or deliberate search adds other segments to ordinary arrival discovery', () => {
+  for (const query of ['kind=PATH_SEGMENT','q=trail']) assert.ok(pathResults(new URLSearchParams(query)))
+  for (const query of ['','q=+','bounds=1,2,3,4','within=sector','kind=APPROACH'])
+    assert.equal(pathResults(new URLSearchParams(query)),false)
 })

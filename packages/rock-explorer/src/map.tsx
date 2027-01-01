@@ -26,7 +26,7 @@ import { label, useRead, type Item, type PageData } from './records'
 import { LayerDialog, type LayerSelection } from './layers'
 import { leadTitle } from './leads'
 import { type Choice, explores, writeExploration, useExplorationSettings, ExplorationControls, ExplorationLayers, explorationHit, openSearchAreaGroup } from './exploration'
-import { available, overlayChoices, cameraScope, openingCamera, extent, extendMapStyle, tileChoices, type Manifest } from './cartography'
+import { pathResults, available, overlayChoices, cameraScope, openingCamera, extent, extendMapStyle, tileChoices, type Manifest } from './cartography'
 
 const flagUrl=artworkUrl(flagSvg)
 
@@ -203,11 +203,12 @@ export default function ExplorerMap({ ctx, browseArea, onVisibility, query, sele
     if (global && !ctx.params.has('bounds') && frameItems.length) fit(map, frameItems)
   }, [active, map, places.data, query, selected, frameItems, global, ctx.params])
   // The shared map frames places. A walk is a line without a place of its own, so frame its path here.
+  const includeSegments=pathResults(search)
   const evidence=useMemo(()=>visibleMarkers.filter(row=>
-    row.kind==='PATH_SEGMENT' && row.details.arrivalEvidence===true && row.id!==selected?.id &&
-    row.lifecycle!=='ARCHIVED' && appearance.access && !appearance.hiddenKinds?.includes(row.kind) &&
+    row.kind==='PATH_SEGMENT' && (includeSegments || row.details.arrivalEvidence===true) && row.id!==selectedId &&
+    row.lifecycle!=='ARCHIVED' && row.lifecycle!=='BUSTED' && appearance.access && !appearance.hiddenKinds?.includes(row.kind) &&
     !appearance.hiddenStages?.includes(row.lifecycle && row.lifecycle!=='SCOUTED'?row.lifecycle:'DEVELOPMENT_STARTED')
-  ) as Item[],[visibleMarkers,selected?.id,appearance])
+  ) as Item[],[visibleMarkers,selectedId,appearance,includeSegments])
   useAreaPaths(active ? map : undefined, evidence)
   useSelectedPath(active ? map : undefined, selected)
   const walk = selected?.kind === 'APPROACH' || (selected?.kind === 'PATH_SEGMENT' && selected.geometry?.type === 'LineString')

@@ -139,6 +139,39 @@ export function browseFrame(item: Item) {
   if (box[0][0] <= box[1][0] && box[0][1] <= box[1][1]) return box
 }
 
+// Only draw the authorized projection. Never recover a missing vertex from
+// a neighbouring segment, a spatial point, an approach or the raw record.
+export function segmentLine(item: Item) {
+  const line = item.geometry
+  if (item.kind !== 'PATH_SEGMENT' || item.lifecycle === 'ARCHIVED' || item.lifecycle === 'BUSTED' ||
+      line?.type !== 'LineString' || !Array.isArray(line.coordinates)) return
+  const points = line.coordinates
+  if (points.length < 2 || points.length > 65536 || !points.every(p =>
+    Array.isArray(p) && p.length === 2 && p.every(Number.isFinite) &&
+    Math.abs(p[0]) <= 180 && Math.abs(p[1]) <= 90)) return
+  // Older packs calculated "located" from points and footprints only. A
+  // conflicting flag needs the same owner record and exact line as proof.
+  if (item.view?.located === false) {
+    const record = item.view.record
+    const saved = record?.line
+    if (!record || record.id !== item.id || record.kind !== item.kind || !Number.isSafeInteger(record.revision) ||
+        record.stage === 'ARCHIVED' || record.stage === 'BUSTED' ||
+        record.revision !== item.revision || saved?.type !== 'LineString' ||
+        !Array.isArray(saved.coordinates) || saved.coordinates.length !== points.length ||
+        !points.every(([x,y],i) => {
+          const p = saved.coordinates[i]
+          return Array.isArray(p) && p.length === 2 && p[0] === x && p[1] === y
+        })) return
+  }
+  return line
+}
+
+// Default browsing only exposes independent arrival evidence. An explicit
+// search may also match a linked segment, without turning it into an arrival.
+export function pathResults(params: URLSearchParams) {
+  return params.get('kind') === 'PATH_SEGMENT' || !!params.get('q')?.trim()
+}
+
 export function extent(items: Item[]) {
   let west = Infinity, east = -Infinity, south = Infinity, north = -Infinity
   function visit(points: Point | Point[] | Point[][] | Point[][][]) {
@@ -155,6 +188,11 @@ export function extent(items: Item[]) {
     }
   }
   for (const item of items) {
+    if (item.kind === 'PATH_SEGMENT') {
+      const line = segmentLine(item)
+      if (line) visit(line.coordinates)
+      continue
+    }
     const frame = browseFrame(item)
     if (frame) visit(frame)
     if (item.geometry) visit(item.geometry.coordinates)
