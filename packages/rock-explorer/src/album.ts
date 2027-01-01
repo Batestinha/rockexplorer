@@ -248,10 +248,23 @@ export function printedPhoto(m?:Media) {
     && !m.imageView && !m.preparation
 }
 
+// A source panel is an additional original. Its version identifies the
+// entire signed association, even when a saved copy has the same JPEG.
+function sourcePanel(image:Media) {
+  return printedPhoto(image) && image.id==='guide-plate:'+image.sha256 &&
+    /^web-panel:[a-f0-9]{64}$/u.test(image.revisionId??'')
+}
+
 export function printedMembers(holder: Item | undefined, image: Media) {
   if (!holder || !printedPhoto(image)) return []
   const links=holder.view?.media?.filter(m=>m.id===image.id && m.sha256===image.sha256)
-  const ids=links?.length===1 && links[0].problemIds
+  if(links?.length!==1)return []
+  const [link]=links
+  if(image.revisionId?.startsWith('web-panel:')||link.versionId?.startsWith('web-panel:')){
+    if(!sourcePanel(image)||link.versionId!==image.revisionId||!image.assetId||link.assetId!==image.assetId||
+      link.kind!=='PHOTO'||link.status!=='READY'||link.documentaryPhoto)return []
+  }
+  const ids=link.problemIds
   return ids && ids.length<=64 && new Set(ids).size===ids.length ? ids : []
 }
 
@@ -297,7 +310,8 @@ export function markedView(item: Item, image: Slide) {
 export function originalFallback(item: Item, slides: Slide[]) {
   if (!['BOULDER','CLIFF','PROBLEM','ROUTE','PITCH'].includes(item.kind)) return
   if(slides.some(m=>m.documentaryPhoto))return
-  if (slides.some(image => markedView(item,image))) return
+  // An additional source panel must not displace an existing reader preview.
+  if (slides.some(image => !sourcePanel(image) && markedView(item,image))) return
   const ref = item.details.originals?.find(ref => ref.raster)
   if (slides.some(image => image.frame || image.beforeCleanup) &&
     (ref?.section || item.kind === 'BOULDER' || item.kind === 'CLIFF')) return
@@ -465,6 +479,7 @@ function standardPhotos(item: Item, failed: Set<string>): Slide[] {
     slides.push(m)
   }
   const priority = (m: Slide) => {
+    if (sourcePanel(m)) return 7
     if (m.publication?.routes.some(r => r.climbId === item.id)) return cleaned.has(m.publication.photoSha256 ?? '') ? 0 : 1
     if (m.publication?.routes.length && markedView(item,m)) return 2
     if (markedView(item,m)) return 3

@@ -392,6 +392,43 @@ test('cliff illustrations preserve repeated routes and require the exact panel l
   assert.equal(printedNumber({...climb,parentId:'elsewhere'},'cliff',images[0],holder),undefined)
 })
 
+test('one additional source panel keeps the lead view and independent ordered marks online and saved',()=>{
+  const sha256='d'.repeat(64),revisionId='web-panel:'+'e'.repeat(64)
+  const plate={...original,sha256,id:'guide-plate:'+sha256,revisionId,assetId:'indexed'}
+  const link={id:plate.id,assetId:plate.assetId,kind:'PHOTO',status:'READY',sha256,problemIds:['other','one'],versionId:revisionId}
+  const holder={...item,id:'face',parentId:'sector',kind:'CLIFF',media:[plate,...item.media],view:{media:[link]}}
+  const route=(id,printedLabel)=>({...holder,kind:'ROUTE',id,parentId:holder.id,
+    view:{media:[link],record:{printedLabel}}})
+  const current=[holder,route('other','1'),route('one','9')]
+  for(const [face,older,newer] of [current,JSON.parse(JSON.stringify(current))]){
+    for(const entry of [face,older,newer]){
+      const slides=photos(entry)
+      assert.deepEqual(slides.map(m=>m.id),[render.id,plate.id])
+      assert.equal(slides[0].publication.routes.find(r=>r.climbId==='other').number,4)
+      assert.deepEqual(printedMembers(entry,slides[1]),['other','one'])
+      assert.equal(photos(entry,new Set([plate.sha256]))[0].id,render.id)
+      assert.equal(photos({...entry,media:[plate,original]})[0].id,original.id)
+      assert.equal(photos({...entry,media:[plate]})[0].id,plate.id)
+    }
+    assert.equal(printedNumber(older,face.id,plate,face),'1')
+    assert.equal(printedNumber(newer,face.id,plate,face),'9')
+    assert.deepEqual(printedMembers(older,{...plate,revisionId:null}),[])
+    for(const change of [{versionId:undefined},{versionId:'web-panel:'+raw},{assetId:'other'},
+      {status:'ARCHIVED'},{kind:'TOPO'},{documentaryPhoto:{}},{problemIds:['one','other']}]){
+      const stale={...older,view:{...older.view,media:[{...link,...change}]}}
+      assert.equal(printedNumber(stale,face.id,plate,face),undefined)
+    }
+    const ref={book:'guide',page:5,raster:'preview'}
+    const bare={...face,details:{originals:[ref]},media:[original,plate]}
+    assert.equal(originalFallback(bare,photos(bare)),ref)
+    const sector={id:'sector',kind:'SECTOR',media:[],details:{}}
+    const inherited=guideAlbum(sector,[face]).find(m=>m.id===plate.id)
+    assert.equal(inherited.rock,face.id)
+    assert.equal(printedNumber(older,inherited.rock,inherited,face),'1')
+    assert.equal(printedNumber(older,inherited.rock,inherited,sector),undefined)
+  }
+})
+
 test('a verified developer photo remains whole alongside a guide scan, including on an individual climb',()=>{
   const photoSha256='7'.repeat(64),imageSha256='8'.repeat(64),photoId='camera',documentId='doc',revisionId='rev'
   const view={id:photoId,processing:'READY',originalSha256:photoSha256}
