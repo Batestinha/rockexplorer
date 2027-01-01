@@ -168,6 +168,11 @@ export default function ExplorerMap({ ctx, browseArea, onVisibility, query, sele
     active:Boolean(active && catalog && !overview && !discoveryOnly && !global && !manifest.data?.offlinePack),
     hiddenKinds:appearance.hiddenKinds,hiddenStages:appearance.hiddenStages
   })
+  // A border is what a group's members cover, so it needs all of them, not the ones in view: the whole catalogue when
+  // connected, the whole saved guide when not. Until that has arrived no border is drawn.
+  const packed = useRead<PageData>(ctx, active && manifest.data?.offlinePack
+    ? browsePath('map', new URLSearchParams({mode:'FLAT', limit:'5000', offset:'0'}), ctx.access) : null,{load:readRoots,acrossRefresh:true})
+  const groupMembers = (manifest.data?.offlinePack ? packed.data?.items : display.members) as ExplorerItemV1[] | undefined
   // The selected walk can be absent from a viewport or saved page. Its
   // authorized detail replaces a stale summary, subject to the same map filters.
   const reviewed = selected?.kind === 'APPROACH' && selected.id === selectedId &&
@@ -314,7 +319,7 @@ export default function ExplorerMap({ ctx, browseArea, onVisibility, query, sele
       <CatalogMap key={scope} trackedLocation={trackedLocation} discoveryLegend={explores(ctx)?discoveryLegendGroups(
           settings.focus==='explore'?undefined:{settings,write:writeExploration}
         ):undefined} active={active} accessActive={['PARKING','APPROACH'].includes(selected?.kind ?? '')} manifest={catalog} offline={Boolean(manifest.data?.offlinePack)}
-        items={mapItems} unifiedGeography selected={(selected ?? null) as ExplorerItemV1 | null}
+        items={mapItems} groupMembers={groupMembers} unifiedGeography selected={(selected ?? null) as ExplorerItemV1 | null}
         selectionRevision={focus} onSelect={choose} previewId={highlight}
         appearance={appearance} onAppearance={next => {
           setAppearance(next)

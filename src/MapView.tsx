@@ -13,6 +13,7 @@ import {updateHitHighlight} from './map/hit-highlight.js';
 import {setMapSourceData} from './map/source-data.js';
 import {attachAccessPresentation,ACCESS_SOURCE,ACCESS_PATH_LAYER,type ExplorerAccess,type ExplorerApproachLine,type ExplorerParkingMarker} from './map/access-presentation.js';
 import {updateContainerFootprints,CONTAINER_SOURCE,type MapContainerFootprint,type ContainerBoundaryColors} from './map/container-footprints.js';
+import {GROUP_BORDER_LAYERS,type ShownGroupBorder} from './map/group-borders.js';
 import {accessSelection,exploreMapNode,focusMapObject,mapHierarchyViewport,placeSelection,type AccessCameraRequest,type MapExploreOptions} from './map/selection-camera.js';
 import {SelectionCameraIntent} from './map/camera-intent.js';
 import type {MapNodeV1} from './map/hierarchy.js';
@@ -87,6 +88,7 @@ export type MapViewProps={
   /** Consumes a parking click before the shared handling; return true when handled. */onAccessParking?:((parking:ExplorerParkingMarker)=>boolean)|undefined;
   onAccessLine?:((line:ExplorerApproachLine,event:MapMouseEvent)=>void)|undefined;
   footprints?:readonly MapContainerFootprint[]|undefined;
+  /** The borders of the sectors, areas and regions on show: a wash over what each one's members cover. */borders?:readonly ShownGroupBorder[]|undefined;
   containerColors?:ContainerBoundaryColors|undefined;highlightedColor?:string|undefined;
   /** Identity is available before geometry, so navigation can cancel a pending selection. */
   cameraSelectionKey?:string|null|undefined;
@@ -143,7 +145,8 @@ export function MapView(props:MapViewProps){
     const showObsolete=showObsoleteRecords();
     const features=showObsolete?placeData.current.data:withoutObsoleteFeatures(placeData.current.data);
     installPlaceLayers(instance,features,t('Unverified'));setMapSourceData(instance.getSource('rockdev-places') as GeoJSONSource,features);
-    updateContainerFootprints(instance,showObsolete?p.footprints??[]:(p.footprints??[]).filter(footprint=>!footprint.place.obsolete),p.containerColors);
+    updateContainerFootprints(instance,showObsolete?p.footprints??[]:(p.footprints??[]).filter(footprint=>!footprint.place.obsolete),p.containerColors,
+      showObsolete?p.borders??[]:(p.borders??[]).filter(border=>!border.obsolete));
     updateOverlapFan(instance,p.fanNode);
     const shownAccess=p.access??{parkings:[],lines:[]};
     access.current?.update(showObsolete?shownAccess:obsoleteHidden(shownAccess),{interactive:!p.cursor,parkingLabel:t('Parking'),estimatedParkingLabel:t('Estimated parking'),unverifiedConnectorLabel:t('Unverified'),
@@ -211,7 +214,7 @@ export function MapView(props:MapViewProps){
       instance.on('style.load',()=>{installPoiIcons(instance);installOutdoorImages(instance);update();detachLocation?.();
         if(latest.current.locationSource)detachLocation=attachMapLibreLocation(instance,latest.current.locationSource);
         localizeMapControls(instance.getContainer(),labels.current);latest.current.onStyleReady?.(instance);setRevision(n=>n+1);report();});
-      const hitLayers=['rockdev-places',GYM_GROUP_MARKER_LAYER,ACCESS_PATH_LAYER,CONTAINER_SOURCE+'-fill',CONTAINER_SOURCE+'-line',CONTAINER_SOURCE+'-sketch'];
+      const hitLayers=['rockdev-places',GYM_GROUP_MARKER_LAYER,ACCESS_PATH_LAYER,CONTAINER_SOURCE+GROUP_BORDER_LAYERS[0],CONTAINER_SOURCE+'-fill',CONTAINER_SOURCE+'-line',CONTAINER_SOURCE+'-sketch'];
       instance.on('click',event=>{if(touch.suppressNative())return;
         selectionCamera.current.cancel();
         const coordinate:[number,number]=[event.lngLat.lng,event.lngLat.lat],detail={point:event.point,originalEvent:event.originalEvent};
@@ -269,7 +272,7 @@ export function MapView(props:MapViewProps){
   useEffect(()=>{const read=()=>{const instance=map.current;if(!instance)return camera.current;const c=instance.getCenter();return {center:[c.lng,c.lat] as [number,number],zoom:instance.getZoom(),bearing:instance.getBearing(),pitch:instance.getPitch()};};
     props.onCameraReader?.(read);return()=>props.onCameraReader?.(undefined);},[props.onCameraReader]);
   const showObsolete=useShowObsoleteRecords();
-  useEffect(update,[showObsolete,props.features,props.featuresAt,props.selectedId,props.distancePoints,props.highlightedGeometry,props.highlightedColor,props.containerColors,props.navigation,props.renderRevision,props.access,props.footprints,props.fanNode,props.onAccessLine,props.bottomInset,sheetRevision,revision]);
+  useEffect(update,[showObsolete,props.features,props.featuresAt,props.selectedId,props.distancePoints,props.highlightedGeometry,props.highlightedColor,props.containerColors,props.navigation,props.renderRevision,props.access,props.footprints,props.borders,props.fanNode,props.onAccessLine,props.bottomInset,sheetRevision,revision]);
   useEffect(()=>{
     const instance=map.current;if(!instance)return;
     const view=viewport(instance);

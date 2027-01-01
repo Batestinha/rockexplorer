@@ -184,5 +184,8 @@ export function useDisplayPositions({items,selectedId,choose,ctx,map,active,scop
     void loadPlaceArtwork().then(start,start)
     return ()=>{live=false;map.off('moveend',paint);map.off('resize',paint);clear();count(0)}
   },[map,current,selectedId,hiddenKinds,hiddenStages,ctx.lang,choose])
-  return {items:catalogue,pending:enabled&&!current?.complete,failed:enabled&&failed,retry:()=>refresh(n=>n+1),key:current&&(markerCount>0||catalogue.some(row=>current.anchors.has(row.id)))?<span className="rx-unknown-key">{ctx.t('Dashed ring · position unknown','Anel tracejado · posição desconhecida')}</span>:null}
+  // Every region, area, sector, cliff and boulder of the catalogue, once all of it has arrived: what the borders of
+  // groups are made from. Kept through a refresh and a search, so a border never shrinks to what is in view.
+  const members=positions?.complete&&positions.scope===scope?positions.inventory:undefined
+  return {items:catalogue,members,pending:enabled&&!current?.complete,failed:enabled&&failed,retry:()=>refresh(n=>n+1),key:current&&(markerCount>0||catalogue.some(row=>current.anchors.has(row.id)))?<span className="rx-unknown-key">{ctx.t('Dashed ring · position unknown','Anel tracejado · posição desconhecida')}</span>:null}
 }

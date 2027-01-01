@@ -6,8 +6,8 @@ const all=()=>true
 const ids=(item,granted=all)=>contextualActions(item,granted).map(a=>a.id)
 
 test('every kind of record offers its own editing inside Explore',()=>{
-  assert.deepEqual(ids({id:'s',kind:'SECTOR'}),['edit','boundary','child'])
-  assert.deepEqual(ids({id:'r',kind:'REGION'}),['edit','boundary','child'])
+  assert.deepEqual(ids({id:'s',kind:'SECTOR'}),['edit','child'])
+  assert.deepEqual(ids({id:'r',kind:'REGION'}),['edit','child'])
   assert.deepEqual(ids({id:'b',kind:'BOULDER'}),['edit','draw','photograph','climb','reposition'])
   assert.deepEqual(ids({id:'c',kind:'CLIFF'}),['edit','draw','climb','reposition'])
   assert.deepEqual(ids({id:'p',kind:'PROBLEM',parentId:'b',parentKind:'BOULDER'}),['edit','draw','photos'])

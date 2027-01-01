@@ -5,7 +5,7 @@ import {LegendHelp} from './LegendHelp.js';
 import type {ReactNode} from 'react';
 import {useExplorerLanguage} from './ExplorerProvider.js';
 import {LegendToggleRow,SectorAccessLegend,type ExplorerLegendContent,type LegendGroup,type LegendToggle} from './MapLegend.js';
-import {PlaceSymbol,SketchOutlineSymbol,SketchRingSymbol,VeryRoughSymbol} from './PlaceSymbol.js';
+import {PlaceSymbol,SketchRingSymbol,VeryRoughSymbol} from './PlaceSymbol.js';
 import {VERY_ROUGH_METRES} from './climbing/very-rough.js';
 import {DISCIPLINES,DISCIPLINE_COLORS,DISCIPLINE_LABELS} from './map/discipline-mix.js';
 import {geographicMarkers,lifecyclePresentation,markers,markerRegistry} from './map/presentation-registry.js';
@@ -78,7 +78,10 @@ function PlacesLegendBody(options:PlacesLegendOptions) {
     {kinds.map(kind=>{
       const color=kind==='BOULDER'||kind==='CLIMBING_FACILITY'?undefined:colors[kind];
       return <div key={kind} data-legend-kind={kind}>
-        {row(<><PlaceSymbol kind={kind} badge={false}/>{color?<i className="legend-container-boundary" aria-hidden="true" data-container-boundary={kind} style={{borderColor:color}}/>:null}</>,t(markerRegistry[kind].label),options.kindToggle?.(kind))}
+        {row(<><PlaceSymbol kind={kind} badge={false}/>{color?(kind==='REGION'||kind==='AREA'||kind==='SECTOR'
+          // The border of a group is a soft tint over what its members cover, never a line.
+          ?<i className="legend-container-boundary" aria-hidden="true" data-container-boundary={kind} data-wash="true" style={{color}}/>
+          :<i className="legend-container-boundary" aria-hidden="true" data-container-boundary={kind} style={{borderColor:color}}/>):null}</>,t(markerRegistry[kind].label),options.kindToggle?.(kind))}
       </div>;
     })}
   </>;
@@ -102,7 +105,6 @@ function MarkerDetails({places,lifecycle}:{places:PlacesLegendOptions;lifecycle:
       {hint(<SketchRingSymbol/>,t(SKETCH_RING_LABEL),t(SKETCH_POSITION_HELP))}
       {hint(<VeryRoughSymbol/>,veryRoughText(VERY_ROUGH_LABEL,t),veryRoughText(VERY_ROUGH_NOTICE,t))}
     </>}
-    {sketch&&kinds.some(k=>['SECTOR','AREA','REGION','CLIFF'].includes(k))&&hint(<SketchOutlineSymbol color={places.containerColors?.SECTOR}/>,t(SKETCH_OUTLINE_LABEL),t(SKETCH_OUTLINE_HELP))}
     {places.footer}
   </>;
 }

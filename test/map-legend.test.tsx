@@ -111,12 +111,14 @@ describe('map legend',()=>{
     places:{kinds:['BOULDER','SECTOR','AREA','REGION'],containerColors:{SECTOR:'#F4511E'},parking:{checked:true,onChange(){}},approaches:true,footer:<p>app note</p>},
     groups:[{key:'opportunities',title:'Opportunities',body:<i/>}]}));
   const order=['data-legend-section="places"','data-legend-kind="BOULDER"','data-legend-kind="SECTOR"',
-    'data-legend-section="lifecycle"','>Early<',SKETCH_RING_LABEL,SKETCH_OUTLINE_LABEL,'app note',
+    'data-legend-section="lifecycle"','>Early<',SKETCH_RING_LABEL,'app note',
     'data-legend-section="opportunities"','data-legend-section="access"','Approach path · Rockdev','data-legend-section="paths"'];
   const positions=order.map(label=>html.indexOf(label));
   expect(positions.every(index=>index>=0)).toBe(true);
   expect(positions).toEqual([...positions].sort((a,b)=>a-b));
-  expect(html).toContain('data-container-boundary="SECTOR"');expect(html).toContain('data-sketch="ring"');expect(html).toContain('data-sketch="outline"');
+  expect(html).toContain('data-container-boundary="SECTOR"');expect(html).toContain('data-sketch="ring"');
+  // A group's border is a tint, never an outline, so the key shows a tint chip and no dashed "estimated boundary".
+  expect(html).toMatch(/data-container-boundary="SECTOR" data-wash="true"/);expect(html).not.toContain('data-sketch="outline"');expect(html).not.toContain(SKETCH_OUTLINE_LABEL);
   expect(html).toContain('aria-label="Show Parking"');expect(html.match(/aria-label="Show Approach path/g)).toBeNull();
  });
  it('draws the legend parking row with the same pin artwork the map marker uses',()=>{
@@ -129,7 +131,7 @@ describe('map legend',()=>{
   expect(plain).not.toContain('data-sketch=');expect(plain).not.toContain('Development stages');
   const pt=withSections({lifecycle:false,access:false},()=>renderToStaticMarkup(<ExplorerProvider t={key=>key} locale="pt-PT"><MapLegend open onOpenChange={()=>{}} content={explorerLegendContent(content)}/></ExplorerProvider>));
   expect(pt).toContain('Distintivos e anéis dos marcadores');expect(pt).toContain('Estacionamento e acessos');
-  expect(pt).toContain('Posição estimada');expect(pt).toContain('Contorno estimado');expect(pt).toContain('Estacionamento');
+  expect(pt).toContain('Posição estimada');expect(pt).not.toContain('Contorno estimado');expect(pt).toContain('Estacionamento');
  });
  it('builds nothing while closed',()=>{
   expect(renderToStaticMarkup(<MapLegend open={false} onOpenChange={()=>{}} content={content}/>)).not.toContain('Motorway');

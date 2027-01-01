@@ -38,7 +38,7 @@ export function contextualActions(item: ActionSubject, granted: (action: string)
   const curate = granted('rockdev.curate'), create = granted('rockdev.location.create')
   if (containers.includes(kind)) {
     if (curate) add('edit', 'edit', ['Edit', 'Editar'])
-    if (curate) add('boundary', 'edit', ['Draw boundary', 'Desenhar limite'], { draw: 'boundary' })
+    // No boundary to draw: the border of a region, an area or a sector is what its members cover (user, 2027-01-01).
     if (create) add('child', 'add', kind === 'SECTOR' ? ['Add place here', 'Adicionar local aqui'] : ['Add inside', 'Adicionar dentro'])
   } else if (rocks.includes(kind)) {
     if (curate) add('edit', 'edit', ['Edit', 'Editar'])

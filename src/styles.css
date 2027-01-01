@@ -493,6 +493,8 @@
 .map-key-body .legend-container-boundary { order:1; margin-left:0; flex-shrink:0; }
 .legend-parking-pin{display:block;flex-shrink:0;filter:drop-shadow(0 1px 1.5px #0006)}
 .legend-container-boundary[data-dashed]{border-style:dashed}
+/* A group's border on the map is a wash of its colour with a soft edge (group-borders.ts). */
+.legend-container-boundary[data-wash]{border:0;border-radius:5px;background:color-mix(in srgb,currentColor 38%,transparent);box-shadow:0 0 4px color-mix(in srgb,currentColor 55%,transparent)}
 
 /* Short states beside a name: a grade, a background-work count. Never glued to the text before them. */
 .rockexplorer-chip{display:inline-flex;align-items:center;flex:none;min-height:20px;padding:0 8px;border-radius:999px;

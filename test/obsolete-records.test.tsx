@@ -110,14 +110,17 @@ describe('obsolete records: presentation',()=>{
       expect.objectContaining({obsolete:true,preferred:false,connector:true,unverified:true,label:'Unverified'})]);
     expect(accessLineFeatures({...line,obsolete:false}).every(f=>f.properties?.obsolete===undefined)).toBe(true);
   });
-  it('greys an obsolete outline and leaves its children alone',()=>{
+  it('greys an obsolete border and leaves its children alone',()=>{
     const square={type:'Polygon' as const,coordinates:[[[0,0],[1,0],[1,1],[0,1],[0,0]]] as [number,number][][]};
-    const collection=containerFootprintGeoJson([
-      {place:{placeId:'area',parentPlaceId:null,name:'Monte Rodel',kind:'AREA',footprint:square,obsolete:true},active:false,interactive:true},
-      {place:{placeId:'sector',parentPlaceId:'area',name:'Current sector',kind:'SECTOR',footprint:square},active:false,interactive:true}]);
+    const collection=containerFootprintGeoJson([],undefined,[
+      {placeId:'area',name:'Monte Rodel',kind:'AREA',border:square,obsolete:true,active:false,interactive:true},
+      {placeId:'sector',name:'Current sector',kind:'SECTOR',border:square,active:false,interactive:true}]);
     const byId=new Map(collection.features.map(f=>[f.properties!.id,f.properties!]));
     expect(byId.get('area')).toMatchObject({color:obsoletePresentation.color,obsolete:true});
     expect(byId.get('sector')!.obsolete).toBeUndefined();expect(byId.get('sector')!.color).not.toBe(obsoletePresentation.color);
+    // A search area's drawn boundary greys the same way as before.
+    const [drawn]=containerFootprintGeoJson([{place:{placeId:'q',parentPlaceId:null,name:'Search',kind:'SEARCH_AREA',footprint:square,obsolete:true},active:false,interactive:true}]).features;
+    expect(drawn!.properties).toMatchObject({color:obsoletePresentation.color,obsolete:true});
   });
   it('shows obsolete records by default and hides them only when the person chooses to',()=>{
     setShowObsoleteRecords(true);expect(showObsoleteRecords()).toBe(true);

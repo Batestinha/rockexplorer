@@ -5,6 +5,7 @@ import {sectorAccess} from '../src/map/access-visibility.js';
 import {accessSelection,containerSelection,containerExploreMaximumZoom,placeSelection} from '../src/map/selection-camera.js';
 import {containerFootprintGeoJson} from '../src/map/container-footprints.js';
 import {containerZoomSteps} from '../src/map/container-zoom.js';
+import {groupBorderStyle} from '../src/map/group-borders.js';
 const place=(placeId:string,kind:FootprintPlace['kind'],parentPlaceId:string|null):FootprintPlace=>({placeId,kind,parentPlaceId,name:placeId,labelPoint:{coordinates:[-9,38]},location:{coordinates:[-9,38]},footprint:{type:'Polygon',coordinates:[[[-9.01,37.99],[-8.99,37.99],[-8.99,38.01],[-9.01,37.99]]]}});
 const places=[place('r','REGION',null),place('a','AREA','r'),place('s','SECTOR','a'),place('b','BOULDER','s'),place('s2','SECTOR','a'),place('search','SEARCH_AREA',null)],ids=new Set(places.map(p=>p.placeId));
 describe('zoom-driven container overlays',()=>{
@@ -28,8 +29,17 @@ describe('zoom-driven container overlays',()=>{
   const colors={REGION:'#7C3AED',AREA:'#06B6D4',SECTOR:'#E11D48'};
   for(const zoom of [6,13,15,18,6]){
    const context=hierarchyContext([selected],'selected',new Set(['selected']),zoom);
-   const polygon=containerFootprintGeoJson(context.footprints,colors).features[0]!;
-   expect(polygon.properties).toMatchObject({active:true,interactive:false,color:kind==='SEARCH_AREA'?'#FACC15':colors[kind],opacity:.12,width:3});
+   // A search area draws its own boundary. A sector, an area or a region never draws a stored outline: its border is a
+   // wash over what its members cover (group-borders.ts; user, 2027-01-01).
+   const drawn=containerFootprintGeoJson(context.footprints,colors).features;
+   if(kind==='SEARCH_AREA')expect(drawn[0]!.properties).toMatchObject({active:true,interactive:false,color:'#FACC15',opacity:.12,width:3});
+   else{
+    expect(drawn).toEqual([]);
+    const border=selected.footprint as GeoJSON.MultiPolygon;
+    const [wash]=containerFootprintGeoJson([],colors,[{placeId:'selected',name:'selected',kind,border,active:context.footprints[0]!.active,interactive:false}]).features;
+    expect(wash!.properties).toMatchObject({active:true,interactive:false,wash:true,color:colors[kind],tint:groupBorderStyle(kind,true).opacity});
+    expect(wash!.properties!.width).toBeUndefined();
+   }
   }
  });
  it('fades sibling sectors only when a sector is explicitly opened, and keeps them clickable',()=>{
@@ -40,8 +50,12 @@ describe('zoom-driven container overlays',()=>{
   const insideOpened=hierarchyContext(places,'b',ids,17);expect(of(insideOpened,'s2')?.faded).toBe(true);
   const zoomed=hierarchyContext(places,undefined,ids,17);expect(zoomed.footprints.some(f=>f.faded)).toBe(false);
   const area=hierarchyContext(places,'a',ids,15);expect(area.footprints.some(f=>f.faded)).toBe(false);
-  const properties=Object.fromEntries(containerFootprintGeoJson(opened.footprints).features.map(f=>[f.properties!.placeId,f.properties!]));
-  expect(properties.s2).toMatchObject({lineOpacity:.3,width:1});expect(properties.s).toMatchObject({lineOpacity:1,width:3});
+  // The opened sector's wash is the stronger one; its siblings' fade to well under their resting tint.
+  const square:GeoJSON.Polygon={type:'Polygon',coordinates:[[[-9,38],[-8.99,38],[-8.99,38.01],[-9,38]]]};
+  const borders=opened.footprints.filter(f=>f.place.kind==='SECTOR').map(f=>({placeId:f.place.placeId,name:f.place.name,kind:'SECTOR' as const,border:square,active:f.active,interactive:f.interactive,faded:f.faded}));
+  const properties=Object.fromEntries(containerFootprintGeoJson([],undefined,borders).features.map(f=>[f.properties!.placeId,f.properties!]));
+  expect(properties.s2).toMatchObject({tint:.04,interactive:true});expect(properties.s).toMatchObject({tint:.18});
+  expect(properties.s2!.tint).toBeLessThan(groupBorderStyle('SECTOR',false).opacity);
  });
  it('opens and closes boundaries and owned access with the existing marker thresholds',()=>{
   for(const [zoom,footprints,sectors,markers] of [

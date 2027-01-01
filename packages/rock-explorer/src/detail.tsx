@@ -275,8 +275,8 @@ export function Detail({ ctx, item, showMap, guide, restoreScroll }: {
     {['BOULDER','CLIFF','AREA','SECTOR','REGION'].includes(kind) && !item.geometry && !item.extent &&
       <Alert tone="info" title={t('Position unknown','Posição desconhecida')}
         detail={browseFrame(item)
-          ? t('The map frames this group for browsing. No position or boundary is recorded for the group itself.',
-              'O mapa enquadra o conjunto para consulta. O conjunto não tem posição nem limite registado.')
+          ? t('The map frames this group by what it holds. No position is recorded for the group itself.',
+              'O mapa enquadra o conjunto pelo que ele contém. O conjunto não tem posição própria registada.')
           : t('A dotted pin is for browsing only. Do not use it for directions.','O marcador pontilhado serve apenas para consulta. Não o use para navegação.')} />}
     {!history && isClimb(kind) && item.view?.ancestors.at(-1)?.kind==='SECTOR' && !details.climb?.rockId &&
       <Alert tone="info" title={t('Exact rock pending','Rocha por identificar')} />}
