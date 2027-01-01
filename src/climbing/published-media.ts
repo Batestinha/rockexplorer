@@ -165,6 +165,12 @@ const panelDecision=z.object({
 });
 const ownerTrace=z.object({
   contract:z.literal('rockexplorer.trace.v2'),version:z.string().uuid(),parent:z.string(),
+  coverage:z.object({
+    contract:z.literal('rockexplorer.coverage.v1'),
+    claims:z.array(z.object({id:z.string(),parent:z.string(),revision:pixel,label:z.string(),
+      members:z.array(z.string()).min(1).max(256)})).min(1).max(256),
+    missing:z.array(z.string()).max(256)
+  }).optional(),
   equivalents:z.array(z.union([
     z.object({photo:z.string(),asset:z.string(),origin:z.string()}),
     z.object({photo:z.string(),asset:z.string(),background:z.string(),render:z.string(),revision:z.string()})
@@ -177,7 +183,7 @@ const ownerTrace=z.object({
 });
 export function ownerTraces(item:ClimbingRecord,media:ClimbingRecord['media'],records:ReadonlyMap<string,ClimbingRecord>,decisions:unknown[]=[]){
   const holder=item.climb?item.parentId:item.id;
-  return decisions.flatMap(raw=>{
+  const valid=decisions.flatMap(raw=>{
     const verdict=ownerTrace.safeParse(raw);
     if(!verdict.success)return [];
     const t=verdict.data,ids=t.lines.map(l=>l.climbId);
@@ -192,6 +198,20 @@ export function ownerTraces(item:ClimbingRecord,media:ClimbingRecord['media'],re
       m.assetId===t.backgroundId&&m.versionId===t.version;
     if(!media.some(source)||!media.some(frame))return [];
     for(const id of parents)if(id!==holder&&!records.get(id)?.media.some(frame))return [];
+    if(t.coverage){
+      // Check the entire original binding even for a subset. Expose only
+      // published members in presentation. The source record stays intact.
+      const {claims,missing}=t.coverage;
+      const all=new Set(claims.map(c=>c.id));
+      if(all.size!==claims.length||ids.some(id=>!all.has(id))||
+        JSON.stringify(missing)!==JSON.stringify(claims.filter(c=>!ids.includes(c.id)).map(c=>c.id)))return [];
+      for(const claim of claims){
+        const r=records.get(claim.id),line=t.lines.find(l=>l.climbId===claim.id);
+        if(!r?.climb||r.parentId!==claim.parent||r.stage==='ARCHIVED'||r.revision!==claim.revision||
+          r.printedLabel!==claim.label||!r.media.some(m=>source(m)&&matches(m,claim.members))||
+          (line&&(line.parent!==claim.parent||JSON.stringify(line.members)!==JSON.stringify(claim.members))))return [];
+      }
+    }
     for(const l of t.lines){
       const r=records.get(l.climbId);
       if(!r||!r.climb||r.parentId!==(l.parent??t.parent)||r.stage==='ARCHIVED'||r.revision!==l.revision||r.printedLabel!==l.label||
@@ -209,7 +229,20 @@ export function ownerTraces(item:ClimbingRecord,media:ClimbingRecord['media'],re
       !m.documentaryPhoto&&m.sha256===pair.photo&&m.assetId===pair.asset&&m.status==='READY'&&m.imageView?.role==='ORIGINAL')&&
       media.some(m=>m.provider==='CATALOG'&&m.sha256===pair.background&&m.preparation?.originalSha256===pair.photo&&
         m.preparation.outputSha256===pair.background))
-    return [{...t,equivalents,memberIds:media.find(source)!.problemIds}];
+    const {coverage,...trace}=t;
+    return [{...trace,equivalents,memberIds:coverage?ids:media.find(source)!.problemIds,
+      ...(coverage?{incremental:true}:{})}];
+  });
+  // The writer only extends a reviewed subset. Keep an older version as
+  // fallback if its successor is stale or no longer available.
+  return valid.filter(t=>!t.incremental||!valid.some(other=>other.original===t.original&&
+    other.lines.length>t.lines.length&&t.lines.every(l=>other.lines.some(o=>o.climbId===l.climbId))));
+}
+
+export function tracePresentation(media:ClimbingRecord['media'],traces:ReturnType<typeof ownerTraces>){
+  return media.map(m=>{
+    const trace=traces.find(t=>t.incremental&&t.original===m.sha256&&t.origin===m.id&&t.asset===m.assetId);
+    return trace?{...m,problemIds:trace.memberIds}:m;
   });
 }
 

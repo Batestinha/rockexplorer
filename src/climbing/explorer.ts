@@ -13,7 +13,7 @@ import {z} from 'zod';
 import {facilitySearchText,FacilityClimbingFilterSchema,FacilityBoardSchema,FacilityDetailsSchema,matchesFacilityFilters} from './facility.js';
 import {isVeryRough,spatialCertainty} from './very-rough.js';
 import {climbingRecordName,ClimbingRecordSchema,MediaReferenceSchema,RecordIdSchema,PointSchema,LineSchema,FootprintSchema,DevelopmentStageSchema,type ClimbingRecord} from './model.js';
-import {guideLayers,ownerTraces,mediaForRecord,publicationIndex,publishedMedia,remainingClimbProcessing} from './published-media.js';
+import {guideLayers,ownerTraces,tracePresentation,mediaForRecord,publicationIndex,publishedMedia,remainingClimbProcessing} from './published-media.js';
 import {EXPLORER_RECORD_LIMIT,RecordViewV2Schema,type RecordViewV2} from './record-view.js';
 import {recordUnlocated} from './unlocated.js';
 import {walkingState,walkView} from './walk-state.js';
@@ -612,7 +612,7 @@ export class ClimbingExplorerIndex{
         const {documentaryPhoto:_,...recordPhoto}=m;return recordPhoto;
       }),...(r.climb?{climb:{...r.climb,processing:remainingClimbProcessing(r,resolvedMedia,traces.length>0)}}:{})},
       credits:sourceCredits({source,provenance:{owner:'ROCKEXPLORER',sources:sourceReferences??r.sources,createdByHuman,humanEdited}}),
-      media:resolvedMedia.map(m=>({...m,...(m.presentation?{presentation:currentPresentation(m.presentation)}:{})})),
+      media:tracePresentation(resolvedMedia,traces).map(m=>({...m,...(m.presentation?{presentation:currentPresentation(m.presentation)}:{})})),
       ancestors:path.filter(p=>p.id!==r.id).map(p=>({...p,kind:this.records.get(p.id)!.kind})),counts:this.counts.get(r.id)??{climbs:0,problems:0,routes:0,pitches:0},
       ...(viewLocation?{located:this.located(r.id)}:{}),
       children:[...new Set([...direct,...r.route?.pitchIds??[]])].flatMap(id=>{const child=this.records.get(id);

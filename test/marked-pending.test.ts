@@ -317,3 +317,24 @@ it('binds an owner trace to its visible source, exact members, revisions and cle
   source.problemIds.push('another');
   expect(check()).toHaveLength(0);
 });
+
+it('projects only reviewed routes without losing the source or showing a partial on a missing climb',async()=>{
+  const {ownerTraces,tracePresentation}=await import('../src/climbing/published-media.js');
+  const original='a'.repeat(64),clean='b'.repeat(64),version=randomUUID(),origin='guide-photo:'+original;
+  const source={kind:'PHOTO',status:'READY',provider:'CATALOG',id:origin,sha256:original,assetId:'asset',problemIds:['p','q']};
+  const frame={...source,id:'guide-frame:'+clean,sha256:clean,assetId:'background',versionId:version,problemIds:['p']};
+  const media=[source,frame] as any;
+  const claims=['p','q'].map(id=>({id,parent:'rock',revision:4,label:id,members:['p','q']}));
+  const records=new Map(claims.map(c=>[c.id,{climb:{},id:c.id,parentId:'rock',revision:4,media:[source],printedLabel:c.id} as any]));
+  const line={climbId:'p',label:'p',parent:'rock',members:['p','q'],revision:4,points:[{x:.1,y:.3},{x:.2,y:.1}],placement:{x:.5,y:.6,point:1}};
+  const proof={contract:'rockexplorer.trace.v2',original,clean,version,origin,asset:'asset',backgroundId:'background',
+    parent:'rock',lines:[line],size:[1024,768],coverage:{contract:'rockexplorer.coverage.v1',claims,missing:['q']}};
+  const check=(id:string)=>ownerTraces(records.get(id),media,records,[proof]);
+  expect(check('p')).toHaveLength(1);
+  expect(tracePresentation(media,check('p'))[0]!.problemIds).toEqual(['p']);
+  expect(check('q')).toHaveLength(0);
+  expect(tracePresentation(media,check('q'))[0]!.problemIds).toEqual(['p','q']);
+  expect(source.problemIds).toEqual(['p','q']);
+  records.get('q').revision++;
+  expect(check('p')).toHaveLength(0);
+});
