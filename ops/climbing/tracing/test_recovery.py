@@ -114,3 +114,21 @@ class Recovery(unittest.TestCase):
         r.schedule(self.db,self.state,self.state/'empty')
         self.assertTrue((root/('published-'+proof['version'])/'verified.json').exists())
         self.assertFalse((root/'approved.json').exists())
+
+    def test_existing_partial_is_rendered_without_inventing_a_route(self):
+        self.row['members']=['p','q']
+        self.page['rows'].append(dict(self.row,id='q',label='9'))
+        self.page['ids'].append('q')
+        k=self.start()
+        self.answer['lines'][0]['climbId']='p'
+        self.answer.update(decision='partial',next='second face')
+        w.tick(self.db)
+        r.schedule(self.db,self.state,self.state/'empty')
+        self.answer=dict(decision='defer',reason='need guide key')
+        with patch.object(w,'invoke',wraps=self.invoke) as calls:
+            w.tick(self.db)
+        call=calls.call_args_list[-1].kwargs
+        self.assertEqual(len(call['images']),4)
+        self.assertIn('"missing": ["q"]',call['prompt'])
+        self.assertNotIn('apply',self.actions)
+        self.assertFalse((self.state/k/'approved.json').exists())

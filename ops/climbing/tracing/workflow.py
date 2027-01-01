@@ -612,6 +612,13 @@ def review(db,job,source,root):
         memo.update(pairedTools=True,recoveryTools=True)
     n=memo.get('round',0)
     plan=memo.get('plan') or deferred_plan(root,memo)
+    # A model's private subset already contains its exact lines and masks.
+    # Preview them on the immutable original. Never treat a draft as approval.
+    saved=root/f'partial-{n}.json'
+    if brief and job['stage']=='reinspect' and saved.is_file():
+        subset=json.loads(saved.read_bytes())
+        if subset.get('source')==key:
+            plan=dict(subset['answer'],decision='draw',missing=subset['unresolved'])
     issue=memo.get('issue')
     supervisor=casebook.oversight(root,memo,job) or job['stage'] in ('deferred','reinspect')
     paired=job['stage']=='reinspect' and not memo.get('pairedTools')
@@ -660,7 +667,7 @@ def review(db,job,source,root):
     if brief:
         context['assignment']=brief
         previous=casebook.decision(root,n).get('answer',{})
-        if previous.get('decision')=='partial':
+        if previous.get('decision')=='partial' and not plan:
             context['supportedDraft']=previous
     if paired:
         context['newEvidence']='Matched original and clean native crops are now available. If still insufficient, defer with specifics.'
@@ -791,6 +798,7 @@ def review(db,job,source,root):
         entry['proposal']=plan
         write(root/f'decision-{roundno}.json',entry)
         attempt.unlink()
+        write(state,save)
         write(root/'approved.json',ticket)
         advance(db,key,'approved',reason)
         return
