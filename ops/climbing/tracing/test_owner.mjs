@@ -1,6 +1,7 @@
 // Run after building the core and climbing API. Requires PostgreSQL and PostGIS.
 // Never use the host's configured database, secrets or listening ports.
 import assert from 'node:assert/strict'
+import {photos,pairedOriginal} from '../../../packages/rock-explorer/src/album.ts'
 import {randomUUID} from 'node:crypto'
 import {execFileSync,spawnSync} from 'node:child_process'
 import {mkdtempSync,readFileSync,readdirSync,rmSync} from 'node:fs'
@@ -212,6 +213,19 @@ try{
   assert.ok(first.find(i=>i.id==='one').details.ownerTraces[0].incremental)
   assert.ok(!first.find(i=>i.id==='two').details.ownerTraces)
   assert.deepEqual(first.find(i=>i.id==='one').view.record.media[0].problemIds,ids)
+  for(const item of first){
+    const slides=photos(item)
+    assert.equal(slides.length,1)
+    if(item.id==='two'){
+      assert.equal(slides[0].kind,'PHOTO')
+      assert.equal(slides[0].sha256,source.photo)
+    }else{
+      assert.equal(slides[0].kind,'TOPO')
+      assert.equal(pairedOriginal(slides[0]).sha256,source.photo)
+      assert.deepEqual(slides[0].layer.map(l=>l.climbId),['one'])
+      assert.deepEqual(photos(item,new Set([trace.clean])).map(m=>m.sha256),[source.photo])
+    }
+  }
   const bad=structuredClone(shared)
   bad.edition.trace.version=randomUUID()
   bad.edition.trace.lines[0].climbId='two'
@@ -221,6 +235,7 @@ try{
   trace.lines.push({...trace.lines[0],climbId:'two',label:'13'})
   const next=issue()
   assert.equal(next.find(i=>i.id==='two').details.ownerTraces[0].lines.length,2)
+  for(const page of next)assert.deepEqual(photos(page).map(m=>m.layer?.length),[2])
   console.log('Passed incremental rehearsal, fallback, readback and extension')
   await pool.query(`UPDATE climbing.records SET state=jsonb_set(state,'{record,stage}','"ARCHIVED"') WHERE id='area'`)
   run('verify',a,/AssertionError/)

@@ -112,6 +112,9 @@ class Recovery(unittest.TestCase):
         root=self.state/k
         proof=json.loads((root/'verified.json').read_bytes())
         r.schedule(self.db,self.state,self.state/'empty')
+        self.assertTrue((root/'approved.json').exists())
+        w.write(self.state/'new-evidence',{k:dict(citation='guide page 12',finding='another face')})
+        r.schedule(self.db,self.state,self.state/'new-evidence')
         self.assertTrue((root/('published-'+proof['version'])/'verified.json').exists())
         self.assertFalse((root/'approved.json').exists())
 

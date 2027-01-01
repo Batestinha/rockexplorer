@@ -14,6 +14,7 @@ def setup(db):
       CREATE TABLE IF NOT EXISTS recovery_clock(id integer primary key,started integer,slot integer default 0);
       CREATE TABLE IF NOT EXISTS assignment(key text primary key,tools text,evidence text,brief text);
       CREATE TABLE IF NOT EXISTS coverage(key text,climb text,version text,at integer,primary key(key,climb));
+      CREATE TABLE IF NOT EXISTS returned_evidence(key text,digest text,primary key(key,digest));
       CREATE TABLE IF NOT EXISTS assessment(at integer primary key,report text);
     """)
 
@@ -111,7 +112,12 @@ def schedule(db,state,inbox,active=()):
             if reply:
                 reply={k:reply[k] for k in ('citation','finding')}
             signature=hashlib.sha256(json.dumps(reply,sort_keys=True).encode()).hexdigest() if reply else None
+            if signature and db.execute('select 1 from returned_evidence where key=? and digest=?',(key,signature)).fetchone():
+                signature=None
+                reply=None
             capability='coverage-1' if stage=='partial' else TOOLS
+            if proof.exists() and not signature:
+                continue
             if (tools==capability or tools=='coverage-1') and (not signature or signature==evidence):
                 continue
             if proof.exists():
@@ -130,6 +136,8 @@ def schedule(db,state,inbox,active=()):
                         saved.hardlink_to(original)
                 for field in files:
                     (root/(field+'.json')).unlink(missing_ok=True)
+            if signature:
+                db.execute('insert or ignore into returned_evidence values(?,?)',(key,signature))
             brief=dict(previous=stage,request=reason,tools=capability,reply=reply)
             db.execute('insert or replace into assignment values(?,?,?,?)',
                        (key,capability,signature or evidence,json.dumps(brief)))
