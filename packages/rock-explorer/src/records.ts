@@ -123,6 +123,7 @@ type Facts = {
   preferred?: boolean
   sectorName?: string
   parkingName?: string
+  parkingStartBlocked?: boolean
   matches?: number
   childFacts?: Record<string, ChildFacts>
   accessPlaces?: Array<{ id: string; kind: string; name: string }>

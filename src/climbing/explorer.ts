@@ -384,9 +384,9 @@ export class ClimbingExplorerIndex{
     }
     return facts;
   }
-  private walkEnds(r:ClimbingRecord){
+  private walkEnds(r:ClimbingRecord,navigation:boolean){
     const name=(id:string|null)=>{const place=id?this.records.get(this.resolve(id)??''):undefined;return place&&pathLabel(place).name;};
-    const sectorName=name(r.sectorId),parkingName=name(r.parkingId);
+    const sectorName=name(r.sectorId),parkingName=navigation&&name(r.parkingId);
     return {...(sectorName?{sectorName}:{}),...(parkingName?{parkingName}:{})};
   }
   /** A walk leads to its own sector; a parking to those it serves; a wider place names only the sectors inside it. */
@@ -590,7 +590,8 @@ export class ClimbingExplorerIndex{
       ...(r.kind==='PARKING'?{places:r.sectorIds,...(r.parkingEstimate?{estimated:true}:{})}:{}),
       ...(r.kind==='APPROACH'?{sectors:[r.sectorId],parkingId:r.parkingId,segmentIds:r.segmentIds,
         // Most guides leave a walk unnamed: every list can then say where it leads.
-        ...this.walkEnds(r),
+        ...this.walkEnds(r,journey?.navigation===true),
+        ...(r.parkingId&&journey?.blocked?{parkingStartBlocked:true}:{}),
         // Its technical passages (2.8.0), for the map's passage markers in every application.
         ...(r.approachPassages?.length?{passages:r.approachPassages}:{}),
         ...(r.sourceAccess?{sourceAccess:r.sourceAccess}:{}),...(classification?{classification}:{}),preferred:journey?.navigation===true&&shownPreferred(r),tier:journey?.navigation?r.approachPreference?.tier??null:null,
@@ -617,7 +618,8 @@ export class ClimbingExplorerIndex{
         text:[status,journey.blocked?'Directions withheld':!presented?'Disconnected or unavailable path':
           !journey.navigation?'Unverified for navigation':''].filter(Boolean).join(' · ')});
     }
-    if(['PARKING','PATH_SEGMENT'].includes(r.kind)&&r.spatial.evidenceIds.includes('rockingest:walk:v1')){
+    if(['PARKING','PATH_SEGMENT'].includes(r.kind)&&(r.spatial.evidenceIds.includes('rockingest:walk:v1')||
+        r.spatial.evidenceIds.includes('rockingest:parking:v1'))){
       const status=r.spatial.evidenceIds.find(k=>k.startsWith('access:'))?.slice(7)??'UNKNOWN';
       if(status!=='OPEN')accessNotices.push({placeId:r.id,placeKind:r.kind,placeName:r.name,text:'Access · '+status});
     }

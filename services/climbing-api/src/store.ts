@@ -441,7 +441,7 @@ export class ClimbingStore{
     if(cached&&cached.sequence!==sequence&&cached.settled&&Date.now()-cached.builtAt<ClimbingStore.SERVICE_STALENESS_MS&&
       !(await this.pool.query(`SELECT EXISTS(SELECT 1 FROM climbing.changes WHERE sequence>$1::bigint AND sequence<=$2::bigint
         AND (actor NOT LIKE 'service:%' OR actor='service:rockdb-community' OR state ? 'routeHistory'
-          OR state#>'{record,spatial,evidenceIds}' ?| ARRAY['rockingest:cartography:v1','rockingest:walk:v1'])) human`,[cached.sequence,sequence])).rows[0].human)
+          OR state#>'{record,spatial,evidenceIds}' ?| ARRAY['rockingest:cartography:v1','rockingest:walk:v1','rockingest:parking:v1'])) human`,[cached.sequence,sequence])).rows[0].human)
       return cached.value;
     // The background is already reading this audience's newer snapshot: check again with it instead of building another.
     if(cached?.sequence!==sequence&&this.explorerRefresh?.scope===scope){

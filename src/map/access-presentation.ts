@@ -94,10 +94,13 @@ export function readConnectorRanges(value:unknown,vertices:number):[number,numbe
 export function accessLineFeatures(input:ExplorerApproachLine,unverifiedLabel='Unverified',obsoleteLabel='Obsolete',
   endsShortLabel='Ends {metres} m short of the sector',approachLabel='Approach',approachFromLabel='Approach from {parking}'):GeoJSON.Feature[]{
   const journey=input.properties?.journey;
-  const trace=!input.obsolete&&referenceTrace(journey);
+  // An inherited approach may predate journey metadata. A restricted
+  // parking start still makes the recorded line reference-only.
+  const blocked=input.properties?.parkingStartBlocked===true;
+  const trace=!input.obsolete&&(blocked||referenceTrace(journey));
   // Only legacy walks use a sector-border hint. A reviewed line already
   // ends at its recorded endpoint, even for a complete connected journey.
-  const clipped=input.arrival&&!reviewedJourney(journey)?clipLineAtArrival(input.coordinates,input.arrival):undefined;
+  const clipped=input.arrival&&!blocked&&!reviewedJourney(journey)?clipLineAtArrival(input.coordinates,input.arrival):undefined;
   // Ranges are read against the authored vertices, then cut at the arrival vertex.
   const ranges=readConnectorRanges(input.connectorRanges,input.coordinates.length).flatMap(([from,to]):[number,number][]=>
     !clipped?.reached?[[from,to]]:from>=clipped.lastVertex?[]:[[from,Math.min(to,clipped.lastVertex)]]);
@@ -111,7 +114,7 @@ export function accessLineFeatures(input:ExplorerApproachLine,unverifiedLabel='U
   }
   if(cursor<line.coordinates.length-1)pieces.push({coordinates:line.coordinates.slice(cursor),connector:false});
   return pieces.flatMap((piece,index):GeoJSON.Feature[]=>{
-    const obsolete=line.obsolete===true,own=givenApproachName(line.name)??(line.parkingName?approachFromLabel.replace('{parking}',line.parkingName):approachLabel),
+    const obsolete=line.obsolete===true,own=givenApproachName(line.name)??(!blocked&&line.parkingName?approachFromLabel.replace('{parking}',line.parkingName):approachLabel),
       named=line.unverifiedName?`${own} · ${unverifiedLabel}`:own;
     const properties={...line.properties,id:line.id,lineId:line.id,referenceTrace:!!trace,preferred:line.preferred===true&&!obsolete&&!trace,connector:piece.connector,
       ...(piece.unverified?{unverified:true}:{}),...(obsolete?{obsolete:true}:{}),

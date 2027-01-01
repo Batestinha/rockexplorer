@@ -17,11 +17,11 @@ export async function signedCartography(db,store,url,packets){
   writeFileSync('/run/secrets/api-database-url',url.href,{flag:'wx'})
   writeFileSync('/run/secrets/guide-authority.pub',
     Buffer.from(publicKey.export({format:'jwk'}).x,'base64url').toString('base64'),{flag:'wx'})
-  let grant,fixtureManifest
+  let grant,fixtureManifest,parkingGrants
   const server=createServer((req,res)=>{
     const nonce=/^\/verify\/([a-f0-9]{64})$/.exec(req.url)?.[1]
     if(!nonce||!grant){res.writeHead(403);res.end();return}
-    const body=Buffer.from(canonicalValue({nonce,grant,...(grant.manifest===fixtureManifest?{permission:'rockingest.fixture-retirement.v1'}:{})}))
+    const body=Buffer.from(canonicalValue({nonce,grant,...(parkingGrants?{parkingGrants}:{}),...(grant.manifest===fixtureManifest?{permission:'rockingest.fixture-retirement.v1'}:{})}))
     res.setHeader('x-topomare-grant-signature',sign(null,body,privateKey).toString('base64'))
     res.end(body)
   })
@@ -121,6 +121,11 @@ export async function signedCartography(db,store,url,packets){
         writeFileSync('/review/revision.json',canonicalValue(p))
         grant.manifest=digest(p)
       }
+      if(plan.context?.parkingScopes){
+        await assert.rejects(run('rehearse-machine'),/Missing parking grants/)
+        parkingGrants=plan.context.parkingScopes.map(({sectorId,scope,request})=>
+          ({...grant,id:randomUUID(),sector:sectorId,scope,request}))
+      }
       if(fixture){
         await assert.rejects(run('rehearse-machine'))
         fixtureManifest=grant.manifest
@@ -132,6 +137,7 @@ export async function signedCartography(db,store,url,packets){
       assert.deepEqual(await snapshot(),before)
       await run('publish-machine',preview.after,env)
       grant=undefined
+      parkingGrants=undefined
       assert.deepEqual((await run('lookup')).actions,plan.actions)
       const after=await snapshot()
       if(v.independentArea){
@@ -257,7 +263,21 @@ export async function signedCartography(db,store,url,packets){
       if(plan.subject==='placeAccess'){
         const old=before.find(s=>s.record.id===id)
         assert.deepEqual(stored.pendingUpdate,old.pendingUpdate)
-        assert.deepEqual(stored.record.spatial,old.record.spatial)
+        if(plan.context?.parkingScopes){
+          const source=old.contributions[0].fields.spatial
+          assert.deepEqual(stored.record.spatial,{...source,evidenceIds:[
+            ...source.evidenceIds,'rockingest:parking:v1',original,p.edits[0].assessment,'access:'+v.status]})
+          assert.deepEqual(row.access.spatial,stored.record.spatial)
+          assert.deepEqual(row.access.members,v.members)
+          assert.deepEqual(stored.contributions,old.contributions)
+          assert.deepEqual(stored.derivations,old.derivations)
+          assert.deepEqual(after.filter(s=>s.record.id!==id),before.filter(s=>s.record.id!==id))
+          const prior=await db.query('SELECT state FROM climbing.changes WHERE record_id=$1 AND revision=$2',[id,revision])
+          assert.deepEqual(prior.rows[0].state,old)
+          const audit=await db.query('SELECT request FROM climbing.mutations WHERE actor=$1 AND mutation_id=$2',['service:rockingest',request])
+          assert.deepEqual(audit.rows[0].request.grant.parkingGrants.map(g=>g.sector),v.members.slice(1).map(m=>m.id))
+          console.log('PASS signed shared parking, four grants, exact history and rollback')
+        }else assert.deepEqual(stored.record.spatial,old.record.spatial)
         assert.deepEqual(stored.record.sectorIds,old.record.sectorIds)
         assert.equal(row.access.seal,v.seal)
         // Normal service writes can retain a previous audience snapshot for

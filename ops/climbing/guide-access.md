@@ -233,6 +233,26 @@ Use this form when the AREA has an active web contribution and no pending overla
 
 For release, install the matched reader, importer and protocols together. Apply `guide-web-passage-authority.patch` to the staged private authority with the archive verifier and child passage support already present. Install `area_passage.py` as `ops/area_passage.py`. Preserve the site importer changes and other grants, refresh both importer copies and reseal proof. Run `guide-web-passage-check.py` from staged authority QA and the signed owner cartography fixtures before activation.
 
+### Shared parking status and source proof
+
+For one inherited PARKING with a fixed source point and 2–32 active linked sectors in one AREA, use the independent inspection above. Read the parking, every link and the parent with `rock record`. Compare the sole public source and subject, original document digest, delivery, membership and every dependency revision. A source may lack a guide label when the active sealed delivery identifies its original. Use the authorized edition title or file for that original. An inspection marked `origin.sharedOnly` requires this explicit form even for a text change.
+
+Use one `placeAccess` AMEND, one `correct` action on the existing parking ID and revision and one `independentAccess` edit. No staged files. Select one linked sector as plan.sectorId with the packet's fresh request and scope. List every other sector explicitly in plan.context in the same order as the remaining members. Each needs two fresh independent UUIDs. The two-member shape is shown here. Replace every placeholder and revision with reviewed values.
+
+```json
+{"parkingScopes":[{"sectorId":"<second sector UUID>","request":"<new request UUID>","scope":"<new scope UUID>"}]}
+```
+
+Supply this edit.value. The first member is the anchor. Review all links even when changing only a name. The owner preserves their stored order.
+
+```json
+{"seal":"<independentAccess seal>","sectorRevision":1,"subjectId":"<parking source subject UUID>","members":[{"id":"<anchor UUID>","revision":1},{"id":"<second sector UUID>","revision":1}],"name":"<complete name>","description":"<complete description>","status":"<reviewed status>"}
+```
+
+Choose OPEN, UNKNOWN, WITHHELD or CLOSED independently of the point. An open facility does not create an approach. Bind the evidence with assessment, job and comparison, hash the full value into the finding and hash the full plan including context into review. Use the current importer. Preview and check `projection.rows[0].access` including members, sectorIds, spatial, name, description, scope and seal. Original point, precision, uncertainty and evidence stay intact. The status adds a separate resident marker, original digest, assessment and access tag. All prior decisions remain in revision history.
+
+After an authorized publication check `records[].independentAccess` for members, status, sourceId, subjectId, assessment, seal and after digest. Reread the same parking and sector IDs and check each current and refreshed saved journey. UNKNOWN, WITHHELD and CLOSED are reference-only. Old downloads can predate the change. Use receipt and ticket lookup after any interruption. Never repeat an uncertain write. Refresh inspection if any revision or protection changes. Missing active source proof, separate geometry ownership, holds, unresolved history, draft members or a cross-area change require separate investigation. This operation cannot adopt, clone, split, move or relink a parking.
+
 ## Inspect description and information history
 
 Send one `rock preview` packet without assets or edits. Use a fresh inspection UUID for each read. An authorized original opens this read of a public target. It does not establish that the target came from that original.

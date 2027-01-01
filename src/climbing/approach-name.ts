@@ -1,3 +1,5 @@
+import {parkingStartBlocked} from './walk-state.js';
+
 /** What an approach is called on its card, its map line and its panel (e7 for the user, 2026-11-20).
  * A guide often gives an approach no name; Rockingest wrote the placeholder "Approach" on most of them (472 of 545). An
  * approach without a name of its own reads "Approach" in the viewer's language, "Approach from <parking>" when the parking it
@@ -20,9 +22,12 @@ export function approachDisplayName(name:string|null|undefined,parkingName:strin
 /** A record's title in a panel, a breadcrumb or a heading: an approach by the rule above (its start parking from the view's
  * access), anything else by its own name or its kind's "Unnamed …" label, translated. */
 export function recordDisplayName(view:{record:{kind:string;name:string;printedLabel?:string|null|undefined;parkingId?:string|null|undefined};
-  access?:readonly {id:string;name:string}[]|undefined},t:Translate):string{
+  access?:readonly {id:string;name:string;spatial?:{evidenceIds:readonly string[]}|undefined}[]|undefined},t:Translate):string{
   const r=view.record;
-  if(r.kind==='APPROACH')return approachDisplayName(r.name,r.parkingId?view.access?.find(a=>a.id===r.parkingId)?.name:undefined,t);
+  if(r.kind==='APPROACH'){
+    const lot=r.parkingId?view.access?.find(a=>a.id===r.parkingId):undefined;
+    return approachDisplayName(r.name,parkingStartBlocked(lot?.spatial?.evidenceIds??[])?undefined:lot?.name,t);
+  }
   if(r.name)return r.name;
   const label=r.kind==='BOULDER'?'Unnamed boulder':r.kind==='CLIFF'?'Unnamed cliff':'Unnamed climb';
   return r.printedLabel?`${t(label)} · ${r.printedLabel}`:t(label);

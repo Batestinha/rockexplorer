@@ -31,6 +31,19 @@ export function currentAccess(record: AccessRecord) {
   return !record.obsolete && ![record.lifecycle, record.stage].some(stage => stage === 'ARCHIVED' || stage === 'BUSTED')
 }
 
+// A legacy record can have no status at all. Missing or conflicting
+// status on a reviewed arrival cannot establish a usable start.
+export function parkingRestriction(record?: AccessRecord) {
+  if (record?.kind !== 'PARKING') return
+  const tags = record.spatial?.evidenceIds ?? []
+  const statuses = tags.filter(t => t.startsWith('access:'))
+  if (!statuses.length && !tags.includes('rockingest:walk:v1') && !tags.includes('rockingest:parking:v1')) return
+  if (statuses.length === 1 && statuses[0] === 'access:OPEN') return
+  if (statuses.includes('access:CLOSED')) return 'CLOSED'
+  if (statuses.includes('access:WITHHELD')) return 'WITHHELD'
+  return 'UNKNOWN'
+}
+
 export function linkedParking(record: AccessRecord, entries: AccessRecord[]) {
   if (!record.parkingId || !currentAccess(record)) return
   return entries.find(e => e.kind === 'PARKING' && e.id === record.parkingId && currentAccess(e))
@@ -166,7 +179,7 @@ function evidence(record: AccessRecord) {
 export function approachMode(record: AccessRecord, walk?: { legs: Leg[]; coordinates?: Point[] }, parking?: AccessRecord, journey?: Journey): ApproachMode {
   if (fragment(record) || journey?.scope === 'PARTIAL') return 'partial'
   const path = evidence(record), start = parking && evidence(parking)
-  if (path.unknown || start?.unknown || journey?.status === 'UNKNOWN') return 'unknown'
+  if (path.unknown || start?.unknown || parkingRestriction(parking) || journey?.status === 'UNKNOWN') return 'unknown'
   if (!currentAccess(record) || !record.sectorId) return 'unverified'
   if (record.parkingId && (parking?.kind !== 'PARKING' || parking.id !== record.parkingId || !currentAccess(parking))) return 'unverified'
   if (start?.reviewed && !start.verified) return 'unverified'
