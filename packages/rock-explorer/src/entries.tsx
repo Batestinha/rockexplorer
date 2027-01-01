@@ -54,13 +54,28 @@ export function Crumbs({ item, ctx }: { item: Item; ctx: Context }) {
   </nav>
 }
 
+export function RouteFacts({context,entry,t}:{context:Entry['routeContext'];entry:Entry|undefined;t:Translate}){
+  if(!context)return null
+  const {discipline,classifications,noUnconditionalGrade,options}=context
+  return <span className="rx-route-facts">
+    {discipline && <strong>{label(t,discipline)}{entry&&marked(entry,'information','disciplines')&&<Mark t={t}/>}</strong>}
+    {!!classifications.length && <span>{classifications.join(' · ')}{entry&&marked(entry,'information','classifications')&&<Mark t={t}/>}</span>}
+    {noUnconditionalGrade && <strong>{t('No unconditional grade','Sem grau incondicional')}</strong>}
+    {options.map(({condition,system,value},i)=><span key={i}>
+      <b>{condition}</b> · <span className="rx-grade">{system} {value}</span>
+    </span>)}
+    {entry&&marked(entry,'information','gradeApplications')&&<Mark t={t}/>}
+  </span>
+}
+
 export function Row({ entry, ctx, onChoose, active = false, nested, note, pitch, disabled }: {
   entry: Item | Entry; ctx: Context; onChoose: () => void; active?: boolean; nested?: boolean; note?: string | undefined; pitch?:PitchLink | undefined; disabled?: boolean
 }) {
   const { t } = ctx
   const item = 'details' in entry ? entry : null
   const icon = (context: "type" | "row") => <ObjectIcon kind={entry.kind} context={context} mix={item?.details.disciplineMix} lang={ctx.lang} />
-  const difficulty = item ? grade(item) : entry.grade
+  const context=item?.details.routeContext??entry.routeContext
+  const difficulty = context?.noUnconditionalGrade?null:item ? grade(item) : entry.grade
   const path = item ? ancestors(item) : []
   const quality = qualityOf(item?.details)
   const title=pitch && pitch.pitch.name===entry.name ? pitch.pitch : entry
@@ -72,6 +87,7 @@ export function Row({ entry, ctx, onChoose, active = false, nested, note, pitch,
     <span className="rx-entry">
       {nested && item?.hasChildren && path.length > 0 && <small className="rx-trail">{path.map(part=>entryName(part,t)).join(' › ')}</small>}
       <strong>{item?.details.variantBase ? <GuideName item={item} t={t} /> : <Name entry={title} t={t} />}</strong>
+      <RouteFacts context={context} entry={entry} t={t}/>
       <small>{(entry.printedLabel || item) && icon('type')}{label(t,entry.kind)}
         {item?.details.variantBase && <> · {t('Variant of','Variante de')} {item.details.variantBase.name}</>}
         {pitch && <> · <Name entry={pitch.owner} t={t} />{pitch.suffix}</>}

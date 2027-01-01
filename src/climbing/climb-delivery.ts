@@ -142,6 +142,11 @@ export const RockSuiteClimbDeliverySchema=z.object({
       const citedByRecord=(entry:{sourceId?:string|undefined;evidenceIds?:string[]|undefined})=>
         entry.sourceId===delivery.sourceId&&entry.evidenceIds!==undefined&&entry.evidenceIds.length>0&&
         entry.evidenceIds.every(id=>input.evidenceIds.includes(id));
+      const decision=information?.gradeApplications?.[0];
+      if(decision&&(decision.baseline?.system!==parsed.data.grade?.system||decision.baseline?.value!==parsed.data.grade?.value))
+        issue('Grade application does not match the stated source grade');
+      for(const entry of [...information?.disciplines??[],...information?.gradeApplications??[]])
+        if(!citedByRecord(entry))issue('A route decision must cite its own record’s source evidence');
       for(const entry of information?.gradeReadings??[])if(!citedByRecord(entry))
         issue('A printed grade must cite its own record’s source evidence');
       if(kind==='PROBLEM'&&information?.equipment?.some(entry=>!citedByRecord(entry)))

@@ -54,3 +54,11 @@ describe('discipline mix (user, 2026-11-12)',()=>{
     expect(groupImageFactory('rockdev-marker-BOULDER-DEVELOPMENT_STARTED')).toBeUndefined();
   });
 });
+
+it('round trips a separate water share without changing legacy ring keys',()=>{
+  const mix={BOULDERING:0,SPORT:1,TRAD:0,UNKNOWN:1,DWS:2}
+  const steps=mixSteps(mix)
+  expect(steps.DWS).toBeGreaterThan(0)
+  expect(parseMixKey(mixKey(mix))).toEqual(steps)
+  expect(sumMixes(['a','b'],new Map([['a',mix],['b',mix]])).DWS).toBe(4)
+})

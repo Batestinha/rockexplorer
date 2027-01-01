@@ -1,3 +1,4 @@
+import {FRENCH_ROUTE_GRADES,StatedGradeSchema} from './route-grades.js';
 import {z} from 'zod';
 import {ObservationBasisSchema} from './characteristic-details.js';
 
@@ -47,6 +48,23 @@ export const SourceGradeReadingSchema=entry.extend({
   kind:z.enum(['TABLE','PHOTO_CAPTION','SCHEMATIC','HIGHLIGHT']),
   text:z.string().trim().min(1).max(2000),
 }).strict();
+// The decision is atomic. Retain the source baseline snapshot even if a vote
+// later changes the effective grade. An option never normalizes printed prose.
+const decision=entry.extend({sourceId:Id,evidenceIds:z.array(Id).min(1).max(64)});
+export const DisciplineDecisionSchema=decision.extend({kind:z.enum(['DWS','ROPED'])}).strict();
+const ExactGradeSchema=z.object({system:z.literal('French'),value:z.enum(FRENCH_ROUTE_GRADES)}).strict();
+export const GradeApplicationSchema=decision.extend({
+  baseline:StatedGradeSchema.nullable(),
+  unconditional:z.literal('BASELINE').nullable(),
+  options:z.array(z.object({condition:z.string().trim().min(1).max(240),
+    grade:z.union([z.literal('BASELINE'),ExactGradeSchema])}).strict()).max(64),
+}).strict().superRefine((v,ctx)=>{
+  const usesBaseline=v.options.some(o=>o.grade==='BASELINE');
+  if((usesBaseline||v.unconditional)&&!v.baseline)
+    ctx.addIssue({code:'custom',message:'A baseline reference requires a stated baseline'});
+  if(usesBaseline&&v.unconditional)
+    ctx.addIssue({code:'custom',message:'A conditional baseline cannot also be unconditional'});
+});
 export const MAX_SOURCE_GRADE_READINGS=64;
 const entries=<T extends z.ZodType<{id:string}>>(schema:T,bound=64)=>z.array(schema).max(bound)
   .refine(values=>new Set(values.map(v=>v.id)).size===values.length,'Each entry has a unique stable identity');
@@ -55,16 +73,19 @@ const entries=<T extends z.ZodType<{id:string}>>(schema:T,bound=64)=>z.array(sch
 export const RecordInformationSchema=z.object({schemaVersion:z.literal(1),
   accessRules:entries(AccessRuleSchema).optional(),history:entries(HistoryEventSchema).optional(),
   equipment:entries(EquipmentConditionSchema).optional(),descents:entries(DescentInstructionSchema).optional(),
+  disciplines:z.array(DisciplineDecisionSchema).length(1).optional(),
+  gradeApplications:z.array(GradeApplicationSchema).length(1).optional(),
   classifications:entries(SourceClassificationSchema).optional(),
   gradeReadings:entries(SourceGradeReadingSchema,MAX_SOURCE_GRADE_READINGS).optional(),
 }).strict();
 export type RecordInformation=z.infer<typeof RecordInformationSchema>;
 export type RecordInformationField=Exclude<keyof RecordInformation,'schemaVersion'>;
-export const INFORMATION_FIELDS=['accessRules','history','equipment','descents','classifications','gradeReadings'] as const;
+export const INFORMATION_FIELDS=['accessRules','history','equipment','descents','classifications','gradeReadings','disciplines','gradeApplications'] as const;
 export const STRUCTURED_EQUIPMENT_FIELDS=['component','condition','material','belayId'] as const;
 export const INFORMATION_SUBJECTS={
   accessRules:['REGION','AREA','SECTOR','BOULDER','CLIFF','PROBLEM','ROUTE','PITCH','PARKING','APPROACH','PATH_SEGMENT','CLIMBING_FACILITY'],
   history:['PROBLEM','ROUTE','PITCH'],equipment:['PROBLEM','ROUTE','PITCH'],descents:['BOULDER','CLIFF','PROBLEM','ROUTE','PITCH'],
+  disciplines:['ROUTE','PITCH'],gradeApplications:['ROUTE','PITCH'],
   classifications:['PROBLEM','ROUTE','PITCH'],gradeReadings:['PROBLEM','ROUTE','PITCH'],
 } as const;
 export function informationAppliesTo(field:RecordInformationField,kind:string):boolean{

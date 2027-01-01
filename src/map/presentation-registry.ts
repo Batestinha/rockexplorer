@@ -3,7 +3,7 @@ import {hierarchyArt} from './pictograms.js';
 import type {MarkerDetail} from './marker-sizes.js';
 import {rockFace} from './rock-art.js';
 import {paintMix} from './mix-ring.js';
-import { mixTotal, type Discipline } from "./discipline-mix.js";
+import { mixTotal, type DisciplineMix } from "./discipline-mix.js";
 import { MARKER_IMAGE_PIXELS, MARKER_IMAGE_SCALE, OPPORTUNITY_BADGE, candidateArtwork, drawStageBadge, markerGeometry, parkingMarkerImage, placeArtwork, artworkDefinitions, parkingPinPresentation, placeArtworkPresentation, placeMarkerImage, type MarkerRole, type PlaceArtworkKey } from "./place-artwork.js";
 import type {
   CandidateMarkerPresentation,
@@ -142,7 +142,7 @@ export function markerImage(kind: MapMarkerKey, lifecycle: PlaceLifecycle, detai
  * A region, area or sector: its symbol, its lifecycle badge, and around it the ring of what it holds by
  * discipline (user, 2026-11-12: bouldering light blue, sport red, trad purple). With no steps the rim is plain white.
  */
-export function containerMarkerImage(kind: ContainerKind, lifecycle: PlaceLifecycle, steps?: Readonly<Record<Discipline, number>>, detail:MarkerDetail='full'): ImageData {
+export function containerMarkerImage(kind: ContainerKind, lifecycle: PlaceLifecycle, steps?: DisciplineMix, detail:MarkerDetail='full'): ImageData {
   const presentation = lifecyclePresentation[lifecycle] ?? lifecyclePresentation.DEVELOPMENT_STARTED;
   const badge = { color: presentation.color, glyph: presentation.glyph, ink: "#ffffff" };
   const size = MARKER_IMAGE_PIXELS, { cx, cy } = markerGeometry.centre;

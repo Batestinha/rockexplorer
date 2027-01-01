@@ -209,3 +209,40 @@ it('projects the nearest administrative decision to search and saved rows withou
   expect(index.page({kind:'SECTOR'}).items.find(row=>row.id==='sector')!.details.administrative).toEqual(decision);
   expect(index.snapshot({kind:'SECTOR'}).items.find(row=>row.id==='sector')!.details.administrative).toEqual(decision);
 });
+
+it('keeps conditional options together through search, hierarchies, filters and frozen snapshots',()=>{
+  const {records,aliases}=fixture(),route=record('route','ROUTE','sector'),legacy=record('legacy','ROUTE','sector')
+  const basis={id:'a',sourceId:'guide',evidenceIds:['proof'],text:'Published wording'}
+  legacy.grade={system:'French',value:'6b'}
+  legacy.information={schemaVersion:1,classifications:[{...basis,kind:'STYLE',text:'DWS'}]}
+  route.information={schemaVersion:1,gradeReadings:[{...basis,kind:'TABLE'}],
+    classifications:[{...basis,kind:'STYLE',text:'Traverse'}],disciplines:[{...basis,kind:'DWS'}],
+    gradeApplications:[{...basis,baseline:legacy.grade,unconditional:null,options:[
+      {condition:'Low water',grade:'BASELINE'},{condition:'High water',grade:{system:'French',value:'7a'}}]}]}
+  const index=new ClimbingExplorerIndex([...records,route,legacy].map(record=>({record,updatedAt:'2026-11-05T00:00:00.000Z'})),aliases,'11')
+  const ids=(q:object)=>index.page({kind:'ROUTE',...q}).items.map(row=>row.id)
+  expect(ids({discipline:'DWS'})).toEqual(['route'])
+  expect(ids({discipline:'ROPED'})).toEqual(['legacy'])
+  expect(ids({protectionStyle:'UNKNOWN'})).toEqual(['legacy'])
+  expect(ids({q:'High water 7a'})).toEqual(['route'])
+  expect(ids({discipline:'DWS',minimumGrade:'6c',maximumGrade:'6c+'})).toEqual([])
+  for(const grade of ['6b','7a'])expect(ids({discipline:'DWS',minimumGrade:grade,maximumGrade:grade})).toEqual(['route'])
+  expect(index.disciplineMix('region')).toMatchObject({DWS:1,UNKNOWN:1})
+  const frozen=index.snapshot({within:'sector'}).items.find(row=>row.id==='route')!
+  const item=ClimbingExplorerItemSchema.parse(index.item('route'))
+  expect(item.details.gradeValue).toBeNull()
+  expect(item.details.protectionStyle).toBeUndefined()
+  expect(item.view?.record.information).toEqual(route.information)
+  expect(item.details.routeContext).toMatchObject({discipline:'DWS',noUnconditionalGrade:true,classifications:['Traverse'],
+    options:[{condition:'Low water',value:'6b',basis:'BASELINE'},{condition:'High water',value:'7a',basis:'EXACT'}]})
+  expect(index.item('sector')?.details.childFacts).toMatchObject({route:{routeContext:item.details.routeContext}})
+  expect(index.page({q:'Traverse'}).items.find(row=>row.id==='route')?.details.routeContext).toEqual(item.details.routeContext)
+  expect(frozen.details.routeContext).toEqual(item.details.routeContext)
+  expect(frozen.details.information).toEqual(route.information)
+  expect(index.item('legacy')?.details.gradeValue).toEqual('6b')
+  const cliff=record('wall','CLIFF','sector')
+  const wall=(routes:ClimbingRecord[])=>new ClimbingExplorerIndex([...records,cliff,
+    ...routes.map(r=>({...r,parentId:cliff.id}))].map(record=>({record,updatedAt:'2026-11-05T00:00:00.000Z'})),aliases,'12')
+  expect(wall([route]).item('wall')?.details.protectionStyle).toBeUndefined()
+  expect(wall([route,legacy]).item('wall')?.details.protectionStyle).toBe('UNKNOWN')
+})

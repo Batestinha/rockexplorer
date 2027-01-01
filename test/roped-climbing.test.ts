@@ -96,6 +96,17 @@ describe('multi-pitch graph and authorized views',()=>{
   expect(()=>assertClimbingGraph(records.map(r=>r.id==='p1'?{...r,pitch:{schemaVersion:1,startBelayId:'missing',endBelayId:null}}:r))).toThrow(/belay/);
   expect(routeSummary({...route,route:{...route.route,pitchSequenceComplete:false}},id=>pitches.find(p=>p.id===id))).toMatchObject({lengthMetres:null,grade:null});
  });
+ it('never promotes a conditional pitch or replaces an explicit absence with a pitch grade',()=>{
+  const {route,pitches}=fixture();
+  const information=(baseline:ClimbingRecord['grade']):NonNullable<ClimbingRecord['information']>=>({schemaVersion:1,
+   gradeApplications:[{id:'decision',sourceId:'guide',evidenceIds:['entry'],text:'Variants',baseline,unconditional:null,
+    options:baseline?[{condition:'Alternate finish',grade:'BASELINE'}]:[]}]});
+  const lookup=(id:string)=>pitches.find(p=>p.id===id);
+  expect(routeSummary({...route,information:information(null)},lookup)).toMatchObject({grade:null,gradeDerived:false,lengthMetres:50});
+  expect(routeSummary(route,id=>{
+   const p=lookup(id);return p?.id==='p1'?{...p,information:information(p.grade)}:p;
+  })).toMatchObject({grade:null,gradeDerived:false,lengthMetres:50});
+ });
  it('does not leak a hidden pitch or manufacture a complete length or grade',()=>{
   const {records,route}=fixture(),readable=records.filter(r=>r.id!=='p2');
   const projected=projectRopedRecord({...route,route:{...route.route,statedPitchCount:2}},new Set(readable.map(r=>r.id)));

@@ -268,6 +268,8 @@ export function gradeBinding(graph,id,revision,sourceId,original,row){
         const {variantOfId,variantStatus,...structure}=fields.route??{}
         fields.route={schemaVersion:1,pitchIds:[],pitchSequenceComplete:false,statedPitchCount:null,
           belays:[],startDirections:'',startSegmentIds:[],descents:[],...structure}
+        delete rest.gradeApplications
+        delete rest.disciplines
       }
       return digestValue([fields,rest])
     }
@@ -299,7 +301,8 @@ function climbFacts(graph,p,a,item,core,histories){
   assert.equal(r.id,a.recordId)
   assert.equal(r.revision,a.revision,'Stale climb revision')
   assert.equal(r.climb?.sectorId,p.plan.sectorId,'Wrong sector')
-  if(problem||Object.hasOwn(item.value,'grade')||Object.hasOwn(item.value,'gradeReadings'))available(graph.get(p.plan.sectorId))
+  const decisions=['gradeApplications','disciplines'].some(k=>Object.hasOwn(item.value,k))
+  if(decisions||problem||Object.hasOwn(item.value,'grade')||Object.hasOwn(item.value,'gradeReadings'))available(graph.get(p.plan.sectorId))
   const parent=available(graph.get(r.parentId))
   assert(r.climb.ownership==='SECTOR'?parent.id===p.plan.sectorId&&!r.climb.rockId:
     (parent.kind==='CLIFF'||problem&&parent.kind==='BOULDER')&&parent.id===r.climb.rockId&&parent.parentId===p.plan.sectorId,'Wrong physical parent')
@@ -328,20 +331,27 @@ function climbFacts(graph,p,a,item,core,histories){
       'Use one correct action with previousBase and an exact source-bound variant')
   }
   const allowed=problem?['grade','gradeReadings','legacy']:legacy?
-    ['grade','gradeReadings','legacy','printedLabel','witnesses']:['grade','roped','gradeReadings','classifications','sequence']
+    ['grade','gradeReadings','legacy','printedLabel','witnesses','gradeApplications','disciplines']:['grade','roped','gradeReadings','classifications','sequence','gradeApplications','disciplines']
   if(linking){
     assert(!Object.hasOwn(value,'sequence'),'Amend pitch membership separately from a route link')
     allowed.push('variant','previousBase','printedLabel')
   }
   assert(value&&Object.keys(value).every(k=>allowed.includes(k)),'Unsupported climb field')
   if(problem)assert(value.gradeReadings?.length,'Cite at least one problem grade reading')
-  if(Object.hasOwn(value,'grade')||Object.hasOwn(value,'gradeReadings')){
+  if(decisions){
+    assert(claim.fields.sources[0].subjectId===(legacy?value.legacy.subjectId:r.id),'Expected this exact listing source subject')
+    assert(!state.priorEditions?.length&&!r.sourceResolution?.unresolved?.length&&!r.verification?.unverified?.length,
+      'Resolve outstanding provenance or verification before route decisions')
+    assert(!Object.hasOwn(state.corrections,'roped'),'Protected protection facts')
+    assert(!claim.claimIds.includes(assessment)&&assessment!==p.original,'Supply a fresh route assessment')
+  }
+  if(decisions||Object.hasOwn(value,'grade')||Object.hasOwn(value,'gradeReadings')){
     assert(!['grade','information','sources'].some(k=>Object.hasOwn(state.corrections,k)),'Protected grade, information or source')
   }
   const f=claim.fields,patch={}
   if((legacy||linking)&&!problem){
     const label=Object.hasOwn(value,'printedLabel')
-    assert(linking||label||value.gradeReadings?.length,'Supply a printed mark or source observations')
+    assert(linking||label||value.gradeReadings?.length||decisions,'Supply a printed mark, readings or route decisions')
     assert(!Object.hasOwn(value,'grade')||value.gradeReadings?.length,'Baseline changes require readings')
     if(label){
       const mark=value.printedLabel,labels=legacy?histories.get(r.id).labels:[]
@@ -356,7 +366,8 @@ function climbFacts(graph,p,a,item,core,histories){
       patch.printedLabel=mark
     }
     if(value.legacy?.capture){
-      const keys=[...(linking?['variant']:[]),...(label?['printedLabel']:[]),...(value.gradeReadings??[]).map(row=>'reading:'+row.id)]
+      const keys=[...(linking?['variant']:[]),...(label?['printedLabel']:[]),...(value.gradeReadings??[]).map(row=>'reading:'+row.id),
+        ...['gradeApplications','disciplines'].filter(k=>Object.hasOwn(value,k))]
       assert(Array.isArray(value.witnesses)&&value.witnesses.length===keys.length,'One archive locator per decision')
       for(const [i,w] of value.witnesses.entries()){
         assert.deepEqual(w,{key:keys[i],path:w.path,sha256:w.sha256})
@@ -368,7 +379,7 @@ function climbFacts(graph,p,a,item,core,histories){
   }
   if(Object.hasOwn(value,'grade'))patch.grade=value.grade
   if(Object.hasOwn(value,'roped'))patch.roped=value.roped
-  for(const key of ['gradeReadings','classifications'])if(Object.hasOwn(value,key)){
+  for(const key of ['gradeReadings','classifications','gradeApplications','disciplines'])if(Object.hasOwn(value,key)){
     const rows=value[key]
     assert(Array.isArray(rows)&&rows.every(row=>row.sourceId===p.sourceId&&
       row.evidenceIds?.length===1&&row.evidenceIds[0]===assessment),'Bind each observation to the source and assessment')
@@ -418,6 +429,9 @@ function climbFacts(graph,p,a,item,core,histories){
   const fields={...f,...patch}
   if(fields.route?.variantStatus==='PROJECT')assert(fields.grade===null&&fields.information?.gradeReadings?.length,
     'Revise the project decision explicitly before assigning a baseline')
+  if(fields.information?.gradeApplications)
+    assert.deepEqual(fields.information.gradeApplications[0]?.baseline,fields.grade,
+      'Grade application must match the stated grade. Reassess it when changing the baseline')
   assert.notDeepEqual(fields,f,'No changed climb facts')
   const extra=legacy?[item.value.legacy.delivery,assessment]:[assessment]
   if(linking)extra.push(value.variant.faceEvidence)
@@ -432,10 +446,11 @@ function climbFacts(graph,p,a,item,core,histories){
   assert.deepEqual(next.corrections,state.corrections)
   assert.deepEqual(next.ratingAuthority,state.ratingAuthority)
   const expected={...r,revision:r.revision+1,...patch}
-  if(Object.hasOwn(patch,'grade')){
+  if(Object.hasOwn(patch,'grade')||value.gradeApplications){
+    const conditional=fields.information?.gradeApplications?.[0]?.unconditional===null
     const resolved=core.resolveClimbingGrade(fields)
-    assert.deepEqual(next.record.ratings.grade.baseline,resolved.grade)
-    expected.grade=next.record.ratings.grade.value
+    assert.deepEqual(next.record.ratings.grade.baseline,conditional?null:resolved.grade)
+    expected.grade=conditional?null:next.record.ratings.grade.value
     expected.ratings={...r.ratings,grade:next.record.ratings.grade}
     if(resolved.gradeConversion)expected.gradeConversion=resolved.gradeConversion
     else delete expected.gradeConversion

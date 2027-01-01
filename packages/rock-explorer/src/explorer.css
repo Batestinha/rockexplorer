@@ -117,6 +117,8 @@
 .rx-num { border:3px solid }
 .rx-icon img { width:100%; height:100%; object-fit:cover }
 .rx-icon svg { width:20px; height:20px }
+.rx-route-facts { display:grid; gap:.2rem; margin:.25rem 0; overflow-wrap:anywhere; line-height:1.35 }
+.rx-route-facts .rx-grade { white-space:normal }
 .rx-entry { flex:1; min-width:0 }
 .rx-entry strong,.rx-entry small { display:block }
 .rx-entry strong { font-size:var(--ui-text-row-heading) }

@@ -2,7 +2,7 @@ import type {NoticeCitation} from '@topomare/rockexplorer/climbing/notice-citati
 import { segmentLine } from './cartography'
 import { useEffect, useRef, useState } from 'react'
 import type { Context } from '@rock/contract'
-import { isMachinePlace, placeNotKnown, type ChildFacts } from '@topomare/rockexplorer/climbing/explorer-browse'
+import { isMachinePlace, placeNotKnown, type ChildFacts, type RouteContext } from '@topomare/rockexplorer/climbing/explorer-browse'
 
 export type Translate = Context['t']
 export interface WalkJunction {
@@ -24,6 +24,7 @@ export interface Entry {
   kind: string
   name: string
   grade?: string | null
+  routeContext?: RouteContext
   roped?: Facts['roped']
   verification?: Verification
   printedLabel?: string
@@ -104,6 +105,7 @@ type Facts = {
   guideLayers?: Array<{direct?:boolean;selection?:{holderId:string;sheetId:string;basis:string;members:Array<{id:string;pinned:number;head:number}>;ordered?:boolean};imageSha256:string;revisionId:string;photoSha256:string;lines:GuideLine[];frames?:Array<{clean:string;original:string;size:Point;lines:GuideLine[]}>;reviewed?:{box:number[];imageSize:number[];legacy:string;order:string[];placements?:Record<string,GuidePlacement>}[];cropSources?:Record<string,string>}>
   ownerTraces?: Array<{contract:'rockexplorer.trace.v2';version:string;origin:string;original:string;clean:string;size:Point;memberIds?:string[];lines:GuideLine[];equivalents?:Array<{photo:string;asset:string;background:string;render:string;revision:string}|{photo:string;asset:string;origin:string}>}>
   guidePanels?: Array<{imageSha256:string;box:number[];imageSize:number[];links:{id:string;number:number}[];duplicates?:string[]}>
+  routeContext?: RouteContext
   disciplineMix?: unknown
   documentaryPhotos?: Array<{id:string;sha256:string;documentaryPhoto:unknown}>
   originals?: Array<{book:string;page:number;title:string;raster?:string;section?:string;panels?:string[];duplicates?:string[];frames?:Record<string,OriginalFrame>}>
@@ -183,7 +185,7 @@ type Facts = {
     startDirections: string
     descents: Array<{ name: string; steps: Array<{ kind: string; directions: string; lengthMetres?: number }> }>
   }
-  information?: Partial<Record<'accessRules' | 'equipment' | 'history' | 'descents' | 'classifications' | 'gradeReadings', Observation[]>>
+  information?: Partial<Record<'accessRules' | 'equipment' | 'history' | 'descents' | 'classifications' | 'gradeReadings' | 'disciplines' | 'gradeApplications', Observation[]>>
   characteristics?: Array<{ key: string; value: {
     heightMetres?: number; stars?: number; outOf?: number; distanceMetres?: number; printed?: string
     rockTypeIds?: string[]; observations?: Observation[]
@@ -234,7 +236,7 @@ export const kinds = {
 } as const
 const labels: Record<string, readonly [string, string]> = {
   ...kinds, SPORT: ['Sport','Desportiva'], TRAD: ['Trad','Tradicional'], MIXED: ['Mixed','Mista'],
-  UNKNOWN: ['Unknown','Desconhecido'], ROPED: ['Roped','Com corda'], BOULDERING: ['Bouldering','Boulder'],
+  DWS: ['Deep-water solo','Psicobloc'], UNKNOWN: ['Unknown','Desconhecido'], ROPED: ['Roped','Com corda'], BOULDERING: ['Bouldering','Boulder'],
   KILTER: ['Kilter Board','Kilter Board'], TENSION: ['Tension Board','Tension Board'],
   TENSION_2: ['Tension Board 2','Tension Board 2'], MOON: ['MoonBoard','MoonBoard'],
   QUANTUM: ['Quantum Board','Quantum Board'], SPRAY: ['Spray wall','Spray wall'], OTHER: ['Other board','Outro painel'],
@@ -262,6 +264,7 @@ export function label(t: Translate, key: string) {
   return pair ? t(...pair) : key.replaceAll('_', ' ').toLowerCase()
 }
 export function grade(item: Item) {
+  if(item.details.routeContext?.noUnconditionalGrade)return
   const { gradeSystem, gradeValue, grade } = item.details
   const value = gradeValue || grade
   return value && gradeSystem && !['UNSPECIFIED','Font'].includes(gradeSystem) ? gradeSystem + ' ' + value : value

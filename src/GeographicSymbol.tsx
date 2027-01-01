@@ -16,7 +16,7 @@ export function geographicSummary(branch:Contents,filtered:boolean,locale:string
   const metric=(key:Key,count:number):Metric[]=>count?[{key,count,label:t(labels[key])+' '+count.toLocaleString(locale)}]:[]
   // Mixed routes appear in both sport and trad. Only the catalogue can supply a unique total.
   const total=metric(filtered?'matches':'climbs',branch.matches)
-  const disciplines=filtered?[]:DISCIPLINES.flatMap(d=>metric(d,branch.outdoor[d]))
+  const disciplines=filtered?[]:DISCIPLINES.flatMap(d=>metric(d,branch.outdoor[d]??0))
   const places=total.length||disciplines.length?[]:metric('places',branch.places)
   const discovery=[...metric('gyms',branch.gyms),...metric('leads',branch.leads),...metric('searches',branch.searches)]
   const metrics=[...disciplines,...places,...discovery]

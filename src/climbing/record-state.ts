@@ -36,7 +36,17 @@ export const ContributionSchema=z.object({
   unverified:z.array(StoredUnverifiedReadingSchema).min(1).max(100).optional(),
   /** Owner disposition for a validated contribution eligible for marked public review. */
   markedReview:z.object({requestId:z.string().uuid()}).strict().optional(),
-}).strict();
+}).strict().superRefine(({fields,claimIds},ctx)=>{
+  const info=fields.information;
+  for(const entry of [...info?.gradeApplications??[],...info?.disciplines??[]]){
+    if(!['ROUTE','PITCH'].includes(fields.kind)||!fields.sources.some(s=>s.sourceId===entry.sourceId)||
+      !entry.evidenceIds.every(id=>claimIds.includes(id)))
+      ctx.addIssue({code:'custom',message:'Bind route decisions to this route or pitch and its own source evidence'});
+  }
+  const application=info?.gradeApplications?.[0];
+  if(application&&(application.baseline?.system!==fields.grade?.system||application.baseline?.value!==fields.grade?.value))
+    ctx.addIssue({code:'custom',message:'Grade application does not match the stated source grade'});
+});
 export type Contribution=z.infer<typeof ContributionSchema>;
 /** Historical snapshots predate public records. Decode their obsolete access
  * metadata without changing the retained snapshot or any protected media. New
@@ -474,9 +484,12 @@ export function resolveRecordState(state:RecordState):ClimbingRecord{
     const baseline=state.createdByHuman?(state.startingGrade??null):(stated?.grade??null);
     const normalized=resolveClimbingGrade({...fields,grade:baseline});
     const sourceQuality=stated?.characteristics.find(value=>value.key==='QUALITY')?.value??null;
-    const ratings=resolveRatings({kind:fields.kind,createdByHuman:state.createdByHuman,baseline:normalized.grade,
+    // Keep the original in the contribution, grade conversion and application.
+    // Votes retain their own authority but never decide a condition for the reader.
+    const conditional=fields.information?.gradeApplications?.[0]?.unconditional===null;
+    const ratings=resolveRatings({kind:fields.kind,createdByHuman:state.createdByHuman,baseline:conditional?null:normalized.grade,
       sourceQuality,authority:state.ratingAuthority});
-    return verified(state,active,{...normalized,grade:ratings.grade.value,ratings,
+    return verified(state,active,{...normalized,grade:conditional?null:ratings.grade.value,ratings,
       characteristics:[...normalized.characteristics.filter(value=>value.key!=='QUALITY'),
         ...(ratings.quality.value!==null?[{key:'QUALITY',valueSchemaVersion:1,value:{stars:ratings.quality.value,outOf:3}}]:
           ratings.quality.status==='UNSCALED'&&sourceQuality?[{key:'QUALITY',valueSchemaVersion:1,value:sourceQuality}]:[])],
