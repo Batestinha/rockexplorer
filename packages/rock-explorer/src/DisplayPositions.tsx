@@ -7,7 +7,8 @@ import type {Choice} from './exploration'
 import {detailedImageId,groupImageFactory,compactCount,groupArtwork,groupMarkerImage} from '@topomare/rockexplorer/map/group-artwork'
 import {placeMarkerKey} from '@topomare/rockexplorer/map/presentation-registry'
 import {markerDisplaySize,loadPlaceArtwork} from '@topomare/rockexplorer/map/place-artwork'
-import {hierarchyPlaces,type ExplorerItemV1} from '@rock/map'
+import {hierarchyPlaces,borderMembers,type ExplorerItemV1} from '@rock/map'
+import {groupBorderIndex,withGroupExtents} from '@topomare/rockexplorer/map/group-borders'
 import {descendantAnchors,mapHierarchyExpansion,openMapContainerIds} from '@topomare/rockexplorer/map/hierarchy'
 import {mapHierarchyViewport} from '@topomare/rockexplorer/map/selection-camera'
 import {completeBranches,viewportBranches,displayLevel,groupAtAnchors,pinGroups,placeKinds,pinZoom,type PlaceKind,type Place} from './positions'
@@ -111,7 +112,8 @@ export function useDisplayPositions({items,selectedId,choose,ctx,map,active,scop
   useEffect(()=>{
     if(!map||!current?.complete)return
     const positions=current
-    const hierarchy=[...positions.looks.values()]
+    // Open and closed by the same extents as the shared map's markers and camera: what each group holds.
+    const hierarchy=withGroupExtents([...positions.looks.values()],groupBorderIndex(borderMembers(positions.inventory)))
     const expansion=mapHierarchyExpansion(hierarchy,selectedId)
     const markers:Marker[]=[]
     function clear(){while(markers.length)markers.pop()?.remove()}

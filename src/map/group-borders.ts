@@ -254,7 +254,9 @@ export function groupBorderIndex(places:readonly GroupMember[]):GroupBorderIndex
 type Box=[[number,number],[number,number]];
 /** The same places, with every sector, area and region opening and framing by what it holds: the box of its members,
  * padded by the border's margin, joins the owner's opening box. A stored outline of a group is dropped here, because
- * a border is never drawn from one. Rocks, search areas and gyms pass through untouched. */
+ * a border is never drawn from one. Rocks, search areas and gyms pass through untouched.
+ * Markers, the selection camera and the tints must all read the places this returns: the camera stops exactly where
+ * the group opens, so a marker layer that measured the group by another box would leave a chosen group shut. */
 export function withGroupExtents<T extends HierarchyPlace>(places:readonly T[],index:GroupBorderIndex):T[]{
   return places.map(place=>{
     if(!isGroup(place.kind))return place;
@@ -263,7 +265,7 @@ export function withGroupExtents<T extends HierarchyPlace>(places:readonly T[],i
     const dy=GROUP_BORDER_MARGINS[place.kind]/111_320,dx=dy/Math.max(.01,Math.cos((box[1]+box[3])/2*Math.PI/180));
     const own:Box=[[box[0]-dx,box[1]-dy],[box[2]+dx,box[3]+dy]],given=place.openingBounds;
     const openingBounds:Box=given?[[Math.min(given[0][0],own[0][0]),Math.min(given[0][1],own[0][1])],[Math.max(given[1][0],own[1][0]),Math.max(given[1][1],own[1][1])]]:own;
-    return {...place,footprint:null,openingBounds};
+    return {...place,footprint:null,openingBounds,bordered:true};
   });
 }
 

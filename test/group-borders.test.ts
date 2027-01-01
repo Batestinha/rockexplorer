@@ -1,7 +1,9 @@
 import {describe,it,expect} from 'vitest';
 import {hugPlane,groupBorderIndex,withGroupExtents,groupBorderFeatures,groupBorderStyle,shownGroupBorders,GROUP_BORDER_MARGINS,GROUP_BORDER_FADE,type GroupBorder} from '../src/map/group-borders.js';
 import {containerFootprintGeoJson,updateContainerFootprints,hierarchyContext} from '../src/map/container-footprints.js';
-import type {HierarchyPlace} from '../src/map/hierarchy.js';
+import {buildMapNodesV1,mapHierarchyExpansion,type HierarchyPlace} from '../src/map/hierarchy.js';
+import {placeSelection} from '../src/map/selection-camera.js';
+import {containerZoomSteps} from '../src/map/container-zoom.js';
 
 type XY=[number,number];
 const inside=(ring:XY[],[x,y]:XY)=>{let hit=false;for(let i=0,j=ring.length-1;i<ring.length;j=i++){const [xi,yi]=ring[i]!,[xj,yj]=ring[j]!;if((yi>y)!==(yj>y)&&x<(xj-xi)*(y-yi)/(yj-yi)+xi)hit=!hit;}return hit;};
@@ -227,3 +229,49 @@ describe('the wash',()=>{
     expect(covers(shown[1]!.border,at(20,0))).toBe(true);
   });
 });
+
+// Live 2027-01-01 (Sierra de Albarracín, Sesimbra): a click on a region moved the camera to where the region's border
+// fits, while the markers still measured the region by the owner's box round its sectors' parkings. That smaller box
+// opens a quarter step closer in, so the chosen region showed no areas; and a chosen group kept its own pin.
+describe('choosing a group on the map',()=>{
+  const SCREEN={width:819,height:752};
+  const raw:HierarchyPlace[]=[
+    // The owner's opening box of the region is the little box round one sector's parking.
+    {...place('r','REGION',null),labelPoint:{coordinates:at(900,400)},openingBounds:[at(880,380),at(1100,520)]},
+    place('a1','AREA','r'),place('a2','AREA','r'),place('s1','SECTOR','a1'),place('s2','SECTOR','a2'),
+    place('b1','BOULDER','s1',at(0,0)),place('b2','BOULDER','s1',at(60,30)),place('b3','BOULDER','s2',at(2600,900)),place('b4','BOULDER','s2',at(2700,980)),
+    // A region with a pin and nothing placed below it has no border.
+    {...place('bare','REGION',null),labelPoint:{coordinates:at(9000,9000)}},place('bare-a','AREA','bare'),
+  ];
+  const index=groupBorderIndex(raw),places=withGroupExtents(raw,index);
+  const view=(zoom:number)=>({west:-10,south:37,east:-8,north:39,containerScreen:SCREEN,zoom});
+  const landing=(id:string,from:readonly HierarchyPlace[])=>{
+    const node=placeSelection(from.find(p=>p.placeId===id)!)!.node;
+    return containerZoomSteps(node.containerBounds!,SCREEN)!.open;
+  };
+  const pins=(from:readonly HierarchyPlace[],selected:string,zoom:number)=>
+    buildMapNodesV1(from,zoom,view(zoom),mapHierarchyExpansion(from,selected),{selectedId:selected}).flatMap(n=>n.kind==='PLACE'?[n.placeId]:n.children.map(c=>c.placeId)).sort();
+  it('opens the chosen region where its camera stops, and shows its areas in place of its pin',()=>{
+    const zoom=landing('r',places);
+    expect(pins(places,'r',zoom)).toEqual(['a1','a2','bare']);
+    // One step further out it is shut again, so the camera lands exactly on the opening step.
+    expect(pins(places,'r',zoom-.25)).toContain('r');
+  });
+  it('documents the fault: markers measured by the owner box stay shut at the border camera',()=>{
+    const zoom=landing('r',places);
+    expect(landing('r',raw)).toBeGreaterThan(zoom);
+    expect(pins(raw,'r',zoom)).toEqual(['bare','r']);
+  });
+  it('opens an area and a sector the same way, down to the rocks',()=>{
+    expect(pins(places,'a2',landing('a2',places))).toEqual(expect.arrayContaining(['s2']));
+    expect(pins(places,'a2',landing('a2',places))).not.toContain('a2');
+    const inside=pins(places,'s2',landing('s2',places));
+    expect(inside).toEqual(expect.arrayContaining(['b3','b4']));expect(inside).not.toContain('s2');
+  });
+  it('keeps the pin of a chosen group that has no border, beside what it holds',()=>{
+    expect(places.find(p=>p.placeId==='bare')!.bordered).toBeUndefined();
+    expect(places.find(p=>p.placeId==='r')!.bordered).toBe(true);
+    expect(pins(places,'bare',12)).toContain('bare');
+  });
+});
+
