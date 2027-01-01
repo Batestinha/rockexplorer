@@ -54,7 +54,7 @@ describe('zoom-driven container overlays',()=>{
   const square:GeoJSON.Polygon={type:'Polygon',coordinates:[[[-9,38],[-8.99,38],[-8.99,38.01],[-9,38]]]};
   const borders=opened.footprints.filter(f=>f.place.kind==='SECTOR').map(f=>({placeId:f.place.placeId,name:f.place.name,kind:'SECTOR' as const,border:square,active:f.active,interactive:f.interactive,faded:f.faded}));
   const properties=Object.fromEntries(containerFootprintGeoJson([],undefined,borders).features.map(f=>[f.properties!.placeId,f.properties!]));
-  expect(properties.s2).toMatchObject({tint:.04,interactive:true});expect(properties.s).toMatchObject({tint:.18});
+  expect(properties.s2).toMatchObject({tint:.138,interactive:true});expect(properties.s).toMatchObject({tint:.36});
   expect(properties.s2!.tint).toBeLessThan(groupBorderStyle('SECTOR',false).opacity);
  });
  it('opens and closes boundaries and owned access with the existing marker thresholds',()=>{

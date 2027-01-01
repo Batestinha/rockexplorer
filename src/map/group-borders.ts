@@ -276,8 +276,9 @@ export type ShownGroupBorder={placeId:string;name:string;kind:GroupKind;border:G
  * so that a sector inside its area inside its region still reads as ground, not as paint. Only a group somebody chose
  * is a little stronger; the others step back while a sector is open. */
 export function groupBorderStyle(kind:GroupKind,active:boolean,colors:GroupBorderColors=DEFAULT_GROUP_BORDER_COLORS,faded=false){
-  const level=kind==='REGION'?0:kind==='AREA'?1:2,wash=[.05,.07,.10][level]!;
-  const opacity=faded?wash*.4:active?wash+.08:wash;
+  // Strong enough to read on dark aerial imagery: at .05 to .10 the owner could hardly see them (2027-01-01).
+  const level=kind==='REGION'?0:kind==='AREA'?1:2,wash=[.14,.19,.25][level]!;
+  const opacity=faded?wash*.55:active?wash+.11:wash;
   return {color:colors[kind],opacity:Number(opacity.toFixed(3)),order:level*10+(active?2:faded?-1:0)};
 }
 /** What the map's opening rules chose to show (container-footprints.ts `hierarchyContext`), as borders. While

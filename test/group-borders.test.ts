@@ -153,16 +153,16 @@ describe('borders of sectors, areas and regions',()=>{
 describe('the wash',()=>{
   const border:GeoJSON.Polygon={type:'Polygon',coordinates:[[[-9,38],[-8.99,38],[-8.99,38.01],[-9,38]]]};
   it('is fainter at each wider level, a little stronger when chosen, and never a line',()=>{
-    expect(groupBorderStyle('SECTOR',false).opacity).toBe(.1);
-    expect(groupBorderStyle('AREA',false).opacity).toBe(.07);
-    expect(groupBorderStyle('REGION',false).opacity).toBe(.05);
-    expect(groupBorderStyle('SECTOR',true).opacity).toBe(.18);
-    expect(groupBorderStyle('SECTOR',false,undefined,true).opacity).toBe(.04);
+    expect(groupBorderStyle('SECTOR',false).opacity).toBe(.25);
+    expect(groupBorderStyle('AREA',false).opacity).toBe(.19);
+    expect(groupBorderStyle('REGION',false).opacity).toBe(.14);
+    expect(groupBorderStyle('SECTOR',true).opacity).toBe(.36);
+    expect(groupBorderStyle('SECTOR',false,undefined,true).opacity).toBe(.138);
     expect(groupBorderStyle('AREA',false,{REGION:'#111111',AREA:'#222222',SECTOR:'#333333'}).color).toBe('#222222');
     const features=groupBorderFeatures([{placeId:'s',name:'S',kind:'SECTOR',border,active:true,interactive:false},{placeId:'r',name:'R',kind:'REGION',border,active:false,interactive:true}]);
     expect(features.map(f=>f.properties!.placeId)).toEqual(['r','s']);
     expect(features.every(f=>f.properties!.wash===true)).toBe(true);
-    expect(features.map(f=>f.properties!.tint)).toEqual([.05,.18]);
+    expect(features.map(f=>f.properties!.tint)).toEqual([.14,.36]);
     for(const key of ['width','lineOpacity','casing','edge'])expect(Object.keys(features[0]!.properties!)).not.toContain(key);
   });
   it('thins out across the border in steps that add up to the whole tint',()=>{
@@ -176,11 +176,11 @@ describe('the wash',()=>{
     const [shown]=shownGroupBorders([{place:{placeId:'s',name:'S',kind:'SECTOR'},active:true,interactive:true}],index);
     const features=groupBorderFeatures([shown!]);
     expect(features.map(f=>f.id)).toEqual(['s:0','s:1','s:2','s:3']);
-    expect(features.every(f=>f.properties!.id==='s'&&f.properties!.tint===.18)).toBe(true);
+    expect(features.every(f=>f.properties!.id==='s'&&f.properties!.tint===.36)).toBe(true);
     const share=features[0]!.properties!.opacity as number;
-    expect(1-(1-share)**features.length).toBeCloseTo(.18,2);
+    expect(1-(1-share)**features.length).toBeCloseTo(.36,2);
     // A border given without its steps (a printed guide map) is one fill at the whole tint.
-    expect(groupBorderFeatures([{placeId:'p',name:'P',kind:'SECTOR',border,active:false,interactive:false}]).map(f=>f.properties!.opacity)).toEqual([.1]);
+    expect(groupBorderFeatures([{placeId:'p',name:'P',kind:'SECTOR',border,active:false,interactive:false}]).map(f=>f.properties!.opacity)).toEqual([.25]);
   });
   it('is stronger only for a group somebody chose, not for every innermost group while browsing',()=>{
     const index=groupBorderIndex([place('s','SECTOR',null),place('b1','BOULDER','s',at(0,0))]);
