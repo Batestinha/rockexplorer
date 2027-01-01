@@ -82,6 +82,10 @@ export function SectorAccessLegend({parking=true,approaches=true,parkingToggle,a
       <Fragment key={key}>{row(<ParkingPinSymbol size={32}/>,markerRegistry[key].label,parkingToggle)}</Fragment>)}
     {approaches||approachesToggle?<>
       {row(approachLine(),'Approach path · Rockdev',approachesToggle)}
+      {row(<svg width="58" height="20" viewBox="0 0 58 20" aria-hidden="true">
+        <path d="M7 10H51" stroke={TRACE_COLOR} strokeWidth="4" strokeDasharray="12 6"/>
+        {[8,50].map(x=><circle key={x} cx={x} cy="10" r="6" fill="white" stroke={TRACE_COLOR} strokeWidth="3"/>)}
+      </svg>,'Reference only · rings mark missing connections')}
       {row(approachLine(true),'Preferred approach')}
       <span className="legend-row">{pathLine(APPROACH_COLOR,[4/3,8/3])}
         <span>{t('Parking connection')}</span>
@@ -171,6 +175,7 @@ export function MapLegend({content,open,onOpenChange}:{content:ExplorerLegendCon
     <div className="map-key-content">{!open?null:sections.length?sections:<BodyText type="secondary">{t('Nothing on the map needs a key here. Zoom in or turn on layers.')}</BodyText>}</div>
   </ExplorerDisclosure>;
 }
+import {TRACE_COLOR} from './map/walk-display.js';
 import {APPROACH_COLOR,PREFERRED_APPROACH_COLOR} from './map/access-presentation.js';
 import {obsoletePresentation,setShowObsoleteRecords,useShowObsoleteRecords} from './map/obsolete-presentation.js';
 

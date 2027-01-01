@@ -1,4 +1,5 @@
 import {describe,it,expect} from 'vitest';
+import {gapFeatures,referenceTrace} from '../src/map/walk-display.js';
 import {accessConnectorDash,accessLineFeatures,readConnectorRanges} from '../src/map/access-presentation.js';
 describe('diagrammatic parking connections',()=>{
  it('keeps one route identity while rendering the connector and mapped path without editing handles',()=>{
@@ -31,5 +32,42 @@ describe('diagrammatic parking connections',()=>{
    const dash=accessConnectorDash(width,preferred);
    dash.map(value=>value*width).forEach((value,i)=>expect(value).toBeCloseTo((preferred?[5,10]:[4,8])[i]!));
   }
+ });
+});
+
+describe('reviewed walking sections',()=>{
+ const coordinates:[number,number][]=[[1,2],[3,4],[5,6]];
+ const journey={reviewed:true,scope:'PARTIAL',start:'GAP',end:'GAP',status:'WITHHELD',blocked:true,navigation:false};
+ const trace={id:'a',name:'Recorded line',coordinates,properties:{journey},preferred:true};
+ it('keeps the complete recorded geometry and both gaps, independent of clipping hints',()=>{
+   const [feature]=accessLineFeatures({...trace,arrival:coordinates[1]});
+   expect(feature!.geometry).toEqual({type:'LineString',coordinates});
+   expect(feature!.properties).toMatchObject({referenceTrace:true,preferred:false,lineId:'a'});
+   expect(gapFeatures(trace).map(f=>f.geometry.coordinates)).toEqual([[1,2],[5,6]]);
+ });
+ it('uses the owner order on a reversed shared leg and never adds missing connections',()=>{
+   const reversed={...trace,id:'b',coordinates:[...coordinates].reverse(),properties:{journey:{...journey,end:'DESTINATION'}}};
+   expect(gapFeatures(reversed).map(f=>f.geometry.coordinates)).toEqual([[5,6]]);
+   expect(gapFeatures({...trace,properties:{journey:{...journey,start:'TRAILHEAD'}}}).map(f=>f.geometry.coordinates)).toEqual([[5,6]]);
+   expect(gapFeatures(trace)).toHaveLength(2);
+ });
+ it('preserves legacy and navigable walks and separates unknown or closed passage',()=>{
+   const complete={...journey,scope:'COMPLETE',start:'TRAILHEAD',end:'DESTINATION',status:'OPEN',blocked:false,navigation:true};
+   expect(referenceTrace(complete)).toBeUndefined();
+   const connected={...trace,properties:{journey:complete},arrival:coordinates[1]};
+   const [feature]=accessLineFeatures(connected);
+   expect(feature!.geometry).toEqual({type:'LineString',coordinates});
+   expect(feature!.properties).toMatchObject({referenceTrace:false,preferred:true});
+   expect(gapFeatures(connected)).toEqual([]);
+   expect(accessLineFeatures({...connected,properties:{}})[0]!.geometry)
+     .toEqual({type:'LineString',coordinates:coordinates.slice(0,2)});
+   expect(referenceTrace(undefined)).toBeUndefined();
+   for(const status of ['CLOSED','UNKNOWN','WITHHELD'])expect(referenceTrace({...complete,status})).toEqual({start:false,end:false});
+ });
+ it('never draws rings for unknown endpoints, obsolete walks or incomplete geometry',()=>{
+   expect(gapFeatures({...trace,properties:{journey:{...journey,start:'UNKNOWN',end:'UNKNOWN'}}})).toEqual([]);
+   expect(gapFeatures({...trace,obsolete:true})).toEqual([]);
+   expect(gapFeatures({...trace,coordinates:coordinates.slice(0,1)})).toEqual([]);
+   expect(referenceTrace({...journey,navigation:true,blocked:false,status:'OPEN'})).toEqual({start:true,end:true});
  });
 });

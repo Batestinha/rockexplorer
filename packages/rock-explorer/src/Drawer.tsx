@@ -33,7 +33,7 @@ export function Drawer({mobile,resizable,full,setFull,hidden,title,actions,child
         if(!drag||!e.isPrimary)return
         drag.travel=drag.start-e.clientY
         const max=panel.current!.parentElement!.clientHeight
-        setHeight(Math.min(max,Math.max(max/2,drag.size+drag.travel)))
+        setHeight(Math.min(max,Math.max(Math.min(drag.size,max/2),drag.size+drag.travel)))
       }}
       onPointerUp={e=>{
         const drag=origin.current

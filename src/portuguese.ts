@@ -381,6 +381,7 @@ export const portuguese:Record<string,string>={
   "Actions": "Ações",
   "Actions at map coordinates": "Ações nas coordenadas do mapa",
   "All source attributes": "Todos os atributos da fonte",
+  "Reference only · rings mark missing connections": "Apenas para consulta · os círculos assinalam ligações em falta",
   "Approach path · Rockdev": "Caminho de aproximação · Rockdev",
   "Approach paths": "Caminhos de aproximação",
   "Approach paths · Rockdev": "Percursos de aproximação · Rockdev",
