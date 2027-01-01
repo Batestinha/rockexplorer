@@ -299,6 +299,14 @@ export default function ExplorerMap({ ctx, browseArea, onVisibility, query, sele
   const msg = places.failed ? t('Places unavailable','Locais indisponíveis')
     : places.data && places.data.total > items.length ? t('Only the first results are mapped','Só os primeiros resultados estão no mapa')
     : global && places.data && !extent(frameItems) ? t('No mapped results','Sem resultados no mapa') : null
+  const caption = catalog && tile && trace?.details.journey && traceCaption(t, trace.details.journey, trace)
+  // These labels can appear after the initial fit or during a gesture. Keep
+  // them with the trace key instead of moving the camera as markers arrive.
+  const placeKeys = <>
+    {display.key}
+    {display.pending&&!display.failed&&!msg&&<span className="rx-inventory" role="status">{t('Loading places…','A carregar locais…')}</span>}
+    <WaitingPlaces ctx={ctx} map={map??null} active={Boolean(active && catalog && !locations)} />
+  </>
   return <><section className="rx-map rockexplorer-workspace" aria-label={t('Map','Mapa')}>
     {choices.length>0&&<DialogPanel open unmountOnClose title={t('Choose an object','Escolha um objeto')} onDismiss={()=>setChoices([])}>
       <div className="rx-group" data-map-place-chooser={choices.every(hit=>hit.kind==='place')||undefined}>
@@ -311,11 +319,9 @@ export default function ExplorerMap({ ctx, browseArea, onVisibility, query, sele
         </span>
       </button>)}</div>
     </DialogPanel>}
-    {display.key}
-    {display.pending&&!display.failed&&!msg&&<span className="rx-inventory" role="status">{t('Loading places…','A carregar locais…')}</span>}
+    {!caption && placeKeys}
     {display.failed&&!msg&&<Alert className="rx-map-status" tone="info" title={t('Some places could not be loaded','Não foi possível carregar alguns locais')}
       action={<Button flat onClick={display.retry}>{t('Retry','Repetir')}</Button>} />}
-    <WaitingPlaces ctx={ctx} map={map??null} active={Boolean(active && catalog && !locations)} />
     {catalog && tile ? <ExplorerProvider kitControls locale={ctx.lang} t={mapText}>
       <CatalogMap key={scope} trackedLocation={trackedLocation} discoveryLegend={explores(ctx)?discoveryLegendGroups(
           settings.focus==='explore'?undefined:{settings,write:writeExploration}
@@ -381,8 +387,9 @@ export default function ExplorerMap({ ctx, browseArea, onVisibility, query, sele
         }
       }} />}
   </section>
-  {catalog && tile && trace?.details.journey && <div className="rx-walk-key" role="status">
-    {traceCaption(t, trace.details.journey, trace)}
-  </div>}
+  {caption && <>
+    <div className="rx-walk-key" role="status">{caption}</div>
+    <div className="rx-walk-notices">{placeKeys}</div>
+  </>}
   </>
 }
