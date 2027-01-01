@@ -74,7 +74,9 @@ describe('shared climbing explorer',()=>{
       new Map([['old-trail','trail']]),'paths');
     const exact={within:'trail'};
     expect(index.page(exact).items).toEqual([]);
-    expect(index.snapshot({within:'root'}).items.map(row=>row.id)).toEqual(['root']);
+    expect(index.snapshot({}).items.map(row=>row.id)).toEqual(['root']);
+    expect(index.page({within:'root'}).items.map(row=>row.id)).toEqual(['root']);
+    expect(index.snapshot({within:'root'}).items.map(row=>row.id)).toEqual(['peer','root','trail']);
     const saved=index.snapshot(exact);
     expect(saved.items.map(row=>row.id)).toEqual(['root','trail']);
     expect(saved.items[1]?.geometry).toEqual(records[1]?.line);
@@ -87,10 +89,53 @@ describe('shared climbing explorer',()=>{
       expect(index.exportPage({...exact,...filter}).total).toBe(0);
     }
   });
+  it('keeps standalone walking context in the enclosing export without requiring an arrival or inferring a destination',()=>{
+    const region=record('r','REGION'),area=record('a','AREA','r'),sector=record('s','SECTOR','a');
+    const permit={kind:'PERMISSION' as const,id:'permit',text:'Notice',mandatory:true,sourceId:'guide',evidenceIds:['witness']};
+    area.information={schemaVersion:1,accessRules:[permit]};
+    area.sources=[{sourceId:'guide',subjectId:'a',guide:'Book'}];
+    const trail=record('trail','PATH_SEGMENT','a');
+    trail.line={type:'LineString',coordinates:[[0,0],[0.2,0.3],[1,0]]};
+    trail.spatial={...trail.spatial,precision:'APPROXIMATE',horizontalUncertaintyMetres:15,
+      evidenceIds:['rockingest:walk:v1','basis:documented','sector:s','direction:BOTH','access:UNKNOWN']};
+    trail.sources=[{sourceId:'guide',subjectId:'line'}];
+    const records=[region,area,sector,trail,record('nested','PATH_SEGMENT','s'),record('b','AREA','r'),
+      record('outside','PATH_SEGMENT','b'),{...trail,id:'retired',stage:'ARCHIVED' as const}];
+    const index=new ClimbingExplorerIndex(records.map(record=>({record,updatedAt:'2026-11-05T00:00:00.000Z'})),
+      new Map([['old','a']]),'edition');
+    expect(index.page({within:'a'}).items.map(i=>i.id)).toEqual(['a','s']);
+    expect(index.page({within:'a',q:'trail'}).items.map(i=>i.id)).toContain('trail');
+    expect(index.snapshot({within:'s'}).items.map(i=>i.id)).toEqual(['a','nested','r','s']);
+    const rows=index.snapshot({within:'old'}).items;
+    expect(rows.map(i=>i.id)).toEqual(['a','nested','r','s','trail']);
+    expect(index.snapshot({within:'a'}).items).toEqual(rows);
+    expect(index.exportPage({within:'a'}).items).toEqual(rows);
+    expect(index.exportPage({within:'a',offset:4,limit:1})).toMatchObject({total:5,next:null,items:[index.item('trail')]});
+    for(const row of [rows.at(-1),index.snapshot({within:'trail'}).items.at(-1)]){
+      expect(row).toEqual(index.item('trail'));
+      expect(ClimbingExplorerItemSchema.parse(row)).toMatchObject({source:'CLIMBING_INGEST',geometry:trail.line,
+        view:{record:{spatial:trail.spatial,sources:trail.sources,parkingId:null,sectorId:null,segmentIds:[]}},
+        details:{accessNotices:[{placeId:'a',rule:permit},{placeId:'trail',text:'Access · UNKNOWN'}]}});
+      expect(row?.details.arrivalEvidence).toBeUndefined();
+      expect(row?.view?.walks).toBeUndefined();
+    }
+    for(const filter of [{kind:'AREA'},{source:'ROCKDEV'},{q:'missing'},{bounds:'8,9,10,11'},{related:'b'}]){
+      expect(index.snapshot({within:'a',...filter}).items.some(i=>i.id==='trail')).toBe(false);
+    }
+  });
   it('includes offscreen ancestry and serving access in an offline selection',()=>{
     const {index}=fixture(),snapshot=index.snapshot({within:'boulder'});
     expect(snapshot.items.map(i=>i.id)).toEqual(['approach','boulder','parking','problem','region','sector','segment']);
     expect(snapshot.items.some(i=>i.id==='other')).toBe(false);
+  });
+  it('does not pull a connected leg into an unrelated pack just because its parent was exported',()=>{
+    const {records,aliases}=fixture();
+    records.push(record('storage','AREA','region'));
+    records.find(r=>r.id==='segment')!.parentId='storage';
+    const index=new ClimbingExplorerIndex(records.map(record=>({record,updatedAt:'2026-11-05T00:00:00.000Z'})),aliases,'linked');
+    expect(index.snapshot({within:'storage'}).items.map(i=>i.id)).toEqual(['region','storage']);
+    const ids=index.snapshot({within:'sector'}).items.map(i=>i.id);
+    expect(ids).toEqual(['approach','boulder','parking','problem','region','sector','segment','storage']);
   });
   it('exports more than 5000 problems in complete, stable, bounded pages',()=>{
     const {records,aliases}=fixture();

@@ -549,7 +549,10 @@ export class ClimbingStore{
         console.warn(JSON.stringify({event:'climbing-photo-origin-unavailable'}));
         return new Map<string,string>();
       }):new Map<string,string>();
+      // Scoped exports have different page boundaries even at the same change
+      // sequence. A collection must restart if it crosses this deployment.
       const revision=canonicalHash({sequence,originalPhotos:[...originals],visibilities:[...visibilities].sort(),includeArchived,
+        exportScope:'standalone-paths-v1',
         panels:'signed-gallery-v7',projection:'source-attribution-v1',access:'getting-there-v1',browse:'owner-geometry-v2',administrative:'scoped-v1',names:recordViewNameProjection()});
       // The service's immutable AMEND and its matching owner change are the
       // receipt. Never promote provider or client-supplied presentation JSON.
