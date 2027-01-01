@@ -1,0 +1,67 @@
+--- a/ops/project.mjs
++++ b/ops/project.mjs
+@@ -107,2 +107,3 @@
+           locationHint:next.record.climb.locationHint??null}:{}),
++        ...(next.noticeCitations?{noticeCitations:next.noticeCitations}:{}),
+         accessRules:next.record.information?.accessRules??[]}}:{}),
+--- a/authorize.py
++++ b/authorize.py
+@@ -75,2 +75,12 @@
++        if any(e.get('field')=='placeAccess' and 'noticeCitation' in e['value'] for e in p['edits']):
++            check(len(scope['packets'])==1 and p['operation']=='AMEND' and p['plan']['subject']=='placeAccess'
++                  and not read(Path('assets.json')), 'One notice amendment without media')
++            policy=read(root/'library.json')
++            if p['original'] in policy['web']:
++                check(all(e['value'].get('webCapture',{}).get('document')==p['original'] for e in p['edits']),
++                      'Web originals require the separate verified capture operation')
++            else:
++                from ops.notice_source import edition
++                edition(p,policy,permitted)
+         if any(e.get('field')=='independentAccess' for e in p['edits']):
+             check(len(scope['packets'])==len(p['edits'])==1 and p['operation']=='AMEND'
+@@ -89,2 +99,16 @@
+             r=projected[action['recordId']]
++            if edit.get('field')=='placeAccess' and 'noticeCitation' in edit['value']:
++                citation=edit['value']['noticeCitation']
++                key=citation['evidenceSha256']
++                check(len(key)==64 and all(c in '0123456789abcdef' for c in key),'Invalid notice digest')
++                evidence=read(root/('notice-'+key+'.json'))
++                check(evidence['contract']=='rockingest.notice-citation.v1' and evidence['use']=='public-facts-only'
++                      and digest(evidence)==key and evidence['original']==p['original']
++                      and evidence['sourceId']==p['sourceId'] and citation['recordId']==action['recordId']
++                      and all(evidence[k]==v for k,v in citation.items() if k!='evidenceSha256')
++                      and citation in r['access']['noticeCitations']
++                      and any(rule['id']==citation['ruleId'] and digest(rule)==citation['ruleSha256']
++                              and rule['sourceId']==p['sourceId'] and rule['evidenceIds'][1:]==[p['original']]
++                              for rule in r['access']['accessRules']),
++                      'Notice evidence does not match the authorized rule')
+             check(r['valid'] and r['manifest']==digest(p) and r['revision']==action['revision']+1
+@@ -306,2 +330,11 @@
+     chapter=packet['original']
++    if any(e.get('field')=='placeAccess' and 'noticeCitation' in e['value'] for e in packet['edits']):
++        policy=read(root/'library.json')
++        if chapter in policy['web']:
++            check(all('webCapture' in e['value'] for e in packet['edits']),'Expected verified web captures')
++        else:
++            from ops.notice_source import edition,owner
++            edition(packet,policy,(root/'authorized').read_text().splitlines())
++            for a,e in zip(packet['plan']['actions'],packet['edits'],strict=True):
++                owner(packet,a,e,chart[a['recordId']]['state'])
+     if packet['plan']['subject']=='walkingNetwork' and packet['edits'][0]['value'].get('anchor')=='AREA':
+@@ -821,2 +854,9 @@
+                 done[-1]['replacedPage']=old
++        if e.get('field')=='placeAccess' and 'noticeCitation' in e['value']:
++            actual,=[x['state'] for x in read(folder/'after.json') if x['state']['record']['id']==rid]
++            citation=e['value']['noticeCitation']
++            check(digest(actual)==projected[rid]['after'] and citation in actual['noticeCitations']
++                  and actual['noticeCitations']==projected[rid]['access']['noticeCitations'],
++                  'Notice citation readback drift')
++            done[-1]['noticeCitation']=citation
+         if packet['plan']['subject']=='administrative':
+--- a/project.py
++++ b/project.py
+@@ -412,2 +412,4 @@
+     preflight(packet,chart)
++    if any(e.get('field')=='placeAccess' and 'noticeCitation' in e['value'] for e in packet['edits']):
++        history['noticeDocument']=packet['original']
+     if packet['plan']['subject']=='fixtureRetirement':

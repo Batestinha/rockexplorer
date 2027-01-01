@@ -1,3 +1,4 @@
+import {advisoryLinks,matchesNoticeCitation,noticeCatalogue,type NoticeCitation,type ObservationLink} from '@topomare/rockexplorer/climbing/notice-citation'
 import {accessRules as rules,walkingAllowed,accessDecision,stopsNavigation,publicPlace,formationRef} from './pitches'
 import {ObjectIcon} from '@topomare/rockexplorer/ObjectIcon'
 import { useState } from 'react'
@@ -279,12 +280,29 @@ function GuideExcerpt({ctx,item,scope,notice,first}:Scoped & {notice:LegacyNotic
   </details>
 }
 
+// A guide can predate today's notice. Never infer an issuer from its
+// title or the notice text, even when two scopes share identical wording.
+function noticeCredit(t:Translate,c:NoticeCitation|undefined){
+  if(!c)
+    return t('No verified notice source','Sem fonte verificada para o aviso')
+  return <>{t('Notice source','Fonte do aviso')} · {c.authority} · <a href={c.url}
+    target="_blank" rel="noopener noreferrer">{c.reference}</a> · {t('Consulted','Consulta')} <time dateTime={c.observed}>{c.observed}</time></>
+}
+
+function observationLinks(links:ObservationLink[],offset=0){
+  return links.map(({url,observed},i)=><span key={url}>
+    {i>0&&' · '}<a href={url} target="_blank" rel="noopener noreferrer" title={url}>
+      {new URL(url).hostname} {offset+i+1}</a> <time dateTime={observed}>{observed}</time>
+  </span>)
+}
+
 export function Restrictions({ ctx, item, scope }: Scoped) {
   const { t } = ctx
-  type Attribution={name:string;kind:string;guide?:string|undefined;unverified?:boolean|undefined}
+  type Attribution={id:string;citation?:NoticeCitation|undefined;name:string;kind:string;guide?:string|undefined;unverified?:boolean|undefined}
   type Row={rule:Observation;owners:Attribution[];passage?:string}
   const general:Row[]=[], withheld:Row[]=[]
-  function add(rule:Observation,owner:Attribution,id:string){
+  function add(rule:Observation,owner:Attribution){
+    const {id}=owner
     const target=passageTarget(rule,id)
     if(target){
       if(target===id){
@@ -312,9 +330,9 @@ export function Restrictions({ ctx, item, scope }: Scoped) {
   }
   for(const place of scope.places){
     for(const rule of rules(place)){
-      const source=place.view?.record?.sources?.find(s=>s.sourceId===rule.sourceId)
-      add(rule,{name:place.name,kind:place.kind,guide:source?.guide??source?.title,
-        unverified:marked(place,'information','accessRules')},place.id)
+      add(rule,{id:place.id,citation:place.details.noticeCitations?.find(c=>matchesNoticeCitation(c,place.id,rule)),
+        name:place.name,kind:place.kind,guide:noticeCatalogue(rule.sourceId,place.view?.record?.sources),
+        unverified:marked(place,'information','accessRules')})
     }
   }
   const extracted=accessText(item.description).notices
@@ -328,7 +346,8 @@ export function Restrictions({ ctx, item, scope }: Scoped) {
     const place=scope.places.find(p=>p.id===n.placeId)
     if(n.rule){
       // A loaded scope supersedes its snapshot, including removals and changed wording.
-      if(!place)add(n.rule,{name:n.placeName,kind:n.placeKind??'PLACE',guide:n.guide,unverified:n.unverified},n.placeId)
+      if(!place)add(n.rule,{id:n.placeId,citation:n.citation&&matchesNoticeCitation(n.citation,n.placeId,n.rule)?n.citation:undefined,
+        name:n.placeName,kind:n.placeKind??'PLACE',guide:n.guide,unverified:n.unverified})
       return false
     }
     // The exported convenience list has no paragraph indices. Rebuild
@@ -353,13 +372,25 @@ export function Restrictions({ ctx, item, scope }: Scoped) {
       other.push({placeId:selected.id,placeName:selected.name,text,unverified:!!marked(selected,'description')})
   }
   // The guide identifies the catalogue record. It may predate the notice.
-  const catalogue=(name:string)=>t('Catalogue reference','Referência do catálogo')+' · '+name
-  const render=({rule,owners,passage}:Row,i:number)=><p key={'rule'+i} style={{overflowWrap:'anywhere'}}>
+  const catalogue=t('Catalogue reference','Referência do catálogo')
+  const render=({rule,owners,passage}:Row,i:number)=>{
+    const owner=owners.length===1?owners[0]:undefined
+    const facts=owner&&!owner.citation?advisoryLinks(owner.id,rule,owner.guide):undefined
+    return <p key={'rule'+i} style={{overflowWrap:'anywhere'}}>
     <strong>{owners.map((o,j)=><span key={j}>{j>0&&' / '}{label(t,o.kind)} · {o.name}
-      {owners.length>1&&o.guide&&' · '+catalogue(o.guide)}{o.unverified&&<Mark t={t}/>}</span>)} · {passage?
+      {o.unverified&&<Mark t={t}/>}</span>)} · {passage?
         t('Selected guide passages withheld','Excertos do guia suspensos')+' · '+passage:ruleLabel(t,rule)}</strong><br/>
-    {rule.text}{rule.reason && rule.reason!==rule.text && ' · '+rule.reason}
-    {owners.length===1&&owners[0]?.guide&&<><br/><small>{catalogue(owners[0].guide)}</small></>}</p>
+    {rule.text}{!facts&&rule.reason && rule.reason!==rule.text && ' · '+rule.reason}
+    {facts?<><span style={{display:'block',fontSize:'0.875em'}}>
+      {t('Notice sources','Fontes do aviso')} · {observationLinks(facts.links)}
+    </span><small style={{display:'block'}}>{catalogue} · Rockingest ({facts.total})
+      {!!facts.additional.length&&<> · {t('Additional sources','Outras fontes')} · {observationLinks(facts.additional,facts.links.length)}</>}
+    </small></>:owners.map((o,j)=><span key={j} style={{display:'block'}}>
+      {owners.length>1&&<>{label(t,o.kind)} · {o.name} · </>}
+      <span style={{fontSize:'0.875em'}}>{noticeCredit(t,o.citation)}</span>
+      {o.guide&&<small style={{display:'block'}}>{catalogue} · {o.guide}</small>}
+    </span>)}</p>
+  }
   return <>
     {!scope.complete&&<div className="rx-scope-status" role="status">
       {scope.loading?t('Checking access notices…','A verificar avisos de acesso…'):

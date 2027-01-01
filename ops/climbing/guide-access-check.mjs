@@ -60,11 +60,73 @@ for(const delta of [{reviewHold:{}},{pendingCorrections:{}},{pendingUpdate:{}},{
   assert.throws(()=>revise(new Map(graph).set(areaId,{...graph.get(areaId),...delta}),request(),core))
 }
 const update=request([{sectorRevision:2,navigation:{status:'clear'}}],[areaId],2)
-const history=machine=>new Map([[areaId,[{field:'information',machine,head:2}]]])
+const history=machine=>new Map([['noticeDocument',original],[areaId,[{field:'information',machine,head:2}]]])
 assert.throws(()=>revise(next,update,core),/unresolved/)
 assert.throws(()=>revise(next,update,core,history(false)),/Human correction/)
 assert.deepEqual(revise(next,update,core,history(true)).get(areaId).record.information.accessRules,[rule])
 assert.equal(encode([...graph]),before)
+const noticeCitation={recordId:areaId,ruleId:rule.id,ruleSha256:hash(encode(rule)),evidenceSha256:hash('pin'),
+  authority:'Fixture authority',reference:'Notice 4',observed:'2026-02-01',url:'https://public.example/item?entry_id=2'}
+const cite=(delta={})=>request([{sectorRevision:2,noticeCitation:{...noticeCitation,...delta}}],[areaId],2)
+const cited=revise(next,cite(),core,history(true)).get(areaId)
+assert.deepEqual(cited,{...next.get(areaId),noticeCitations:[noticeCitation],record:{...next.get(areaId).record,revision:3}})
+assert.deepEqual(revise(graph,request([{...area,noticeCitation}],[areaId]),core,history(true)).get(areaId).noticeCitations,[noticeCitation])
+if(process.env.CHECK_NOTICE_PROJECTOR==='1'){
+  const {execFileSync}=await import('node:child_process')
+  for(const [states,p] of [[graph,request([{...area,noticeCitation}],[areaId])],[next,cite()]]){
+    const audit=history(true)
+    const expected=revise(states,p,core,audit).get(areaId)
+    const input=JSON.stringify([[p],[...states.values()],false,null,Object.fromEntries(audit)])
+    const {rows}=JSON.parse(execFileSync(process.execPath,['/proof/project.mjs'],{input}))
+    assert.equal(rows.length,1)
+    assert.equal(rows[0].manifest,hash(encode(p)))
+    assert.equal(rows[0].after,hash(encode(expected)))
+    assert.deepEqual(rows[0].access.noticeCitations,[noticeCitation])
+    assert.deepEqual(rows[0].access.accessRules,expected.record.information.accessRules)
+  }
+  console.log('PASS staged notice projection for a new rule and an existing statement')
+}
+for(const delta of [{recordId:sectorId},{ruleId:'b'},{ruleSha256:assessment},{observed:'2025-02-29'},
+  {authority:''},{url:'http://public.example/item'},{url:'https://private.local/item'},{url:'https://x@y.example/'},
+  {url:'https://public.example/item?token=abc'},{url:'https://public.example/item?session_id=2'},
+  {url:'https://public.example/item?entry_id=2&extra=3'},{private:'no'}])
+  assert.throws(()=>revise(next,cite(delta),core,history(true)))
+assert.throws(()=>revise(next,{...cite(),original:assessment},core,history(true)))
+assert.throws(()=>revise(next,cite(),core,history(false)),/Human correction/)
+assert.throws(()=>revise(next,cite(),core),/authorized notice original/)
+assert.throws(()=>revise(next,cite(),core,new Map([['noticeDocument',original]])),/unresolved/)
+// Recompute every caller-controlled field, including the new statement's
+// evidence and finding. The registered original must be independent.
+for(const [input,revision] of [[graph,1],[next,2]]){
+  const different=hash('another approved file')
+  const after={...rule,text:'Changed',evidenceIds:[assessment,different]}
+  const value={sectorRevision:revision,accessRules:[after],noticeCitation:{...noticeCitation,ruleSha256:hash(encode(after))}}
+  const substituted={...request([value],[areaId],revision),original:different}
+  assert.throws(()=>revise(input,substituted,core,history(true)),/authorized notice original/)
+  const conflict=structuredClone(input)
+  conflict.get(areaId).contributions[0].claimIds=[assessment,original]
+  assert.throws(()=>revise(conflict,substituted,core,history(true).set('noticeDocument',different)),/file contribution/)
+  if(revision===2)assert.throws(()=>revise(input,substituted,core,history(true).set('noticeDocument',different)),/Existing notice/)
+  for(const delta of [{withdrawn:true},{markedReview:true},{unverified:[{}]}]){
+    const stale=structuredClone(input)
+    Object.assign(stale.get(areaId).contributions[0],delta)
+    assert.throws(()=>revise(stale,revision===1?request([{...area,noticeCitation}],[areaId]):cite(),
+      core,history(true)),/file contribution/)
+  }
+}
+const protectedOwner=new Map(next).set(areaId,{...next.get(areaId),confirmations:[{field:'information'}]})
+assert.throws(()=>revise(protectedOwner,cite(),core,history(true)),/Human confirmation/)
+const amendedRule={...rule,text:'Changed',validUntil:'2030-10-10'}
+const amendedCredit={...noticeCitation,ruleSha256:hash(encode(amendedRule)),evidenceSha256:hash('new pin')}
+const amended=request([{sectorRevision:2,accessRules:[amendedRule],noticeCitation:amendedCredit}],[areaId],3)
+const changed=revise(new Map(next).set(areaId,cited),amended,core,new Map([
+  ['noticeDocument',original],[areaId,[{head:3,field:'information',machine:true}]]])).get(areaId)
+assert.deepEqual(changed.noticeCitations,[amendedCredit])
+assert.deepEqual(changed.record.information.accessRules[0],amendedRule)
+assert.deepEqual(cited.noticeCitations,[noticeCitation])
+const replaced=request([{sectorRevision:2,accessRules:[{...rule,text:'Changed'}]}],[areaId],3)
+assert.equal(revise(new Map(next).set(areaId,cited),replaced,core,
+  new Map([[areaId,[{head:3,field:'information',machine:true}]]])).get(areaId).noticeCitations,undefined)
 console.log('Scoped access, immutable originals, revision, review, provenance and typed validation passed')
 
 // A narrow rule on a physical record leaves its sector and siblings untouched.

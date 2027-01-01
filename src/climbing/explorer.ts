@@ -1,3 +1,4 @@
+import {activeNoticeCitations,noticeCatalogue,type NoticeCitation} from './notice-citation.js';
 import {facetMatcher, facets, qualityOrder, validChoice, type Facet} from './explorer-filters.js';
 import {treeLevel} from './explorer-tree.js';
 import {PendingGuideMapsSchema} from './ingestion-preparation.js';
@@ -100,7 +101,7 @@ export const ClimbingExplorerExportPageSchema=z.object({schemaVersion:z.literal(
 export const ClimbingExplorerResolutionSchema=z.object({revision:z.string(),items:z.array(z.object({
   id:RecordIdSchema,record:ClimbingExplorerItemSchema.nullable()}).strict()).max(40)}).strict();
 import type {RecordState} from './record-state.js';
-export type ClimbingExplorerEntry={administrative?:RecordState['administrative'];documentaryPhotos?:ClimbingRecord['media']|undefined;routeHistory?:RecordState['routeHistory'];topoPanels?:unknown[];ownerTraces?:unknown[];record:ClimbingRecord;updatedAt:string;createdByHuman?:boolean;humanEdited?:boolean;sourceReferences?:ClimbingRecord['sources']};
+export type ClimbingExplorerEntry={noticeCitations?:NoticeCitation[]|undefined;administrative?:RecordState['administrative'];documentaryPhotos?:ClimbingRecord['media']|undefined;routeHistory?:RecordState['routeHistory'];topoPanels?:unknown[];ownerTraces?:unknown[];record:ClimbingRecord;updatedAt:string;createdByHuman?:boolean;humanEdited?:boolean;sourceReferences?:ClimbingRecord['sources']};
 export class ClimbingExplorerBoundError extends Error{}
 
 /** Saved application projections carried producer-local references. New owner
@@ -167,7 +168,7 @@ export type AccessPlace={id:string;kind:string;name:string};
 /** A restriction in its source's words, with the place it was stated for. */
 type AccessRule=NonNullable<NonNullable<ClimbingRecord['information']>['accessRules']>[number];
 export type AccessNotice={placeId:string;placeKind:string;placeName:string;text:string;unverified?:true;
-  rule?:AccessRule;guide?:string};
+  rule?:AccessRule;citation?:NoticeCitation;guide?:string};
 /** Details only a record's own page shows; list and map pages leave them out. */
 const PAGE_ONLY_DETAILS=['accessPlaces','accessNotices','childFacts','guideLayers','historicalRoutes'] as const;
 const nodeOf=({id,kind,name}:ClimbingExplorerItem)=>({id,kind,name});
@@ -201,6 +202,7 @@ export class ClimbingExplorerIndex{
     // sibling's photograph can make a suppressed asset readable.
     entries=entries.map(e=>{
       const record=walkView(projectRopedRecord(e.record,readable));
+      if(e.noticeCitations)e={...e,noticeCitations:activeNoticeCitations(record,e.noticeCitations)};
       if(!e.documentaryPhotos?.length)return {...e,record};
       const media=record.media.map(m=>{
         const match=e.documentaryPhotos!.find(p=>p.id===m.id&&p.sha256===m.sha256&&p.assetId===m.assetId&&p.revision===m.revision);
@@ -313,16 +315,27 @@ export class ClimbingExplorerIndex{
       }
     };
     add(r.id);add(r.climb?.sectorId);add(r.sectorId);r.sectorIds.forEach(add);
+    // Mirror formationRef when a partial download lacks the loaded formation.
+    // Only its typed rules travel to an explicitly owned child, never prose.
+    const host=r.parentId?this.records.get(r.parentId):undefined;
+    if(host&&['PROBLEM','ROUTE','PITCH'].includes(r.kind)&&['BOULDER','CLIFF'].includes(host.kind)&&
+      r.climb?.rockId===host.id&&host.parentId&&host.parentId===r.climb.sectorId&&this.records.get(host.parentId)?.kind==='SECTOR'&&
+      host.stage!=='ARCHIVED'&&host.stage!=='BUSTED'&&!host.obsolete&&host.visibility==='PUBLIC'&&
+      (!host.review||host.review==='ACCEPTED')&&!r.verification?.unverified.some(m=>
+        m.field==='climb'&&(!m.key||m.key==='rockId'||m.key==='sectorId')))places.set(host.id,host);
+
     for(const place of places.values()){
       const scope={placeId:place.id,placeKind:place.kind,placeName:pathLabel(place).name};
       const seen=new Set<string>();
       // Detail and offline snapshots may be read without their parent records.
       // Preserve each applicable rule independently, even when its wording matches another.
+      const citations=this.entries.get(place.id)?.noticeCitations??[];
       for(const rule of place.information?.accessRules??[]){
         const target=passageTarget(rule,place.id);
         if(target&&r.id!==place.id&&(target===place.id||places.get(target)?.parentId!==place.id))continue;
         seen.add(rule.text);
-        if(rule.kind==='SITE_PRACTICE'&&(rule.id==='rockingest:directions'||rule.id==='rockingest:withheld'))continue;
+        const citation=citations.find(c=>c.ruleId===rule.id);
+        if(rule.kind==='SITE_PRACTICE'&&rule.id==='rockingest:directions')continue;
         const unverified=Boolean(fieldVerification(place,'information','accessRules'));
         if(place.id!==r.id&&(place.stage==='ARCHIVED'||place.stage==='BUSTED'||place.obsolete||
           place.visibility!=='PUBLIC'||place.review==='PENDING'||place.review==='MARKED_PENDING')){
@@ -330,10 +343,11 @@ export class ClimbingExplorerIndex{
           if(rule.kind!=='SITE_PRACTICE')notices.push({...scope,text:rule.text,...(unverified?{unverified:true as const}:{})});
           continue;
         }
-        const source=place.sources.find(s=>s.sourceId===rule.sourceId),guide=source?.guide??source?.title;
-        notices.push({...scope,text:rule.text,rule,...(guide?{guide}:{}),
+        const guide=noticeCatalogue(rule.sourceId,place.sources);
+        notices.push({...scope,text:rule.text,rule,...(citation?{citation}:{}),...(guide?{guide}:{}),
           ...(unverified?{unverified:true as const}:{})});
       }
+      if(place===host&&['BOULDER','CLIFF'].includes(place.kind))continue;
       // Preserve the full published record, but don't re-export a selected
       // passage as a current, untyped restriction on linked detail pages.
       const area=place.kind==='AREA'?place:place.kind==='SECTOR'&&place.parentId?places.get(place.parentId):undefined;
@@ -507,6 +521,7 @@ export class ClimbingExplorerIndex{
       return child?.kind==='ROUTE'&&child.stage!=='ARCHIVED'&&this.resolve(key)===key&&this.history(key)?
         [{id:key,name:pathLabel(child).name}]:[];
     });
+    const noticeCitations=this.entries.get(r.id)?.noticeCitations??[];
     const direct=children.filter(key=>!this.history(key)||history&&r.kind==='ROUTE'),details:Record<string,unknown>={...(r.searchArea?{searchArea:r.searchArea}:{}),
       disciplineMix:this.disciplineMix(r.id),
       ...(history?{routeHistory:{status:history.status,reason:history.reason,guide:history.guide}}:{}),
@@ -525,6 +540,7 @@ export class ClimbingExplorerIndex{
         officialGradeValue:r.ratings.grade.baseline?.value??null}:{}),
       ...(r.facility?{facility:r.facility}:{}),
       ...(administrative?{administrative}:{}),
+      ...(noticeCitations.length?{noticeCitations}:{}),
       ...(r.information?{information:r.information}:{}),
       ...(r.climb?{climb:{...r.climb,processing:remainingClimbProcessing(r,resolvedMedia,traces.length>0)},nameKnown:Boolean(r.name)}:{}),
       ...(layers.length?{guideLayers:layers}:{}),...(traces.length?{ownerTraces:traces}:{}),

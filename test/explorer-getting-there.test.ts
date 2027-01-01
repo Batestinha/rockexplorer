@@ -51,8 +51,111 @@ it('projects typed practices independently of permission, scope and navigation i
   const view=new ClimbingExplorerIndex([area,sector,parent].map(record=>({record,updatedAt:'2026-12-24T00:00:00.000Z'})),new Map(),'2')
   for(const row of [view.item('wall'),view.snapshot({within:'s'}).items.find(i=>i.id==='wall')]){
     expect(ClimbingExplorerItemSchema.parse(row).details.accessNotices).toMatchObject([
-      {placeId:'s',rule:advice},{placeId:'a',rule:permission,guide:'Book'},{placeId:'a',rule:practice,guide:'Book'}])
+      {placeId:'s',rule:advice},{placeId:'a',rule:permission,guide:'Book'},{placeId:'a',rule:practice,guide:'Book'},
+      {placeId:'a',rule:navigation[1],guide:'Book'}])
   }
-  expect(view.item('a')!.details.accessNotices).toHaveLength(2)
+  expect(view.item('a')!.details.accessNotices).toHaveLength(3)
   expect(view.page({}).items.every(i=>!i.details.accessNotices)).toBe(true)
+})
+
+it('binds notice references to the exact public owner and rule in detail and partial downloads',async()=>{
+  const {createHash}=await import('node:crypto')
+  const {canonicalValue}=await import('../src/climbing/canonical-value.js')
+  const id='12345678-1234-4345-8123-123456789012'
+  const rule={id:'road',kind:'PERMISSION' as const,text:'Fixture',sourceId:'guide',mandatory:true,validUntil:'2030-10-10'}
+  const citation={recordId:id,ruleId:rule.id,evidenceSha256:'b'.repeat(64),
+    ruleSha256:createHash('sha256').update(canonicalValue(rule)).digest('hex'),
+    authority:'Fixture authority',reference:'Section 2',observed:'2026-01-02',url:'https://public.example/notice'}
+  const area=record(id,'AREA',null,{sources:[{sourceId:'guide',subjectId:id,guide:'Earlier guide'}],
+    information:{schemaVersion:1,accessRules:[rule]}})
+  const sector=record('s','SECTOR',id,{information:area.information!})
+  const parent=record('wall','CLIFF','s')
+  const view=(source=area)=>new ClimbingExplorerIndex([source,sector,parent].map(record=>({
+    record,updatedAt:'2026-12-24T00:00:00.000Z',noticeCitations:[citation]})),new Map(),'2')
+  const current=view()
+  expect(current.item(id)!.details.noticeCitations).toEqual([citation])
+  expect(current.item('s')!.details.noticeCitations).toBeUndefined()
+  for(const row of [current.item('wall'),current.snapshot({within:'s'}).items.find(x=>x.id==='wall')]){
+    const notices=ClimbingExplorerItemSchema.parse(row).details.accessNotices as {citation?:unknown}[]
+    expect(notices[0]?.citation).toBeUndefined()
+    expect(notices[1]).toMatchObject({placeId:id,rule,citation,guide:'Earlier guide'})
+  }
+  const changed=view({...area,information:{schemaVersion:1,accessRules:[{...rule,mandatory:false}]}})
+  expect(JSON.stringify(changed.item('wall'))).not.toContain(citation.url)
+  expect(JSON.stringify(view({...area,stage:'ARCHIVED'}).item('wall'))).not.toContain(citation.url)
+  for(const sources of [[{sourceId:'other',subjectId:id,guide:'Unrelated'}],
+    [...area.sources,{sourceId:'guide',subjectId:'another',guide:'Conflicting title'}]]){
+    const snapshot=view({...area,sources}).snapshot({within:'wall'}).items.find(x=>x.id==='wall')
+    const inherited=(snapshot?.details.accessNotices as {guide?:string}[])[1]
+    expect(inherited).toMatchObject({placeId:id,rule,citation})
+    expect(inherited).not.toHaveProperty('guide')
+  }
+})
+
+it('keeps a cited passage scoped to its sector in detail and partial downloads',async()=>{
+  const {createHash}=await import('node:crypto')
+  const {canonicalValue}=await import('../src/climbing/canonical-value.js')
+  const hash=(s:string)=>createHash('sha256').update(s).digest('hex')
+  const id='12345678-1234-4345-8123-123456789012'
+  const description='Access: Earlier restrictions\n\nAccess: Other restrictions'
+  const rule={kind:'SITE_PRACTICE' as const,sourceId:'guide',text:'Notice',evidenceIds:[hash('a'),hash('b')],
+    id:`rockingest:passages:v1:${id}:north:1:${hash(description)}:0`}
+  const citation={recordId:id,ruleId:rule.id,ruleSha256:hash(canonicalValue(rule)),evidenceSha256:hash('c'),
+    authority:'Fixture authority',reference:'Notice 4',observed:'2026-01-02',url:'https://public.example/doc?id=2'}
+  const view=(text=rule.text)=>new ClimbingExplorerIndex([
+    record(id,'AREA',null,{sources:[{sourceId:'guide',subjectId:id,guide:'Earlier guide'}],
+      information:{schemaVersion:1,accessRules:[{...rule,text}]}}),
+    record('north','SECTOR',id,{description}),record('south','SECTOR',id,{description}),record('wall','CLIFF','north'),
+  ].map(record=>({record,updatedAt:'2026-12-24T00:00:00.000Z',...(record.id===id?{noticeCitations:[citation]}:{})})),new Map(),'4')
+  const current=view()
+  for(const row of [current.item('north'),current.item('wall'),current.snapshot({within:'wall'}).items.find(x=>x.id==='wall')]){
+    expect(ClimbingExplorerItemSchema.parse(row).details.accessNotices).toMatchObject([
+      {placeId:'north',text:'Other restrictions'},{placeId:id,rule,citation,guide:'Earlier guide'}])
+  }
+  expect(current.item('south')!.details.accessNotices).toMatchObject([
+    {placeId:'south',text:'Earlier restrictions'},{placeId:'south',text:'Other restrictions'}])
+  expect(JSON.stringify(view('Changed').item('wall')!.details.accessNotices)).not.toContain(citation.url)
+})
+
+it('keeps the dated factual advisory subset separate from catalogue-only links',async()=>{
+  const {createHash}=await import('node:crypto')
+  const {advisoryLinks}=await import('../src/climbing/notice-citation.js')
+  const original='e'.repeat(64), owner='sector'
+  const assessment=createHash('sha256').update(JSON.stringify([original,owner])).digest('hex')
+  const first='2025-03-01 https://a.example/notice',second='2025-03-05 https://a.example/other'
+  const credit=(...rows:string[])=>['Rockingest observations',...rows].join(' · ')
+  const rule={id:'rockingest:advisory:'+original,kind:'SITE_PRACTICE',mandatory:false,sourceId:'guide',
+    evidenceIds:[assessment,original],reason:credit(first)}
+  const guide=credit(first,second)
+  expect(advisoryLinks(owner,rule,guide)).toEqual({total:2,links:[{observed:'2025-03-01',url:'https://a.example/notice'}],
+    additional:[{observed:'2025-03-05',url:'https://a.example/other'}]})
+  expect(advisoryLinks('other',rule,guide)).toBeUndefined()
+  expect(advisoryLinks(owner,{...rule,id:'ordinary'},guide)).toBeUndefined()
+  for(const reason of ['Read '+first,credit(second+' extra'),credit('2024-02-31 https://a.example/other'),
+    credit('2025-03-01 https://user@a.example/notice'),credit('2025-03-01 https://b.example/notice'),credit(first,first)])
+    expect(advisoryLinks(owner,{...rule,reason},guide)).toBeUndefined()
+})
+
+it('retains the physical owner credit in a child-only save without crossing to a sibling',async()=>{
+  const {createHash}=await import('node:crypto')
+  const {canonicalValue}=await import('../src/climbing/canonical-value.js')
+  const rockId='12345678-1234-4345-8123-123456789012'
+  const rule={id:'restriction',kind:'PERMISSION' as const,text:'Fixture',sourceId:'guide'}
+  const citation={recordId:rockId,ruleId:rule.id,evidenceSha256:'c'.repeat(64),
+    ruleSha256:createHash('sha256').update(canonicalValue(rule)).digest('hex'),
+    authority:'Fixture authority',reference:'Notice 4',observed:'2026-01-02',url:'https://public.example/doc?id=2'}
+  const rock=record(rockId,'BOULDER','sector',{description:'Access: Legacy restrictions.',
+    sources:[{sourceId:'guide',subjectId:rockId,guide:'Earlier guide'}],information:{schemaVersion:1,accessRules:[rule]}})
+  const child=(id:string,parent:string)=>record(id,'PROBLEM',parent,{climb:{
+    schemaVersion:1,ownership:'ROCK',sectorId:'sector',areaId:'area',regionId:'region',rockId:parent,routeId:null,
+    omissions:[],drawings:[],processing:[]}})
+  const build=(owner=rock)=>new ClimbingExplorerIndex([record('sector','SECTOR'),owner,record('other','BOULDER','sector'),
+    child('problem',rockId),child('sibling','other')].map(record=>({record,updatedAt:'2026-12-24T00:00:00.000Z',
+    ...(record.id===rockId?{noticeCitations:[citation]}:{})})),new Map(),'3')
+  const view=build()
+  for(const row of [view.item('problem'),view.snapshot({within:'problem'}).items.find(x=>x.id==='problem')]){
+    expect(row?.details.accessNotices).toMatchObject([{placeId:rockId,placeKind:'BOULDER',rule,citation}])
+  }
+  expect(JSON.stringify(view.item('sibling'))).not.toContain(citation.url)
+  expect(JSON.stringify(build({...rock,stage:'ARCHIVED'}).item('problem'))).not.toContain(citation.url)
 })
