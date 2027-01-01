@@ -21,6 +21,13 @@ function gapLabel(t: Translate, start: boolean, end: boolean) {
   return t('Incomplete coverage','Cobertura incompleta')
 }
 
+function passageLabel(t: Translate, status?: string) {
+  if (status === 'CLOSED') return t('Closed','Encerrado')
+  if (status === 'OPEN') return t('Reported open','Indicado como aberto')
+  if (status === 'UNKNOWN') return t('Access unknown','Acesso desconhecido')
+  return null
+}
+
 // Older saved guides and the live owner both carry a generated status line.
 // Translate only that exact projection. Never rewrite a rule or guide prose.
 function journeyNotice(item: Item, text: string, t: Translate) {
@@ -36,22 +43,22 @@ function journeyNotice(item: Item, text: string, t: Translate) {
     j.start === 'TRAILHEAD' ? t('Trailhead','Início do trilho') : j.start === 'UNKNOWN' ? t('Start unknown','Início desconhecido') : null
   const end = j.end === 'DESTINATION' ? t('Destination','Destino') :
     j.end === 'UNKNOWN' ? t('End unknown','Fim desconhecido') : null
-  const access = j.status === 'CLOSED' ? t('Closed','Encerrado') : j.status === 'OPEN' ? t('Open','Aberto') :
-    j.status === 'UNKNOWN' ? t('Access unknown','Acesso desconhecido') : null
   const warning = j.blocked || j.status === 'WITHHELD' ? t('Directions withheld','Indicações omitidas') :
     suffix === 'Disconnected or unavailable path' ? t('Disconnected or unavailable path','Trilho descontínuo ou indisponível') :
     !j.navigation ? t('Unverified for navigation','Não verificado para navegação') : null
-  return [scope, !start || !end ? gapLabel(t, !start, !end) : null,
-    [start, end].filter(Boolean).join(' → '), access, warning].filter(Boolean).join(' · ')
+  const startGap = j.start === 'GAP', endGap = j.end === 'GAP'
+  return [scope, startGap || endGap ? gapLabel(t, startGap, endGap) : null,
+    [start, end].filter(Boolean).join(' → '), passageLabel(t, j.status), warning].filter(Boolean).join(' · ')
 }
 
-function GapNotice({record,t}:{record:AccessRecord;t:Translate}){
-  const info=fragment(record)
-  if(!info)return null
-  const status=info.status==='WITHHELD'?t('Directions withheld','Indicações omitidas'):
-    info.status==='CLOSED'?t('Closed','Encerrado'):info.status==='UNKNOWN'?t('Access unknown','Acesso desconhecido'):null
-  return <small>{[gapLabel(t,info.startGap,info.endGap),
-    status, info.uncertainty!=null && t('Position uncertainty','Incerteza da posição')+' ±'+info.uncertainty+' m'
+function GapNotice({record, t, journey}: {record: AccessRecord | undefined; t: Translate; journey?: Item['details']['journey']}) {
+  const info = fragment(record, journey)
+  if (!info) return null
+  const coverage = info.unknown && !info.startGap && !info.endGap ? t('Coverage unknown','Cobertura desconhecida') :
+    gapLabel(t, info.startGap, info.endGap)
+  return <small className="rx-connection-limits">{[coverage, passageLabel(t, info.status),
+    (journey?.blocked || info.status === 'WITHHELD') && t('Directions withheld','Indicações omitidas'),
+    info.uncertainty != null && t('Position uncertainty','Incerteza da posição')+' ±'+info.uncertainty+' m'
   ].filter(Boolean).join(' · ')}</small>
 }
 
@@ -67,6 +74,7 @@ const derived = (record: AccessRecord) => approachDerived(record as unknown as O
 function modeLabel(t: Translate, mode: ApproachMode) {
   switch (mode) {
     case 'mapped': return t('Mapped approach','Aproximação no mapa')
+    case 'fragment': return reference(t)
     case 'partial': return t('Incomplete or estimated path','Trilho incompleto ou estimado')
     case 'written': return t('Guide description','Descrição do guia')
     case 'unknown': return t('Access unknown · Do not use for navigation','Acesso desconhecido · Não usar para navegação')
@@ -78,7 +86,9 @@ function measure(record: AccessRecord, item: Item) {
   const route = item.kind === 'APPROACH' && item.geometry?.type !== 'LineString' ? undefined : item.view?.walks?.[record.id]
   const parking = item.kind === 'PARKING' ? item.view?.record as AccessRecord | undefined :
     linkedParking(record, item.view?.access ?? [])
-  const mode = approachMode(record, route, parking, item.kind === 'APPROACH' ? item.details.journey : undefined)
+  const journey = item.kind === 'APPROACH' ? item.details.journey : undefined
+  // Explicit connection limits are independent of estimated routing legs.
+  const mode: ApproachMode = fragment(record, journey) ? 'fragment' : approachMode(record, route, parking, journey)
   if (mode !== 'mapped') return { mode, preferred: false, metres: record.sourceAccess?.metres ?? null,
     seconds: record.sourceAccess?.minutes ? record.sourceAccess.minutes * 60 : null }
   const owner = record as unknown as OwnerApproach, facts = derived({ ...record, ...(owner.characteristics ? {} : { characteristics: [] }) } as AccessRecord)
@@ -582,7 +592,7 @@ export function ApproachFacts({ ctx, item, scope }: Scoped) {
   const record = item.view?.record as unknown as AccessRecord | undefined
   const summary = record && measure(record, item)
   const route = item.view?.walks?.[item.id]
-  const mode = summary?.mode ?? (item.description?.trim() ? 'written' : 'unmapped')
+  const mode = summary?.mode ?? (fragment(record,item.details.journey) ? 'fragment' : item.description?.trim() ? 'written' : 'unmapped')
   const mapped = mode === 'mapped'
   const walk = mapped && record && derived(record).walk, time = summary?.seconds
   const metres = mapped ? item.details.distanceMetres ?? summary?.metres : summary?.metres
@@ -606,7 +616,7 @@ export function ApproachFacts({ ctx, item, scope }: Scoped) {
   return <>
     <section className="rx-there">
       <h3>{scope.blocked?reference(t):modeLabel(t, mode)}</h3>
-      {record && <GapNotice record={record} t={t}/>}
+      <GapNotice record={record} journey={item.details.journey} t={t}/>
       {record && !!fragment(record)?.targets.length && <ul>{fragment(record)!.targets.slice(0,32).map(id=>
         <IntendedRock key={id} ctx={ctx} sector={record.sectorId} id={id}/>)}</ul>}
       {mode === 'partial' && route?.legs.some(l => l.instruction === 'UNVERIFIED') &&
