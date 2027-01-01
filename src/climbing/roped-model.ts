@@ -27,10 +27,11 @@ export const RopedClimbSchema=z.object({schemaVersion:z.literal(1),protectionSty
   ropeLengthMetres:z.number().finite().positive().max(200).nullable().optional(),
 }).strict();
 export type RopedClimb=z.infer<typeof RopedClimbSchema>;
+export const VariantStatusSchema=z.enum(['PROJECT','UNKNOWN','ESTABLISHED']);
 export const RouteStructureSchema=z.object({schemaVersion:z.literal(1),
   pitchIds:z.array(Id).max(100).refine(ids=>new Set(ids).size===ids.length,'A route lists each pitch once'),
   pitchSequenceComplete:z.boolean(),statedPitchCount:z.number().int().positive().max(100).nullable(),
-  variantOfId:Id.nullable(),belays:z.array(BelaySchema).max(200),
+  variantOfId:Id.nullable(),variantStatus:VariantStatusSchema.optional(),belays:z.array(BelaySchema).max(200),
   startDirections:Text,startSegmentIds:z.array(Id).max(512),descents:z.array(RouteDescentSchema).max(20),
 }).strict().superRefine((route,ctx)=>{
   const issue=(message:string)=>ctx.addIssue({code:'custom',message});

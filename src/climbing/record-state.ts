@@ -1,5 +1,6 @@
 import {NoticeCitationSchema,type NoticeCitation} from './notice-citation.js';
 export {NoticeCitationSchema} from './notice-citation.js';
+export {checkGuideVariant,GuideVariantSchema} from './guide-variant.js';
 import {currentDevelopmentStage} from './retired-stage.js';
 import {TopoPresentationSchema} from '../model.js';
 import {z} from 'zod';

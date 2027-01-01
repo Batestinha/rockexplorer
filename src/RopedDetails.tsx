@@ -46,6 +46,9 @@ export function RopedDetails({item,related=[],onSelect,section='all'}:{item:Item
   {roped?.equipmentObservations.length?<><Heading level={5}>{t('Equipment observations')} {mark('roped','equipmentObservations')}</Heading>
     <ul>{roped.equipmentObservations.map((o,i)=><li key={i}><time dateTime={o.observedAt}>{o.observedAt.slice(0,10)}</time> — {o.note}</li>)}</ul></>:null}
   {route?<>
+    {route.variantStatus?<Tag>{t(route.variantStatus==='PROJECT'?'Project':route.variantStatus==='ESTABLISHED'?'Established route':'Status unknown')}</Tag>:null}
+    {route.variantOfId?<p>{onSelect?<Button variant="link" onClick={()=>onSelect(route.variantOfId!)}>
+      {t('Variant of')} · {byId.get(route.variantOfId)?.name??t('Main route')}</Button>:t('Route variant')}</p>:null}
     {route.startDirections?<><Heading level={5}>{t('Route start')}</Heading><p style={{whiteSpace:'pre-wrap'}}>{route.startDirections}</p></>:null}
     {route.pitchIds.length>0||(route.statedPitchCount??1)>1?<Space wrap><Heading level={5} style={{margin:0}}>{t('Pitches')}</Heading>
       {typeof item.details.pitchCount==='number'?<Tag>{item.details.pitchCount}</Tag>:null}

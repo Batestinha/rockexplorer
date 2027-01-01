@@ -237,6 +237,17 @@ export function Detail({ ctx, item, showMap, guide, restoreScroll }: {
       {t('Back to guide map','Voltar ao mapa do guia')}</Button>}
     <div><small>{label(t,kind)}{unlocated(item) && <> · {t('Unlocated','Por localizar')}</>}</small>
       <h2><ObjectIcon kind={item.kind} context="heading" mix={item.details.disciplineMix} lang={ctx.lang}/><GuideName item={item} t={t} /> {difficulty && !details.gradeDerived && <span className="rx-grade">{difficulty}{marked(item,'grade') && <Mark t={t} />}</span>}</h2>
+      {kind==='ROUTE' && details.route?.variantStatus && <p>{details.route.variantStatus==='PROJECT'
+        ? t('Project','Projeto') : details.route.variantStatus==='ESTABLISHED'
+          ? t('Established route','Via estabelecida') : t('Status unknown','Estado desconhecido')}</p>}
+      {kind==='ROUTE' && details.variantBase && details.variantBase.id===details.route?.variantOfId &&
+        <button type="button" className="rx-pitch-owner" onClick={()=>navigate('explore',{selected:details.variantBase!.id})}>
+          {t('Variant of','Variante de')} · {[details.variantBase.printedLabel,details.variantBase.name].filter(Boolean).join(' · ')}
+        </button>}
+      {kind==='ROUTE' && details.routeVariants?.map(peer=>
+        <button type="button" className="rx-pitch-owner" key={peer.id} onClick={()=>navigate('explore',{selected:peer.id})}>
+          {t('Variant','Variante')} · {[peer.printedLabel,peer.name].filter(Boolean).join(' · ')}
+        </button>)}
       {pitchOwner && <button className="rx-pitch-owner" type="button" onClick={()=>navigate('explore',{selected:pitchOwner.owner.id})}>
         {t('Route','Via')} · <GuideName item={pitchOwner.owner} t={t}/>{pitchOwner.suffix}
       </button>}
@@ -245,7 +256,7 @@ export function Detail({ ctx, item, showMap, guide, restoreScroll }: {
     </div>
     <Restrictions scope={scope} ctx={ctx} item={item} />
     <div className="rx-actions">
-      {!history && isClimb(kind) && <Button variant="primary" icon={<BookPlus />} onClick={() => navigate('log',{selected:id})}>{t('Log ascent','Registar ascensão')}</Button>}
+      {!history && isClimb(kind) && <Button variant="primary" icon={<BookPlus />} onClick={() => navigate('log',{selected:id})}>{details.route?.variantStatus==='PROJECT'?t('Log activity','Registar atividade'):t('Log ascent','Registar ascensão')}</Button>}
       {!history && showMap && (kind !== 'APPROACH' || !!walk) && <Button icon={<MapPinned />} onClick={showMap}>{t('Show on map','Ver no mapa')}</Button>}
       <Button icon={<BookmarkPlus />} onClick={() => navigate('collections',{selected:id})}>{t('Save','Guardar')}</Button>
       {tools.slice(0, direct).map(action => { const Icon = toolIcons[action.id]; return <Button key={action.id} icon={<Icon />}

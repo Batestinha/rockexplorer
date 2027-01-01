@@ -72,6 +72,13 @@ Check projection.rows[].physicalParent.record and witnesses. Review the actual a
 After confirming the parents, refresh revisions and use a **separate hierarchy AMEND** to move the chosen current children, including any required pitches. Use the hierarchy label evidence above only for missing marks. For a proven inherited change, the separate move can use a physical parent in that same sector. The new claim incorporates the current ancestry and replaces only the proven machine climb correction. Earlier revisions remain in history. If a move is held, the reviewed parent persists. Do not create a replacement parent or resubmit an uncertain publication.
 
 
+## Choosing a web-sourced cliff
+
+Inspect the retained identities and the archived evidence before choosing a parent. Use one registered original and its exact HTTPS capture URL in a dedicated packet without media. Restore one cliff at a time. Copied ancestry still requires the separate signed ancestry proof. Neither proposal moves a child. Read the resulting parent and revisions before any separate signed hierarchy move. Keep linked routes together.
+
+* To restore an original CLIFF in place add webOrigin with capture and subjectId to its hierarchy restore value. Match the retained source subject, guide, source UUID, name, parent, URL and last active stage. The ordinary withdrawal and history proofs still apply. An unsupported or ambiguous withdrawal cannot establish a new identity.
+* For a consciously chosen new CLIFF add webOrigin with capture to each physicalParent value above. Include subjectId on each sector-owned guide_index ROUTE witness. Match its exact source, revision and beforeEvidence. Use the first 16 hex characters of the original digest followed by a hyphen and the archive locator for page. A named witness without a printed mark may use label null. Inspect the projection for a fresh identity, unknown position and untouched children. Resolve collisions with active or archived formations and previously used witnesses before proceeding.
+
 ## Inspect protective history and restore a retired sector
 
 Use the read-only **rock preview** inspect form above. Each status row includes protectionEvents, ordered transitions for stage and presentation corrections, completion, review and draft in the last 128 revisions. Each event has revision, field, origin, receipt and operation. Origin names known services or uses OTHER_SERVICE, USER or UNKNOWN. Missing predecessors cannot establish attribution. The receipt is a service request SHA256 when available. No user identity is returned. Absence of an event does not prove absence of a hold. Check the current flags. An old cached receipt will retain its old schema. Inspect a fresh subset of current identities if necessary.

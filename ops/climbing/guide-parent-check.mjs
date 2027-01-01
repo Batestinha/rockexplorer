@@ -88,3 +88,22 @@ const grant={contract:'platform.guide-revision.v1',kind:'SERVICE',actor:randomUU
   destination:'rockdb',request:p.request,scope:p.scope,original,importer,operation:'AMEND',sector:sectorId,actions:1}
 export {graph,id,p,grant,created}
 console.log('PASS existing-only cliff and boulder, untouched children, archive conflicts, scope, holds and separate move')
+
+// An archived web page and a file sharing a title are distinct originals.
+{
+  const web=structuredClone(graph),s=web.get(first.id),capture='https://example.test/guide/1'
+  const source={...s.record.sources[0],kind:'web',url:capture}
+  s.record.sources=s.contributions[0].fields.sources=[source]
+  const member={...first,label:null,subjectId:source.subjectId}
+  const choice={...base,members:[member],webOrigin:{capture}}
+  const wall=run(choice,web).get(id)
+  assert.equal(wall.record.sources[0].url,capture)
+  assert.equal(wall.record.sources[0].kind,'web')
+  assert.equal(wall.record.spatial.precision,'UNKNOWN')
+  assert.throws(()=>run(choice,graph))
+  assert.throws(()=>run({...choice,members:[{...member,subjectId:randomUUID()}]},web))
+  assert.throws(()=>run({...choice,webOrigin:{capture:capture+'/other'}},web))
+  assert.throws(()=>run(choice,new Map(web).set(id,wall)))
+  assert.throws(()=>run({...choice,name:'Another wall'},new Map(web).set(randomUUID(),wall)))
+  console.log('PASS explicit new web cliff, exact subject, unmarked named witness and reuse protection')
+}

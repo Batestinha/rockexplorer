@@ -12,7 +12,8 @@ const access=process.argv[2]==='access'
 const doc=process.argv[2]==='documentary'
 const panel=process.argv[2]==='panel'
 const ancestry=process.argv[2]==='ancestry'
-const {graph,id,p,grant,created,seed,changes}=panel?await import('./guide-panel-check.mjs'):doc?await import('./guide-documentary-check.mjs'):access
+const variant=process.argv[2]==='variant'
+const {graph,id,p,grant,created,seed,changes}=variant?await import('./guide-variant-check.mjs'):panel?await import('./guide-panel-check.mjs'):doc?await import('./guide-documentary-check.mjs'):access
   ? await import('./guide-access-check.mjs')
   : await import('./guide-parent-check.mjs')
 const connectionString='postgresql://postgres@127.0.0.1/review_fixture'
@@ -106,7 +107,7 @@ try{
       }
     }finally{await pool.end()}
   }
-  assert.equal((await query('SELECT 1 FROM climbing.changes WHERE record_id=$1',[id])).length,doc?3:access||panel?2:1)
+  assert.equal((await query('SELECT 1 FROM climbing.changes WHERE record_id=$1',[id])).length,doc?3:access||panel||variant?2:1)
   assert.equal((await query('SELECT 1 FROM climbing.aliases')).length,0)
   console.log('PASS locked',p.plan.subject,'rehearsal, late rollback, isolated signed commit, untouched dependencies, no aliases and receipt')
   if(ancestry){

@@ -80,3 +80,30 @@ const grant={contract:'platform.guide-revision.v1',kind:'SERVICE',actor:randomUU
   destination:'rockdb',request:p.request,scope:p.scope,original,importer,operation:'AMEND',sector:sectorId,actions:1}
 export {graph,row,p,grant,proof,payload,mutation,decision,clear}
 console.log('PASS web grade roles, separate document and capture, mark collisions, retained provider order and holds')
+
+// A legacy grade witness can authorize a reading at the publisher root.
+// A variant additionally needs an exact page on each of the two identities.
+{
+  const face=structuredClone(graph),alt=face.get(id),main=randomUUID()
+  const ref={...claim.fields.sources[0],url:capture}
+  const delivery={...row,entry:structuredClone(entry)}
+  alt.contributions.at(-1).fields.sources=[ref]
+  alt.record.sources=[ref]
+  delivery.entry.fields.sources=[ref]
+  face.set(main,core.newSourceRecord(main,{key:'guide_index:'+main,revision:1,withdrawn:false,claimIds:[hash(main)],
+    fields:{...claim.fields,printedLabel:'A',name:'Base',sources:[{...ref,guide,subjectId:main}]}}))
+  const variant={base:{id:main,revision:1,subjectId:main},parent:{id:rockId,revision:1},subjectId:ref.subjectId,
+    sourceId,original,capture,faceEvidence:hash('entry'),status:'PROJECT'}
+  const v={...base,variant,grade:null,previousBase:null,
+    witnesses:[{key:'variant',path:['prose',1],sha256:hash('connection')},...base.witnesses]}
+  assert.throws(()=>change(v,row,new Map(graph).set(main,face.get(main))))
+  assert.throws(()=>change({...v,witnesses:base.witnesses},delivery,face))
+  const linked=change(v,delivery,face)
+  assert.equal(linked.record.route.variantOfId,main)
+  assert.equal(linked.record.printedLabel,'B')
+  assert.equal(linked.record.grade,null)
+  const updated=new Map(face).set(id,linked)
+  assert.equal(gradeBinding(updated,id,2,sourceId,original,{...delivery,head:2,amended:true}).claimRevision,2)
+  assert.throws(()=>gradeBinding(updated,id,2,sourceId,original,{...delivery,head:2,amended:false}))
+  console.log('PASS sealed legacy variant, exact archive, extra witness, signed amendment lineage')
+}

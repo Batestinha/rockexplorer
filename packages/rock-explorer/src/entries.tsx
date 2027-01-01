@@ -30,7 +30,7 @@ export function Name({ entry, t }: { entry: Entry; t: Translate }) {
 
 /** A cover can replace the list icon. Keep the printed reference beside the name. */
 export function guideLabel(item: Item) {
-  const code = item.view?.record?.printedLabel ?? item.printedLabel
+  const code = item.view?.record?.printedLabel ?? item.printedLabel ?? item.details?.printedLabel
   return code && code !== pitchTitle(item,code) ? code : undefined
 }
 
@@ -71,8 +71,9 @@ export function Row({ entry, ctx, onChoose, active = false, nested, note, pitch,
     </span>
     <span className="rx-entry">
       {nested && item?.hasChildren && path.length > 0 && <small className="rx-trail">{path.map(part=>entryName(part,t)).join(' › ')}</small>}
-      <strong><Name entry={title} t={t} /></strong>
+      <strong>{item?.details.variantBase ? <GuideName item={item} t={t} /> : <Name entry={title} t={t} />}</strong>
       <small>{(entry.printedLabel || item) && icon('type')}{label(t,entry.kind)}
+        {item?.details.variantBase && <> · {t('Variant of','Variante de')} {item.details.variantBase.name}</>}
         {pitch && <> · <Name entry={pitch.owner} t={t} />{pitch.suffix}</>}
         {!nested && path.map(part => <span key={part.id}> · <Name entry={part} t={t} /></span>)}
         {item && path.length > 0 && marked(entry,'climb','rockId') && <Mark t={t} />}
