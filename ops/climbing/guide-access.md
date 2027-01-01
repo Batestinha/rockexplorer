@@ -216,3 +216,21 @@ For a **separate citation repair**, inspect with the intended child as both anch
 Use the inspected AREA revision and keep the AREA original, sourceId and guide on this packet too. Check the single added file citation in `projection.rows[0].access.sources`. This operation appends a source contribution with no asserted place fields. It leaves retired contributions retired and makes no passage decision. Refresh all inspections after any change.
 
 For either operation use a single media-free placeAccess AMEND with field `independentAccess`. Recompute the assessment, finding and review, including the entire edit value. Compare `access.scope`, `access.seal`, `access.pendingPreserved`, sources, rules and the sole projected head. Both originals must be authorized and unheld. Publish only the identical reviewed preview. Check `records[0].independentAccess` including origin, passageSource, repairSource, after and pendingPreserved. Check the receipt before any further action on interruption. Compare retained current paragraphs, the full closed reference disclosure, siblings, parking links and native approach geometry and endpoint gaps in current and freshly saved disconnected views.
+
+## Inspect description and information history
+
+Send one `rock preview` packet without assets or edits. Use a fresh inspection UUID for each read. An authorized original opens this read of a public target. It does not establish that the target came from that original.
+
+```json
+{"packets":[{"original":"<authorized SHA256>","inspect":[{"id":"<public place UUID>","revision":7,"accessHistory":true,"inspectionId":"<fresh UUID>"}]}]}
+```
+
+Check `projection.readOnly`, the target, revision and inspection ID in `projection.status[0]`, then read its `accessHistory`. A stale or inactive target requires a fresh public lookup. The history covers up to 512 revisions and returns the last 32 field transitions across both fields. Check `chain`, `headMatches`, `truncated`, `restrictions`, `reviewPending` and each field's `confirmed` flag. Missing, discontinuous, unanchored, truncated or mismatched history leaves uncertainty. A retained migration snapshot can anchor the first revision above 1.
+
+Read `fields.description` and `fields.information` separately. Each event distinguishes a published change from a correction change or removal. Compare `matchesCurrent` and `matchesCurrentCorrection` against today's independent values. A null correction comparison means one or both values are absent. Two absent published values compare equal. `matchesCorrection` compares the two current values. `guardMachineHistory` reports only the installed access history predicate. Null means no matching guard rows. Even true confers no permission and cannot clear confirmations, drafts, holds or review.
+
+* `SIGNED_PLACE_ACCESS` identifies an owner-authenticated single-target service receipt with matching grant, manifest, action, field and resulting state. The check compares the entire information field with the prior state and signed edit. For a navigation decision, `navigation` reports the verified typed status without the text. A later edit can change the current value.
+* `OTHER_SERVICE` with `actorClass: GUIDE_ACCESS_NOTE` and `legacyReceipt: true` confirms the exact legacy source text, plan reference and before/after hashes. That receipt alone supplies no signed authority.
+* `HUMAN`, `BACKFILL` and `UNPROVEN` distinguish a user transition, retained migration origin and insufficient proof. Missing receipts, unsupported operations, multi-target postimages, proof inputs over 512 KiB per event or differing canonical encodings can leave a service event unproven.
+
+This inspection never authorizes or retries an edit. A separate signed navigation decision can coexist with a protected description. Withholding keeps legacy directions and unlabelled continuations inside the closed reference disclosure. Separately labelled description, history and hazards can remain visible. Refresh the saved guide before comparing it with a newer publication.
