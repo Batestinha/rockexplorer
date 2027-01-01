@@ -3,7 +3,7 @@ import {useBrowsePage,readUnrecorded} from './LocationScope'
 import {levels} from './location-filter'
 import {useExplorationSettings} from './exploration'
 import {useGeographicIndex,useSearchAreas,type Visibility} from './geographic-index'
-import { readRoots } from './geography'
+import { geographicTotal, readRoots } from './geography'
 import { GeographicTree, TreeRows, closed, type Branches, type GeoNavigation } from './tree'
 import { facets } from '@topomare/rockexplorer/climbing/explorer-filters'
 import { facetLabel, facetTitle } from './facets'
@@ -59,7 +59,7 @@ export function Results({ ctx, query, choose, reset, branches, setBranches, loca
   const settings=useExplorationSettings()
   const areas=useSearchAreas(ctx,geographic&&settings.focus!=='explore'&&[...query.keys()].every(k=>k==='bounds'||k==='sort'))
   const index=useGeographicIndex(ctx,geographic?data:undefined,geographicQuery,visibility,areas)
-  const totalRoots=index.groups?.reduce((sum,c)=>sum+c.total,0)
+  const totalRoots=index.groups&&geographicTotal(index.groups)
   const last = !!data && data.offset + data.items.length >= data.total
   // Climbs nobody has placed belong to no region. The opening list says so rather than hiding them.
   const unknown = useRead<PageData>(ctx, tree && opening && last && data?.unplaced == null ? browsePath('items', new URLSearchParams({ placeUnknown:'true', limit:'1' }), ctx.access) : null)

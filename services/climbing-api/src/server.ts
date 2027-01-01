@@ -13,7 +13,7 @@ import {ClimbingExplorerBoundError} from '../../../dist/climbing/explorer.js';
  * answered 413. The client reads up to 48 MiB; RockDev's API parses it in a 512 MiB heap, so this bound is a stop
  * sign, not room to grow into: the workspace has to be handed over in pages before the catalogue reaches it. */
 export const EDITOR_WORKSPACE_BYTES=44*1024*1024;
-import {explorerPage} from '../../../dist/climbing/explorer-districts.js';
+import {explorerPage,explorerSnapshot,explorerExportPage} from '../../../dist/climbing/explorer-districts.js';
 import {EditSchema,ObserveSchema,MergeSchema,ClimbingCommandBatchSchema,CoreConflict,canonicalValue} from '../../../dist/climbing/record-state.js';
 import {ClimbingStore,CoreUnavailable} from './store.js';
 import {AuthorizationFailure,type AuthorizationProvider} from './authorization.js';
@@ -474,7 +474,7 @@ export function createClimbingServer(input:{store:CoreStore;authorization:Author
     const item=index.item(id);if(!item)throw new CoreUnavailable('Record unavailable');return item;
   });
   server.get('/v1/climbing/explorer/snapshot',async request=>{
-    const auth=await authorize(request),snapshot=(await input.store.explorer(auth.visibilities)).snapshot(request.query);
+    const auth=await authorize(request),snapshot=await explorerSnapshot(await input.store.explorer(auth.visibilities),request.query);
     if(Buffer.byteLength(JSON.stringify(snapshot))>30*1024*1024)throw new ClimbingExplorerBoundError('Explorer snapshot exceeds its bound');
     return snapshot;
   });
@@ -484,7 +484,7 @@ export function createClimbingServer(input:{store:CoreStore;authorization:Author
     if(!canonical)throw new CoreUnavailable('Record unavailable');return {id:canonical,aliases:index.aliasesFor(id)};
   });
   server.get('/v1/climbing/explorer/export',async request=>{
-    const auth=await authorize(request),page=(await input.store.explorer(auth.visibilities)).exportPage(request.query);
+    const auth=await authorize(request),page=await explorerExportPage(await input.store.explorer(auth.visibilities),request.query);
     if(Buffer.byteLength(JSON.stringify(page))>30*1024*1024)throw new ClimbingExplorerBoundError('Explorer export page exceeds its bound');
     return page;
   });

@@ -70,6 +70,7 @@ export type GuideLine={climbId:string; label:string; originalSha256?:string; poi
 type PointOnPhoto={x:number;y:number}
 type Facts = {
   arrivalEvidence?: boolean
+  administrativeScopes?: import('@topomare/rockexplorer/climbing/explorer-administration').AdministrativeScope[]
   administrative?: { version:1; status:'ASSIGNED'|'MIXED'|'UNKNOWN'; recordId:string; revision:number;
     members:Array<{country:string;region:string|null}>; citation:string; sourceId:string; original:string; request:string; assessment:string }
   openingBounds?: [Point, Point]

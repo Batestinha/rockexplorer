@@ -1,3 +1,4 @@
+import {addScope,foldedScopes,type AdministrativeScope} from './explorer-administration.js'
 import {compareNames, isMachinePlace, openingGroup, OPENING_GROUPS, placeNotKnown, type BrowseNode} from './explorer-browse.js'
 
 type TreeItem = BrowseNode & {path?: readonly BrowseNode[]; parentId?: string | null; details?: Record<string,unknown>; hasProblems?: boolean}
@@ -10,6 +11,8 @@ export function treeLevel<T extends TreeItem>(items: readonly T[], lookup: (id:s
   // A matching route and its pitches count once. An independently matching pitch
   // still leads to its route, even when the route itself missed the filter.
   const routes = new Set(items.filter(row => row.kind === 'ROUTE').map(row => row.id))
+  const scopes=new Map<string,Map<string|null,AdministrativeScope>>()
+  const reviewed=items.some(row=>row.details?.administrative)
   let matches = 0, unplaced = 0
   const parent = options.parent ?? null
   for (const row of items) {
@@ -42,6 +45,11 @@ export function treeLevel<T extends TreeItem>(items: readonly T[], lookup: (id:s
     const branch = children.get(child.id) ?? {row:child,count:0,expandable:false}
     if (index + 1 < visible.length) branch.expandable = true
     if (count) { branch.count++; matches++ }
+    if (reviewed) {
+      let parts=scopes.get(child.id)
+      if(!parts)scopes.set(child.id,parts=new Map())
+      addScope(parts,row,count,index+1<visible.length)
+    }
     children.set(child.id,branch)
   }
   const order = (row:T) => {
@@ -55,5 +63,5 @@ export function treeLevel<T extends TreeItem>(items: readonly T[], lookup: (id:s
   const rows = [...children.values()].sort((a,b) => order(a.row)-order(b.row) ||
     compareNames(a.row.name,b.row.name) || a.row.id.localeCompare(b.row.id))
   return {items:rows.map(({row,count,expandable}) => ({...row,hasChildren:expandable,
-    details:{...row.details,matches:count}})),matches:matches+(parent ? 0 : unplaced),unplaced:parent ? 0 : unplaced}
+    details:{...row.details,...foldedScopes(row,scopes.get(row.id)),matches:count}})),matches:matches+(parent ? 0 : unplaced),unplaced:parent ? 0 : unplaced}
 }

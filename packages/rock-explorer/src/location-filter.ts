@@ -1,7 +1,7 @@
 import type {Item,Translate} from './records'
 import type {AdministrativeAssignment} from '@topomare/rockexplorer/map/administrative-areas'
 
-import {memberKeys} from './guide-regions.ts'
+import {browseScopes,memberKeys} from './guide-regions.ts'
 
 export const levels=['countries','subdivisions','regions','areas','sectors'] as const
 export type Level=typeof levels[number]
@@ -22,7 +22,10 @@ export function locationOptions(items:readonly Item[],assignments:ReadonlyMap<st
   const options=new Map<string,LocationOption>()
   for(const row of items){
     const path=(row.path??[]).filter(n=>n.id!==row.id)
-    const parents=memberKeys(row,path[0]?.id??row.id).flatMap(key=>assignments.get(key)??[])
+    const fallback=path[0]?.id??row.id
+    const keys=level==='countries'||level==='subdivisions'
+      ?browseScopes(row,fallback).flatMap(s=>s.keys):memberKeys(row,fallback)
+    const parents=keys.flatMap(key=>assignments.get(key)??[])
     if(level==='countries'){
       for(const at of parents)options.set(at.country.id,{id:at.country.id,name:at.country.name,context:''})
     }else if(level==='subdivisions'){
@@ -58,7 +61,7 @@ export function matchLocation(row:Item,ids:ReadonlySet<string>,areas:ReadonlyMap
   if(ids.has(row.id)||row.path?.some(n=>ids.has(n.id))||row.parentId&&ids.has(row.parentId))return true
   const root=row.path?.[0]?.id??row.parentId??row.id
   return memberKeys(row,root).some(key=>{
-    const area=areas.get(key)??areas.get(row.id)
+    const area=areas.get(key)??(!row.details?.administrative?areas.get(row.id):undefined)
     return !!area&&(ids.has(area.country.id)||!!area.region&&ids.has(area.region.id))
   })
 }

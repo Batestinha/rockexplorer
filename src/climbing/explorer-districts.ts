@@ -1,4 +1,5 @@
-import {ClimbingExplorerQuerySchema,type ClimbingExplorerIndex} from './explorer.js';
+import {reviewedDistrict} from './explorer-administration.js';
+import {ClimbingExplorerBoundError,ClimbingExplorerQuerySchema,type ClimbingExplorerIndex} from './explorer.js';
 import {locateAdministrativeAreas,type AdministrativeAssignment} from '../map/administrative-areas.js';
 
 type Page=ReturnType<ClimbingExplorerIndex['page']>;
@@ -15,29 +16,61 @@ function pointOf(index:ClimbingExplorerIndex,item:Item):[number,number]|null{
   return null;
 }
 
-/**
- * One explorer page. `within` also takes an administrative area, by the identities the map gives them: `country:PT` or
- * `region:nuts:PT1A`. Membership follows the map's own rule (outline, then the coastal reach), so a list and the map
- * never disagree. A record or alias with that identity always wins; an unknown area holds nothing.
- */
-export async function explorerPage(index:ClimbingExplorerIndex,raw:unknown):Promise<Page>{
-  const query=raw&&typeof raw==='object'?raw as Record<string,unknown>:{},area=query.within;
-  // The index parses the whole query either way, so an invalid one is refused as before.
-  const asked=index.page(raw);
-  if(typeof area!=='string'||!DISTRICT.test(area)||index.item(area))return asked;
-  const {within:_within,group,outline:_outline,...rest}=query,items:Item[]=[];
-  const parsed=ClimbingExplorerQuerySchema.parse(raw);
+// The owner has already projected the nearest validated decision down each
+// authorized path. An empty set is an explicit UNKNOWN, never a cache miss.
+type Query=ReturnType<typeof ClimbingExplorerQuerySchema.parse>;
+async function districtRows(index:ClimbingExplorerIndex,query:Query,maximum=Infinity){
+  const {within:area,group:_group,outline,...rest}=query;
+  if(!area||!DISTRICT.test(area)||index.resolve(area))return;
+  let known=located.get(index);
+  if(!known)located.set(index,known=new Map());
+  const inside:Item[]=[];
   for(let offset=0;;offset+=PAGE){
-    const page=index.page({...rest,...(parsed.outline?{mode:'FLAT',parent:undefined}:{}),offset,limit:PAGE});items.push(...page.items);
+    const page=index.page({...rest,...(outline?{mode:'FLAT',parent:undefined}:{}),offset,limit:PAGE});
+    const points=new Map<string,[number,number]>();
+    const reviews=page.items.map(item=>reviewedDistrict(item,area));
+    page.items.forEach((item,i)=>{
+      if(reviews[i]!==undefined||known.has(item.id))return;
+      const point=pointOf(index,item);
+      if(point)points.set(item.id,point);else known.set(item.id,null);
+    });
+    if(points.size){
+      const found=await locateAdministrativeAreas(points);
+      for(const id of points.keys())known.set(id,found.get(id)??null);
+    }
+    page.items.forEach((item,i)=>{
+      const at=known.get(item.id);
+      if(reviews[i]??(at?.country.id===area||at?.region?.id===area))inside.push(item);
+    });
+    if(inside.length>maximum)throw new ClimbingExplorerBoundError('Explorer snapshot exceeds its bound');
     if(offset+page.items.length>=page.total||!page.items.length)break;
   }
-  let known=located.get(index);if(!known)located.set(index,known=new Map());
-  const points=new Map<string,[number,number]>();
-  for(const item of items)if(!known.has(item.id)){const point=pointOf(index,item);if(point)points.set(item.id,point);else known.set(item.id,null);}
-  if(points.size){const found=await locateAdministrativeAreas(points);for(const id of points.keys())known.set(id,found.get(id)??null);}
-  const inside=items.filter(item=>{const at=known.get(item.id);return at?.country.id===area||at?.region?.id===area;});
-  // Climbs are counted by sector once the area has been applied.
+  return inside;
+}
+
+/** Apply district membership before counts, ordering into branches and pagination. */
+export async function explorerPage(index:ClimbingExplorerIndex,raw:unknown):Promise<Page>{
+  const parsed=ClimbingExplorerQuerySchema.parse(raw);
+  const inside=await districtRows(index,parsed);
+  if(!inside)return index.page(parsed);
   if(parsed.outline)return index.treePage(inside,parsed);
-  if(group)return index.sectorPage(inside,parsed);
-  return {...asked,items:inside.slice(asked.offset,asked.offset+asked.limit),total:inside.length,unlocated:inside.filter(i=>!i.geometry).length};
+  if(parsed.group)return index.sectorPage(inside,parsed);
+  const {offset,limit}=parsed;
+  return {schemaVersion:1,contract:'rockexplorer.explorer-page.v1',revision:index.revision,offset,limit,
+    items:inside.slice(offset,offset+limit),total:inside.length,unlocated:inside.filter(i=>!i.geometry&&!i.extent).length};
+}
+
+// Match the flat download scope. Only the normal owner closure may add
+// ancestors and required relations. Never seed it with folded tree results.
+async function districtSelection(index:ClimbingExplorerIndex,q:Query,maximum:number){
+  const rows=await districtRows(index,{...q,mode:'FLAT',outline:false,hideEmptyBoulders:false},maximum);
+  return rows?.map(row=>row.id);
+}
+export async function explorerSnapshot(index:ClimbingExplorerIndex,raw:unknown){
+  const q=ClimbingExplorerQuerySchema.parse(raw);
+  return index.snapshot(q,await districtSelection(index,q,5000));
+}
+export async function explorerExportPage(index:ClimbingExplorerIndex,raw:unknown){
+  const q=ClimbingExplorerQuerySchema.parse(raw);
+  return index.exportPage(q,await districtSelection(index,q,50000));
 }

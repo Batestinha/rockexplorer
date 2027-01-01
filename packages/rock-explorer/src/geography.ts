@@ -1,5 +1,5 @@
 import {extent} from './cartography.ts'
-import {memberKeys} from './guide-regions.ts'
+import {browseScopes} from './guide-regions.ts'
 import type { DisciplineMix, Discipline } from '@topomare/rockexplorer/map/discipline-mix'
 import type { SearchArea } from './exploration'
 import type { AdministrativeAreaRef, AdministrativeAssignment } from '@topomare/rockexplorer/map/administrative-areas'
@@ -45,6 +45,7 @@ export interface AreaBranch {
   name:string | null
   outdoor:Record<Discipline,number>
   matches:number
+  scopes?:Map<string,NonNullable<Item['details']['administrativeScopes']>>
   items:Item[]
   children:AreaBranch[]
 }
@@ -59,11 +60,13 @@ export function branchTarget(branch:AreaBranch):GeoTarget{
   for(const group of [branch,...branch.children]){
     for(const item of group.items){
       if(item.lifecycle==='ARCHIVED'||item.lifecycle==='BUSTED')continue
-      const box=extent([item])
-      if(box&&box.every(Number.isFinite)){
+      const scopes=group.scopes?.get(item.id)
+      const boxes=scopes?scopes.map(s=>({box:s.bounds,mixed:(s.members?.length??0)>1})):
+        [{box:extent([item]),mixed:item.details.administrative?.status==='MIXED'}]
+      for(const {box,mixed} of boxes)if(box&&box.every(Number.isFinite)){
         const [w,s,e,n]=area.openBounds
         // A shared record may span several administrative groups.
-        if(item.details.administrative?.status==='MIXED'&&
+        if(mixed&&
            (box[0]>e||box[2]<w||box[3]<s||box[1]>n))continue
         frames.push(box)
       }
@@ -126,16 +129,18 @@ export function groupPlaces(items:Item[], locations:ReadonlyMap<string,Administr
     }
     return entry
   }
-  function include(key:string,kind:'places'|'gyms'|'searches'|'leads',count=1,matches=0,source=key,visited=new Set<string>()) {
-    const at = locations.get(key)
+  function include(key:string|undefined,kind:'places'|'gyms'|'searches'|'leads',count=1,matches=0,
+    mix?:DisciplineMix,visited=new Set<string>(),counted=new Set<string>()) {
+    const at = key===undefined?undefined:locations.get(key)
     const country = branch(countries,at?.country??null)
     const leaf = at ? branch(country.children,at.region,country) : country
-    const mix=kind==='places'?mixes.get(source):undefined
     for (const row of leaf===country?[country]:[country,leaf]) {
       if(visited.has(row.id))continue
       visited.add(row.id)
-      if(mix)for(const d of Object.keys(row.outdoor) as Discipline[])row.outdoor[d]+=mix[d]
+      if(kind==='places'&&mix)for(const d of Object.keys(row.outdoor) as Discipline[])row.outdoor[d]+=mix[d]
       row.matches+=matches
+      if(counted.has(row.id))continue
+      counted.add(row.id)
       row.total+=count
       row[kind]+=count
     }
@@ -146,10 +151,22 @@ export function groupPlaces(items:Item[], locations:ReadonlyMap<string,Administr
     if(seen.has(row.id))continue
     seen.add(row.id)
     const category=row.kind==='CLIMBING_FACILITY'?'gyms':row.kind==='SEARCH_AREA'?'searches':'places'
-    const keys=memberKeys(row),visited=new Set<string>()
-    for(const key of keys.length?keys:[row.id]){
-      const leaf=include(key,category,1,row.details.matches??0,row.id,visited)
-      if(leaf.items.at(-1)!==row)leaf.items.push(row)
+    // Distinct decisions contribute distinct climbs, even when both refer
+    // to the same country. Each root itself appears only once per branch.
+    const counted=new Set<string>()
+    for(const {scope,keys} of browseScopes(row)){
+      const visited=new Set<string>()
+      for(const key of keys.length?keys:[undefined]){
+        const leaf=include(key,category,1,scope?.matches??row.details.matches??0,
+          scope?.mix??mixes.get(row.id),visited,counted)
+        if(leaf.items.at(-1)!==row)leaf.items.push(row)
+        if(scope){
+          const scopes=leaf.scopes??=new Map()
+          const parts=scopes.get(row.id)??[]
+          if(parts.at(-1)!==scope)parts.push(scope)
+          scopes.set(row.id,parts)
+        }
+      }
     }
   }
   for (const area of areas) if (!seen.has(area.id)) {
@@ -169,4 +186,40 @@ export function countryFlag(id:string) {
   const code = /^country:([A-Z]{2})$/.exec(id)?.[1]
   if (!code) return null
   return String.fromCodePoint(...Array.from(code, letter=>0x1f1e6 + letter.charCodeAt(0) - 65))
+}
+
+// Mixed coverage repeats navigation paths, never the number of results.
+export function geographicTotal(groups:AreaBranch[]){
+  const ids=new Set<string>()
+  let total=0
+  for(const country of groups){
+    total+=country.total
+    const local=new Set<string>()
+    for(const branch of [country,...country.children])for(const row of branch.items){
+      if(local.has(row.id))continue
+      local.add(row.id)
+      if(ids.has(row.id))total--
+      ids.add(row.id)
+    }
+  }
+  return total
+}
+
+// A selected child can share a root with branches in other countries.
+// Reveal the closest decision on its path, even when it is UNKNOWN.
+export function selectedBranch(groups:AreaBranch[],path:string[]){
+  let best:AreaBranch|undefined,depth=-2
+  for(const country of groups)for(const leaf of country.children.length?country.children:[country]){
+    for(const row of leaf.items){
+      if(!path.includes(row.id))continue
+      const scopes=leaf.scopes?.get(row.id)
+      if(!scopes&&!best)best=leaf
+      for(const scope of scopes??[]){
+        const position=scope.recordId===null?-1:path.indexOf(scope.recordId)
+        if(scope.recordId!==null&&position===-1)continue
+        if(position>depth){depth=position;best=leaf}
+      }
+    }
+  }
+  return best
 }

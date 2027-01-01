@@ -332,3 +332,50 @@ test('does not send a mixed branch to a different subdivision or use hidden reco
   const gym={...place('gym',0),geometry:{type:'Point',coordinates:[4,23]}}
   assert.deepEqual(landingBounds(branchTarget(frameGroup([remote,hidden,gym])),()=>true),[4,23,4,23])
 })
+
+import {branchRow} from '../src/guide-regions.ts'
+import {geographicTotal,selectedBranch} from '../src/geography.ts'
+test('a folded branch exposes narrower signed countries without reclassifying the parent or siblings',async()=>{
+  const {matchLocation,locationOptions}=await import('../src/location-filter.ts')
+  const a={country:'country:AT',region:'region:nuts:AT11'}
+  const b={country:'country:DE',region:null}
+  const scope=(recordId,members,matches,bounds=null)=>({recordId,request:'decision-'+recordId,members,matches,bounds,
+    descendants:true,mix:{BOULDERING:matches,TRAD:0,SPORT:0,UNKNOWN:0}})
+  const parts=[scope('ridge',[],1),scope('west',[a,b],3,[15,46,16,47]),scope('east',[a],4)]
+  const row={...place('ridge',8),geometry:null,details:{matches:8,administrative:{status:'UNKNOWN',...parts[0]},administrativeScopes:parts}}
+  const before=structuredClone(row)
+  const ids=guideRegions([row])
+  const locations=new Map([...ids].map(([key,v])=>[key,{country:{id:v.country,name:v.country,openBounds:[5,47,15,55]},
+    region:v.region?{id:v.region,name:v.region,openBounds:[14,45,17,48]}:null}]))
+  const groups=groupPlaces([row],locations,'en')
+  assert.deepEqual(groups.map(g=>[g.name,g.total,g.matches,g.outdoor.BOULDERING]),[
+    ['country:AT',1,7,7],['country:DE',1,3,3],[null,1,1,1]])
+  assert.equal(geographicTotal(groups),1)
+  assert.equal(selectedBranch(groups,['ridge']).id,'unknown')
+  assert.equal(selectedBranch(groups,['ridge','east']).id,a.region)
+  assert.equal(geographicPins(groups,2,()=>5).length,2)
+  assert.deepEqual(branchTarget(groups[0].children[0]).frames,[[15,46,16,47]])
+  assert.deepEqual(locationOptions([row],locations,'en','countries').map(x=>x.id),[a.country,b.country])
+  assert.deepEqual(locationOptions([row],locations,'en','subdivisions').map(x=>x.id),[a.region])
+  assert.equal(matchLocation(row,new Set([a.country]),locations),false)
+  const west={...place('west',3),details:{administrative:parts[1]}}
+  const east={...place('east',4),details:{administrative:parts[2]}}
+  const inherited={...west,id:'sector'}
+  const allowed=groups[1].children[0].scopes.get('ridge')
+  assert.equal(branchRow(row,allowed).details.matches,3)
+  assert.equal(branchRow(east,allowed),undefined)
+  assert.equal(branchRow(inherited,allowed),inherited)
+  assert.equal(branchRow({...west,details:{administrative:{...parts[1],request:'changed'}}},allowed),undefined)
+  assert.equal(matchLocation(inherited,new Set([b.country]),locations),true)
+  assert.match(locationOptions([inherited],locations,'en','sectors')[0].context,/AT.*DE/)
+  assert.deepEqual(row,before)
+})
+
+test('child-only coverage has no camera target when only the parent has coordinates',()=>{
+  const child={country:'country:FR',region:null}
+  const row={...place('root',1),geometry:{type:'Point',coordinates:[3,45]},
+    details:{administrativeScopes:[{recordId:'child',request:'one',members:[child],bounds:null,matches:1}]}}
+  const groups=groupPlaces([row],new Map([['root',located('ES',null)],['child',located('FR',null)]]),'en')
+  assert.deepEqual(groups.map(g=>g.id),['country:FR'])
+  assert.equal(branchTarget(groups[0]).listOnly,true)
+})
