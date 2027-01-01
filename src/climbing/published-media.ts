@@ -93,14 +93,23 @@ export function mediaForRecord(record:ClimbingRecord,records:ReadonlyMap<string,
   const index=publicationIndex(records);
   const related=[...index.native.get(record.id)??[],...(record.climb?[record.climb.rockId,record.climb.routeId,record.climb.sectorId].flatMap(id=>id?records.get(id)?.media??[]:[]):[])];
   const topos=related.filter(m=>m.publication?.expectedClimbIds.includes(record.id));
-  const photos=related.filter(m=>!m.documentaryPhoto&&m.sha256&&topos.some(t=>[t.publication!.photoSha256,t.publication!.originalSha256].includes(m.sha256!)));
+  const photos=related.filter(m=>!m.id.startsWith('climb-plate:')&&!m.documentaryPhoto&&m.sha256&&
+    topos.some(t=>[t.publication!.photoSha256,t.publication!.originalSha256].includes(m.sha256!)));
   // A legacy climb may lack a structural rock link. Its exact original is
   // still known from the same authorized provider snapshot as its drawing.
   for(const t of topos){
     const original=index.originalDrawings.get(t);
     if(original&&!photos.includes(original))photos.push(original);
   }
-  const bound=(r:ClimbingRecord)=>r.media.map(m=>r.climb&&['PHOTO','TOPO'].includes(m.kind)&&!m.publication&&!m.documentaryPhoto&&m.id!=='guide-photo:'+m.sha256?{...m,problemIds:[...new Set([...m.problemIds,r.id])]}:m);
+  // A listing plate is never inherited or given an implicit sibling link.
+  const bound=(r:ClimbingRecord)=>r.media.flatMap(m=>{
+    if(m.id.startsWith('climb-plate:')){
+      return r.id===record.id&&['ROUTE','PROBLEM'].includes(r.kind)&&m.id==='climb-plate:'+m.sha256&&
+        m.problemIds.length===1&&m.problemIds[0]===r.id?[m]:[];
+    }
+    return r.climb&&['PHOTO','TOPO'].includes(m.kind)&&!m.publication&&!m.documentaryPhoto&&m.id!=='guide-photo:'+m.sha256
+      ?[{...m,problemIds:[...new Set([...m.problemIds,r.id])]}]:[m];
+  });
   const children=index.children.get(record.id)?.filter(r=>r.climb)??[];
   const owned=[...bound(record),...children.flatMap(r=>bound(r).filter(m=>!m.documentaryPhoto))];
   // A verified guide sheet can be published on the sector. A rock only

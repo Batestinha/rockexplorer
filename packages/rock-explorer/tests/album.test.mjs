@@ -872,3 +872,29 @@ test('mixed-card repair keeps the approach and signed leaves despite an older ca
     }
   }
 })
+
+test('a direct listing plate requires its exact owner link and preserves pixels without a rock or drawing',()=>{
+  const image={...original,id:'climb-plate:'+raw,assetId:'asset',attribution:'Fixture'}
+  const route={id:'direct',kind:'ROUTE',parentId:'sector',media:[image],
+    details:{originals:[{book:'book',page:2,raster:'page',frames:{[raw]:{raster:'other'}}}]},
+    view:{media:[{...image,problemIds:['direct']}]}}
+  for(const entry of [route,structuredClone({...route,details:{}})]){
+    assert.deepEqual(fullFrames(entry,photos(entry),new Set()),[image])
+    assert.equal(toneQuery(image),'')
+    assert(markedView(entry,image))
+    assert.deepEqual(printedMembers(entry,image),['direct'])
+    assert.equal(printedNumber(entry,'sector',image,entry),undefined)
+    assert.deepEqual(photos(entry,new Set([raw])),[])
+  }
+  for(const ids of [[],['other'],['direct','other']])
+    assert.deepEqual(photos({...route,view:{media:[{...image,problemIds:ids}]}}),[])
+  assert.deepEqual(photos({...route,view:undefined}),[])
+  for(const delta of [{assetId:'other'},{status:'ARCHIVED'},{kind:'TOPO'},{versionId:'web-panel:'+output},
+    {versionId:'stale'},{documentaryPhoto:{}},{source:{page:1}}])
+    assert.deepEqual(photos({...route,view:{media:[{...route.view.media[0],...delta}]}}),[])
+  assert.deepEqual(photos({...route,media:[{...image,revisionId:'stale'}]}),[])
+  assert.deepEqual(photos({...route,view:{media:[...route.view.media,...route.view.media]}}),[])
+  assert.deepEqual(photos({...route,id:'sibling'}),[])
+  assert.deepEqual(photos({...route,media:[]}),[])
+  assert.deepEqual(photos({...route,media:[{...image,publication:render.publication}]}),[])
+})
