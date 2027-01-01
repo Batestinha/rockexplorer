@@ -329,3 +329,39 @@ c.DBOS.destroy()
         self.assertEqual(request['action'],'research')
         self.assertEqual(request['marks'][0]['kind'],'unknown')
         self.assertEqual(request['unparsedMarks'],[dict(at='left')])
+
+    def test_grouped_viewer_preserves_individual_receipts(self):
+        peers=[self.add('second','pending',['two']),self.add('third','pending',['three'])]
+        l.migrate(self.db)
+        keys=[self.key]+peers
+        for key in keys:
+            root=w.STATE/key
+            root.mkdir()
+            w.write(root/'edition.json',dict(trace=dict(lines=[dict(climbId=key)],version=key,clean=key)))
+        with self.db:
+            self.db.execute("update job set stage='verified'")
+            self.db.execute("update topo_case set phase='browser'")
+        (w.RESIDENT/'jobs/active').mkdir(parents=True)
+        sent=[]
+        def rpc(op,body):
+            if op=='jobs':
+                return dict(holds=[],admission='clear',browserInspections=[],activeBrowser={'ticket':'prior'},heavySlot='shared')
+            if isinstance(body,list):
+                sent.append(body)
+                index=w.RESIDENT/'jobs/active'/w.sha(b'browser'+w.encode(body).encode())
+                w.write(index,'group-ticket')
+                return dict(queued='group-ticket')
+            self.assertEqual(body,dict(ticket='group-ticket'))
+            return dict(run='demo',ticket='group-ticket',views=[
+                dict(n=n,selected=item['id'],captureDigest=w.sha(item['id'].encode()),
+                     image=base64.b64encode(item['id'].encode()).decode()) for n,item in enumerate(sent[0])])
+        with patch.object(a,'rock',side_effect=rpc),patch.object(a,'verify_owner'):
+            a.browser(self.db,dict(key=self.key),{},w.STATE/self.key)
+            self.assertEqual(len(sent[0]),6)
+            for key in reversed(keys):
+                a.browser(self.db,dict(key=key),{},w.STATE/key)
+                visit=l.get(self.db,'views-'+key)['visits']['rockdb']
+                self.assertEqual([v['selected'] for v in visit['views']],[key,key])
+                for n in (0,1):
+                    self.assertEqual((w.STATE/key/f'rockdb{n}.png').read_bytes(),key.encode())
+        self.assertEqual(len(sent),1)
