@@ -54,19 +54,23 @@ def visual(task, data, native, check):
             break
         if result.get('native'):
             try:
-                answer = native()
+                answer = native(routed=True)
             except Exception as exc:
                 message = str(exc).lower()
                 code = ('limit' if any(s in message for s in ('usage limit','usage_limit','rate limit','quota'))
                         else 'auth' if any(s in message for s in ('auth','login'))
                         else 'invalid' if isinstance(exc, ValueError) else 'transient')
-                rpc('finish', lease=result['lease'], status=code)
+                outcome = rpc('finish', lease=result['lease'], status=code)
                 if not isinstance(exc, (ValueError, RuntimeError)):
                     raise
+                if code == 'transient' and not outcome.get('handoff'):
+                    continue
             else:
                 rpc('finish', lease=result['lease'], status='ok')
                 return answer
         elif 'answer' in result:
             return result['answer']
+        elif result.get('error') == 'transient' and not result.get('handoff'):
+            continue
         excluded.append(result['account'])
     raise Unavailable('No qualified visual route is available')

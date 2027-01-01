@@ -138,8 +138,6 @@ def ensure_runtimes(*,busy=False):
 
 
 def cooling_down():
-    if ai_routing.enabled():
-        return False
     resume=STATE/'resume.json'
     return resume.exists() and json.loads(resume.read_bytes())['after']>time.time()
 
@@ -148,7 +146,7 @@ def invoke(role,**data):
     if role=='vision':
         task=data.pop('task','draw')
         try:
-            return ai_routing.visual(task,data,lambda:run_adapter(role,data),check)
+            return ai_routing.visual(task,data,lambda routed=False:run_adapter(role,data,routed=routed),check)
         except ai_routing.Unavailable as exc:
             raise Pause(str(exc)) from None
     if role=='artwork':
@@ -157,7 +155,7 @@ def invoke(role,**data):
     return run_adapter(role,data)
 
 
-def run_adapter(role,data):
+def run_adapter(role,data,*,routed=False):
     check()
     if role=='vision' and cooling_down():
         raise Pause('model cooldown')
@@ -169,7 +167,7 @@ def run_adapter(role,data):
     result=subprocess.run(command,input=encode(data).encode(),capture_output=True)
     if result.returncode:
         reason=result.stderr.decode(errors='replace')[-680:]
-        if role=='vision' and ai_routing.enabled():
+        if role=='vision' and routed:
             if 'model unavailable' in reason:
                 raise RuntimeError(reason.splitlines()[-1])
             raise RuntimeError('visual inference failed')

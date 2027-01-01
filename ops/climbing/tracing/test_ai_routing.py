@@ -13,7 +13,7 @@ class Routing(unittest.TestCase):
     def test_shadow_invokes_once(self):
         self.rpc.return_value={'shadow':True}
         self.assertEqual(self.run_route(),{'local':True})
-        self.native.assert_called_once()
+        self.native.assert_called_once_with()
     def test_failover(self):
         self.rpc.side_effect=[{'account':'a','native':True,'lease':'x'}, {}, {'answer':{'ok':True}}]
         self.native.side_effect=RuntimeError('model unavailable: quota')
@@ -25,3 +25,23 @@ class Routing(unittest.TestCase):
         with self.assertRaises(a.Unavailable):
             self.run_route()
         self.native.assert_not_called()
+
+    def test_only_switch_after_second_transient(self):
+        requests = []
+        replies = iter([dict(account='a', error='transient', handoff=False),
+                        dict(account='a', error='transient', handoff=True),
+                        dict(answer={'ok': True})])
+        def request(op, **params):
+            requests.append(list(params['exclude']))
+            return next(replies)
+        self.rpc.side_effect = request
+        self.assertEqual(self.run_route(), {'ok': True})
+        self.assertEqual(requests, [[], [], ['a']])
+
+    def test_native_transient_retries_before_handoff(self):
+        lease = dict(native=True, account='a', lease='1')
+        self.rpc.side_effect = [lease, dict(handoff=False), {**lease, 'lease':'2'}, {}]
+        self.native.side_effect = [RuntimeError('model unavailable: network'), {'ok': True}]
+        self.assertEqual(self.run_route(), {'ok': True})
+        self.assertEqual(self.rpc.call_args_list[2].kwargs['exclude'], [])
+        self.native.assert_called_with(routed=True)
