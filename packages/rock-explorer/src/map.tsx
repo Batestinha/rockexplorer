@@ -26,7 +26,7 @@ import { label, useRead, type Item, type PageData } from './records'
 import { LayerDialog, type LayerSelection } from './layers'
 import { leadTitle } from './leads'
 import { type Choice, explores, writeExploration, useExplorationSettings, ExplorationControls, ExplorationLayers, explorationHit, openSearchAreaGroup } from './exploration'
-import { available, overlayChoices, cameraScope, openingCamera, extent, extendMapStyle, tileChoices, type Manifest } from './cartography'
+import { pathResults, available, overlayChoices, cameraScope, openingCamera, extent, extendMapStyle, tileChoices, type Manifest } from './cartography'
 
 const flagUrl=artworkUrl(flagSvg)
 
@@ -203,11 +203,12 @@ export default function ExplorerMap({ ctx, browseArea, onVisibility, query, sele
     if (global && !ctx.params.has('bounds') && frameItems.length) fit(map, frameItems)
   }, [active, map, places.data, query, selected, frameItems, global, ctx.params])
   // The shared map frames places. A walk is a line without a place of its own, so frame its path here.
+  const includeSegments=pathResults(search)
   const evidence=useMemo(()=>visibleMarkers.filter(row=>
-    row.kind==='PATH_SEGMENT' && row.details.arrivalEvidence===true && row.id!==selected?.id &&
-    row.lifecycle!=='ARCHIVED' && appearance.access && !appearance.hiddenKinds?.includes(row.kind) &&
+    row.kind==='PATH_SEGMENT' && (includeSegments || row.details.arrivalEvidence===true) && row.id!==selectedId &&
+    row.lifecycle!=='ARCHIVED' && row.lifecycle!=='BUSTED' && appearance.access && !appearance.hiddenKinds?.includes(row.kind) &&
     !appearance.hiddenStages?.includes(row.lifecycle && row.lifecycle!=='SCOUTED'?row.lifecycle:'DEVELOPMENT_STARTED')
-  ) as Item[],[visibleMarkers,selected?.id,appearance])
+  ) as Item[],[visibleMarkers,selectedId,appearance,includeSegments])
   useAreaPaths(active ? map : undefined, evidence)
   useSelectedPath(active ? map : undefined, selected)
   const walk = selected?.kind === 'APPROACH' || (selected?.kind === 'PATH_SEGMENT' && selected.geometry?.type === 'LineString')
@@ -298,6 +299,14 @@ export default function ExplorerMap({ ctx, browseArea, onVisibility, query, sele
   const msg = places.failed ? t('Places unavailable','Locais indisponíveis')
     : places.data && places.data.total > items.length ? t('Only the first results are mapped','Só os primeiros resultados estão no mapa')
     : global && places.data && !extent(frameItems) ? t('No mapped results','Sem resultados no mapa') : null
+  const caption = catalog && tile && trace?.details.journey && traceCaption(t, trace.details.journey, trace)
+  // These labels can appear after the initial fit or during a gesture. Keep
+  // them with the trace key instead of moving the camera as markers arrive.
+  const placeKeys = <>
+    {display.key}
+    {display.pending&&!display.failed&&!msg&&<span className="rx-inventory" role="status">{t('Loading places…','A carregar locais…')}</span>}
+    <WaitingPlaces ctx={ctx} map={map??null} active={Boolean(active && catalog && !locations)} />
+  </>
   return <><section className="rx-map rockexplorer-workspace" aria-label={t('Map','Mapa')}>
     {choices.length>0&&<DialogPanel open unmountOnClose title={t('Choose an object','Escolha um objeto')} onDismiss={()=>setChoices([])}>
       <div className="rx-group" data-map-place-chooser={choices.every(hit=>hit.kind==='place')||undefined}>
@@ -310,11 +319,9 @@ export default function ExplorerMap({ ctx, browseArea, onVisibility, query, sele
         </span>
       </button>)}</div>
     </DialogPanel>}
-    {display.key}
-    {display.pending&&!display.failed&&!msg&&<span className="rx-inventory" role="status">{t('Loading places…','A carregar locais…')}</span>}
+    {!caption && placeKeys}
     {display.failed&&!msg&&<Alert className="rx-map-status" tone="info" title={t('Some places could not be loaded','Não foi possível carregar alguns locais')}
       action={<Button flat onClick={display.retry}>{t('Retry','Repetir')}</Button>} />}
-    <WaitingPlaces ctx={ctx} map={map??null} active={Boolean(active && catalog && !locations)} />
     {catalog && tile ? <ExplorerProvider kitControls locale={ctx.lang} t={mapText}>
       <CatalogMap key={scope} trackedLocation={trackedLocation} discoveryLegend={explores(ctx)?discoveryLegendGroups(
           settings.focus==='explore'?undefined:{settings,write:writeExploration}
@@ -380,8 +387,9 @@ export default function ExplorerMap({ ctx, browseArea, onVisibility, query, sele
         }
       }} />}
   </section>
-  {catalog && tile && trace?.details.journey && <div className="rx-walk-key" role="status">
-    {traceCaption(t, trace.details.journey, trace)}
-  </div>}
+  {caption && <>
+    <div className="rx-walk-key" role="status">{caption}</div>
+    <div className="rx-walk-notices">{placeKeys}</div>
+  </>}
   </>
 }

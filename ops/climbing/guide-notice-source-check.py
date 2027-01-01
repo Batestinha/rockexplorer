@@ -32,7 +32,7 @@ def verify(signer):
         claim = dict(key='guide_index:'+rid,withdrawn=False,claimIds=[digest('assessment')],
                      fields=dict(sources=[ref.copy()]))
         chart = {rid:dict(state=dict(record=rec,contributions=[claim]))}
-        def prepare(document, guide='Fixture', attach=False, delivered=False, omit=False):
+        def prepare(document, guide='Fixture', attach=False, delivered=False, omit=False, edition=None):
             # Seal all request-controlled hashes and the mock projected rule
             # around the selected file. Self-consistency alone cannot pass.
             (proof/'authorized').write_text(document+'\n')
@@ -55,6 +55,8 @@ def verify(signer):
             value = dict(sectorRevision=4,noticeCitation=citation)
             if delivered:
                 value['noticeBasis'] = 'delivery'
+            if edition is not None:
+                value['noticeEdition'] = edition
             if not attach:
                 value['accessRules'] = [rule]
             finding = digest([assessment,value])
@@ -119,6 +121,20 @@ def verify(signer):
         test.assertRaisesRegex(ValueError,'citation only',signer.preflight,bad,chart)
         save(proof/'library.json',dict(policy,held=[original]))
         test.assertRaises(ValueError,signer.preflight,packet,chart)
+        name = 'Original.pdf'
+        for ref in rec['sources']:
+            ref.update(guide=None, title=name)
+        packet,rule,_ = prepare(original,name,attach=True,delivered=True,edition='Fixture')
+        rec['information'] = dict(accessRules=[rule])
+        save(proof/'library.json',policy)
+        test.assertRaisesRegex(ValueError,'unique noticeEdition',signer.preflight,packet,chart)
+        test.assertRaisesRegex(ValueError,'unique noticeEdition',signer.validate)
+        policy['documents'][1]['edition']['title'] = 'Unrelated'
+        save(proof/'library.json',policy)
+        signer.preflight(packet,chart)
+        test.assertEqual(signer.validate(),[packet])
+        rec['sources'][1]['title'] = 'original.pdf'
+        test.assertRaisesRegex(ValueError,'exact legacy filename',signer.preflight,packet,chart)
     print('PASS notice preflight, projection, receipt readback, registered files, owner match, duplicates and holds')
 
 

@@ -1,3 +1,4 @@
+import { segmentLine } from './cartography'
 import { useEffect } from 'react'
 import { Marker, type Map as LibreMap } from 'maplibre-gl'
 import type { Item } from './records'
@@ -11,14 +12,15 @@ const ink = '#c21863'
 // A segment is selectable even when no approach uses it. Keep it independent
 // of routing, access overlays and other segments, including any across a gap.
 export function useSelectedPath(map: LibreMap | undefined, item: Item | undefined) {
-  const line = item?.kind === 'PATH_SEGMENT' && item.geometry?.type === 'LineString' ? item.geometry : undefined
+  const line = item && segmentLine(item)
   useEffect(() => {
-    if (!map || !line || line.coordinates.length < 2) return
+    if (!map || !line) return
     const points = [line.coordinates[0]!, line.coordinates.at(-1)!]
     // Parking pins live above the canvas. A ring at the very same point
     // must remain visible without stealing the pin's click or moving it.
     const rings = points.map(point => {
       const element = document.createElement('span')
+      element.className = 'rx-path-end'
       element.setAttribute('aria-hidden', 'true')
       Object.assign(element.style, {
         pointerEvents: 'none', zIndex: '1', boxSizing: 'border-box', width: '16px', height: '16px',
@@ -63,8 +65,10 @@ const edge = evidence + '-stroke', border = evidence + '-halo'
 export function useAreaPaths(map: LibreMap | undefined, items: readonly Item[]) {
   useEffect(() => {
     if (!map || !items.length) return
-    const features = items.flatMap(({ id, geometry }) => geometry?.type === 'LineString'
-      ? [{ type: 'Feature' as const, properties: { id }, geometry }] : [])
+    const features = items.flatMap(item => {
+      const geometry = segmentLine(item)
+      return geometry ? [{ type: 'Feature' as const, properties: { id: item.id }, geometry }] : []
+    })
     if (!features.length) return
     const paint = () => {
       if (!map.style || map.getLayer(edge) || !map.getStyle()) return

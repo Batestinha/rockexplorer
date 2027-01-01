@@ -53,6 +53,32 @@ value contains one or more of grade (null or {system,value}), roped (full object
 
 This release amends a single current guide_index contribution on a public, active, same-sector route or pitch. It increments both revisions and retains evidence, prior change history and rating authority. Human-created, confirmed, held, pending, multi-source and conflicting corrected fields require separate review. Check the preview and revisions before publishing. On uncertainty, use rock receipt with the exact delivery digest and read current records. Never resubmit an unconfirmed outcome.
 
+## Linked route entries
+
+Read both identities and their source subjects, current parent and ancestor revisions first. Choose the same physical face explicitly. A shared SECTOR may retain unresolved physical placement. A shared CLIFF must already own both routes or be in the same CREATE. For separate formation decisions see /library/guide-hierarchy.md. Never recreate an existing route to link it.
+
+Use the following variant object in either operation. Amend pitch membership separately. The three digests for the registered original, the listing or amendment assessment, and the same-face assessment must be distinct. Bind both identities and marks, the original locators, the relationship, the status decision and any placement uncertainty in the retained assessments.
+
+```json
+{
+  "base":{"id":"<base UUID>","revision":1,"subjectId":"<base source subject UUID>"},
+  "parent":{"id":"<common parent UUID>","revision":1},
+  "subjectId":"<alternate source subject UUID>",
+  "sourceId":"<shared guide source UUID>",
+  "original":"<original SHA256>",
+  "capture":"<exact registered HTTPS capture URL>",
+  "faceEvidence":"<same-face assessment SHA256>",
+  "status":"PROJECT"
+}
+```
+
+Use PROJECT, ESTABLISHED or UNKNOWN explicitly. PROJECT requires grade null and verbatim gradeReadings. No completion, establishment, grade or location follows from the link. Existing activity and community rating authority remain independent. For a file use capture null. Existing file claims need the original digest in claimIds. An unproven older file binding needs separate investigation. Keep a single active source claim on each route and distinct subjects. The base must be an active ordinary route. Chains, self-links, duplicate marks, protected identities and stale dependencies fail.
+
+* **New alternate** — use atlas-listings-v2. Set draft.climbs[i].variant, the alternate’s own label and listing evidence, and subjectId equal to the new route UUID. Set contribution.claimIds to [listing evidence, original]. Set fields.route.variantOfId to the base UUID in the route structure above and add fields.route.variantStatus equal to status. For an existing base include {id,kind:"ROUTE",name,parent,rev} in places. For a base or parent created in this request set its variant reference revision to 0. For a new file base set bindOriginal true on its draft climb and include original second in its claimIds for future links. Keep the whole graph together within 4800 records and 128 links. Check changes in rock receipt, including variant.base, parent, status, printedLabel, grade and gradeReadings.
+* **Both already exist** — use one correct ropedFacts AMEND at the alternate’s current revision. Supply value with variant, previousBase (current linked UUID or null), grade and gradeReadings as above. Supply printedLabel only to fill an absent mark. For a legacy target retain the exact legacy inspection seal below. On a legacy web target put the witness with key "variant" first, then the mark if supplied, then the readings. Preview with one packet and no media. Check previousBase, variantOfId, variantStatus, parentId, printedLabel, readings, baseline and displayed grade before publishing the identical packet. Reinspect on any stale result or if the public sibling set exceeds the preview bound of 256.
+
+After a confirmed receipt compare both directions in Explorer and the saved pack. Each heading uses its own mark. Verify the linked UUIDs, verbatim readings, displayed grade and activity independently.
+
 ## Linked source alternatives
 
 When there is no single normalized protection style, keep roped.protectionStyle UNKNOWN. To state alternatives, supply separate classifications for the route and independently for each affected pitch. Use at least two distinct STYLE rows with distinct stable ids and verbatim text. Give all STYLE rows on that record the same sourceId, sourceDate (if present) and nonempty ordered evidenceIds. On create, supply these under contribution.fields.information.classifications with schemaVersion 1 on information and [listing evidence hash] on each row. On AMEND supply value.classifications with [assessment] per row. Explorer presents those co-cited STYLE rows as alternatives, preserving order and wording. Use TYPE for other classifications. A known protection style takes precedence. MIXED denotes a single mixed line. Measured counts remain independent. Explorer never parses the wording to set a protection enum or copies route options onto a pitch.

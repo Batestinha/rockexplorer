@@ -5,7 +5,7 @@ Use this AMEND for a marked photograph shared by a cliff and its routes, or for 
 1. Inspect the authorized capture and its asset-index.json. Use the SHA256 of the page JSON as SOURCE. Count both the gallery in galleries and the entry within that gallery from 1. Choose original for exact archived JPEG bytes, or image for the exact indexed JPEG rendition. A PNG original requires an explicit choice of image. No conversion or remote download occurs.
 2. Run `rock gallery SOURCE GALLERY ENTRY original` (or use image) for read-only checks. Compare web, sha256 and byteSize with the reviewed entry. A service pin mismatch stops before staging. Report it for release verification.
 3. Run `rock stage-web SOURCE GALLERY ENTRY original` with the reviewed variant. Keep the resolved stage response. Set asset to the entire assets[sha256] object including receipt and web. Keep run for staged. If queued, retrieve the same ticket using rock jobs. Check uncertain outcomes before resubmitting.
-4. Use `rock record` for current sector, cliff and route revisions and the matching sources. Use the route source's guide, sourceId and exact subjectId. The subject can differ from the route ID. Each route must cite the exact capture URL through an active contribution and have a verified printedLabel. The cliff need not cite the same page. A different page, hold, pending edit, inactive route, changed parent or mismatching mark blocks the operation.
+4. Use `rock record` for current sector, cliff and route revisions and the matching sources. The source subject can differ from the route ID. For webPhoto and webPanel use the route source's guide, sourceId and exact subjectId. Each route must cite the exact capture URL through an active contribution and have a verified printedLabel. For independent route citations see webSourcePanel below. The cliff need not cite the same page. A hold, pending edit, inactive route, changed parent or mismatching mark blocks the operation.
 
 ## Native revision
 
@@ -24,6 +24,27 @@ action = {recordId,revision,decision:"enrich",finding:edit.finding}
 For a shared panel, start with the cliff action and a webPanel edit using firstValue. Provide 1–64 unique members in reviewed legend order. Follow with exactly one route action and webLink edit per member in that same order. Each link value is `{parent:cliffId,hash:asset.sha256,id:routeId}`. Use one field string per edit. Include every target exactly once, with its current revision. The same marked PHOTO and ordered problemIds appear on all targets without drawn paths.
 
 For a standalone photograph use exactly one route action and a webPhoto edit using firstValue with a single member. Only that route gains a PHOTO, without a shared legend.
+
+## One indexed original across independent route sources
+
+Choose `webSourcePanel` for one additional original on a cliff and its explicitly reviewed active routes. Use steps 1–3 with `original` and the same webGallery AMEND envelope, cliff first, then one webLink per member in legend order. Include one packet and one stage run. Use the current importer digest. The packet's original is the archived **page** digest. For its public credit use the sourceId and guide (title if null) of a selected active citation with the exact captured URL. At least one such citation must back the credit. Other members can have independent sources, including a different URL or a null guide.
+
+Read each current route with `rock record`. Choose its own complete sources entry, keeping every field, including nulls. Review the route identity against that source and separately review the route and printed mark against the indexed original. Supply SHA256 digests of those assessments as sourceAssessment and panelAssessment. The capture URL, the publisher, the name and the digital ordinal cannot establish either relationship by themselves.
+
+```js
+member = {id:routeId,revision:routeRevision,number:printedLabel,
+          source:completeRouteSource,sourceAssessment,panelAssessment}
+firstValue = {asset,caption,sectorRevision,parent:{id:cliffId,revision:cliffRevision},members}
+firstEdit = {field:"webSourcePanel",assessment:cliffAssessment,value:firstValue,
+             finding:hash([cliffAssessment,firstValue])}
+linkValue = {parent:cliffId,hash:asset.sha256,id:member.id,panel:firstEdit.finding}
+linkEdit = {field:"webLink",assessment:member.panelAssessment,value:linkValue,
+            finding:hash([member.panelAssessment,linkValue])}
+```
+
+Build the usual enrich actions and review digest after computing all findings. A change to any member changes the cliff finding and every link. Use 1–64 unique routes and source subjects on this cliff. Each mark must be distinct and match both the route and its verified active contribution. A source must resolve uniquely by sourceId and subjectId with exactly the supplied fields. A withdrawn or ambiguous witness, a stale revision, a hold, a protected source, an existing or suppressed copy or a drawing using these bytes stops the whole panel. Reinspect the named record. Do not create a citation, change a mark or use webBind to get past a rejection.
+
+Check preview and receipt webGallery on every row. Compare asset.web, both assessment digests in each ordered member, photo.problemIds, the same guide-plate ID and photo.versionId equal to `web-panel:` plus firstEdit.finding. Check existing source entries, drawings, lead media and other views independently. Explorer exposes the same association as media.revisionId and view.media.versionId. Compare the additional original, ordered legend, digital numbering and default view in both applications and a refreshed saved copy. An older copy can lack the new association.
 
 ## Link a previously published standalone photograph
 

@@ -1,0 +1,67 @@
+--- a/authorize.py
++++ b/authorize.py
+@@ -47,3 +47,4 @@
+         witnesses = value.get('witnesses')
+-        require(isinstance(witnesses, list) and 1 <= len(witnesses) <= 65, 'Missing archive evidence')
++        limit = 66 if 'variant' in value else 65
++        require(isinstance(witnesses, list) and 1 <= len(witnesses) <= limit, 'Missing archive evidence')
+         for witness in witnesses:
+@@ -446,3 +447,21 @@
+         inherited=bool(corrected(packet,chart))
+-    if inherited or packet['plan']['subject'] in ('physicalParent','documentaryPhoto') or physicalAccess:
++    subject=packet['plan']['subject']
++    origins=[e['value']['webOrigin'] for e in packet['edits']
++             if subject in ('physicalParent','hierarchy') and e.get('value',{}).get('webOrigin')]
++    variants=[e['value']['variant'] for e in packet['edits']
++              if e.get('field')=='ropedFacts' and 'variant' in e['value']]
++    if origins or variants:
++        check(not read(Path('assets.json')) and len(read(Path('plans.json'))['packets'])==1,
++              'Use a dedicated route or formation request without media')
++        capture=grade_capture(root,chapter)
++        check(all(ref['capture']==capture for ref in origins+variants),'Wrong original route capture')
++        if origins:
++            from ops.formation_index import corrected
++            check(capture and len(origins)==len(packet['edits']) and not corrected(packet,chart),
++                  'Use one exact web capture for every formation without copied ancestry')
++            check(subject!='hierarchy' or len(origins)==1,'Restore one original cliff at a time')
++        if variants:
++            check(len(variants)==len(packet['edits'])==1 and variants[0]['original']==chapter,
++                  'Use one route decision on the reviewed original')
++    if inherited or (subject=='physicalParent' and not origins) or subject=='documentaryPhoto' or physicalAccess:
+         audit=exact_access_document(packet,read(root/'library.json'),(root/'authorized').read_text().splitlines(),physicalAccess,chart)
+@@ -715,3 +734,15 @@
+     for edit in p['edits']:
++        if edit.get('field')=='ropedFacts' and 'variant' in edit['value']:
++            v=edit['value']['variant']
++            ids.update(str(uuid.UUID(ref['id'])) for ref in (v['base'],v['parent']))
++            check(len(p['edits'])==1,'Use one variant per transaction')
++            # Include active public siblings for mark and reverse-edge checks.
++            # The locked owner independently checks the entire graph.
++            siblings=query("SELECT coalesce(json_agg(id),'[]') FROM (SELECT id FROM climbing.records WHERE "
++                           "state#>>'{record,parentId}'="+literal(v['parent']['id'])+
++                           " AND state#>>'{record,kind}'='ROUTE' AND state#>>'{record,visibility}'='PUBLIC'"
++                           " AND state#>>'{record,stage}'<>'ARCHIVED' LIMIT 257) routes")
++            check(len(siblings)<=256,'Route neighborhood exceeds preview limit')
++            return public_graph(ids|set(siblings))
+         if edit.get('field')=='ropedFacts' and 'sequence' in edit['value']:
+             pitches=edit['value']['sequence']['pitches']
+@@ -1015,5 +1046,5 @@
+                                               assessment=e['assessment'],original=packet['original'])
+-        if e.get('field')=='ropedFacts' and 'legacy' in e['value']:
++        if e.get('field')=='ropedFacts' and ('legacy' in e['value'] or 'variant' in e['value']):
+             snapshot,=[x['state'] for x in read(folder/'after.json') if x['state']['record']['id']==rid]
+-            check(digest(snapshot)==projected[rid]['after'],'Legacy route readback changed')
++            check(digest(snapshot)==projected[rid]['after'],'Route readback changed')
+             done[-1]['ropedFacts']=projected[rid]['ropedFacts']
+--- a/ops/project.mjs
++++ b/ops/project.mjs
+@@ -97,4 +97,8 @@
+       ...(p.edits[i].field==='boulderGrades'||(p.edits[i].field==='ropedFacts'&&
+-          ['grade','gradeReadings','printedLabel'].some(k=>Object.hasOwn(p.edits[i].value,k)))?{[p.edits[i].field]:{
++          ['grade','gradeReadings','printedLabel','variant'].some(k=>Object.hasOwn(p.edits[i].value,k)))?{[p.edits[i].field]:{
++        ...(p.edits[i].value.variant?{variant:p.edits[i].value.variant,previousBase:p.edits[i].value.previousBase,
++          variantOfId:next.record.route.variantOfId,variantStatus:next.record.route.variantStatus,
++          previousLabel:graph.get(a.recordId).record.printedLabel??null,printedLabel:next.record.printedLabel,
++          parentId:next.record.parentId}:{}),
+         ...(p.edits[i].value.legacy?{legacy:p.edits[i].value.legacy}:{}),
+         ...(p.edits[i].field==='ropedFacts'&&p.edits[i].value.legacy?{

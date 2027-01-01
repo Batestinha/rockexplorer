@@ -5347,6 +5347,14 @@
                     }
                   ]
                 },
+                "variantStatus": {
+                  "type": "string",
+                  "enum": [
+                    "PROJECT",
+                    "UNKNOWN",
+                    "ESTABLISHED"
+                  ]
+                },
                 "belays": {
                   "type": "array",
                   "items": {

@@ -1,0 +1,15 @@
+--- a/project.py
++++ b/project.py
+@@ -127,3 +127,12 @@
+     check(set(p)=={'original','inspect'} and p['original'] in Path('proof/authorized').read_text().splitlines(),'Source scope')
+     check(isinstance(p['inspect'],list) and 1<=len(p['inspect'])<=128,'Expected 1 to 128 identities')
++    if any('accessHistory' in v for v in p['inspect']):
++        from ops.access_history import inspect
++        check(len(p['inspect'])==1 and not read(Path('assets.json')),
++              'Inspect one public access history without assets')
++        v,=p['inspect']
++        audit=inspect(v,query,spatial_template('accessSQL'))
++        row=dict(id=v['id'],revision=audit['head'],accessHistory=audit,inspectionId=v['inspectionId'])
++        with Path('projection.json').open('xb') as f:f.write(encode(dict(status=[row],readOnly=True)))
++        sys.exit(0)
+     ids=','.join(literal(v['id']) for v in p['inspect'])

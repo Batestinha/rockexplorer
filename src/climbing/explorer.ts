@@ -1,6 +1,6 @@
 import {activeNoticeCitations,noticeCatalogue,type NoticeCitation} from './notice-citation.js';
 import {facetMatcher, facets, qualityOrder, validChoice, type Facet} from './explorer-filters.js';
-import {treeLevel} from './explorer-tree.js';
+import {includePath,treeLevel} from './explorer-tree.js';
 import {PendingGuideMapsSchema} from './ingestion-preparation.js';
 import {TopoPresentationSchema,type TopoPresentation} from '../model.js';
 import {characteristicReferences} from './characteristics.js';
@@ -182,6 +182,7 @@ function listDetails(details:Record<string,unknown>){
 export class ClimbingExplorerIndex{
   readonly records:ReadonlyMap<string,ClimbingRecord>;
   private readonly entries:Map<string,ClimbingExplorerEntry>;
+  private readonly variants=new Map<string,string[]>();
   private readonly children=new Map<string,string[]>();
   /** recordUnlocated answers for this graph, shared by every view built from it. */
   private readonly unlocatedMemo=new Map<string,boolean>();
@@ -216,6 +217,11 @@ export class ClimbingExplorerIndex{
     if(originalPhotos?.size)publicationIndex(this.records,originalPhotos);
     for(const {record} of entries){
       ClimbingRecordSchema.parse(record);
+      const base=record.route?.variantOfId;
+      if(base&&record.stage!=='ARCHIVED'&&!this.history(record.id)&&this.resolve(record.id)===record.id){
+        const ids=this.variants.get(base)??[];
+        ids.push(record.id);this.variants.set(base,ids);
+      }
       if(record.parentId){if(!this.records.has(record.parentId))throw Error('Explorer graph is not closed');
         const children=this.children.get(record.parentId)??[];children.push(record.id);this.children.set(record.parentId,children);}
       for(const host of [record.climb?.rockId,record.climb?.routeId])if(host&&host!==record.parentId){
@@ -516,6 +522,15 @@ export class ClimbingExplorerIndex{
     const summary=r.kind==='ROUTE'?routeSummary(r,id=>this.records.get(id)):null,grade=summary?.grade??r.grade;
     const history=this.history(id);
     const children=this.children.get(id)??[];
+    const link=(key:string)=>{
+      const peer=this.records.get(key);
+      if(!peer||peer.kind!=='ROUTE'||peer.parentId!==r.parentId||peer.stage==='ARCHIVED'||
+        this.history(key)||this.resolve(key)!==key)return [];
+      return [{id:key,kind:peer.kind,name:pathLabel(peer).name,
+        ...(peer.printedLabel&&!fieldVerification(peer,'printedLabel')?{printedLabel:peer.printedLabel}:{})}];
+    };
+    const variantBase=r.route?.variantOfId?link(r.route.variantOfId)[0]:undefined;
+    const variants=(this.variants.get(id)??[]).flatMap(link);
     const historicalRoutes=children.flatMap(key=>{
       const child=this.records.get(key);
       return child?.kind==='ROUTE'&&child.stage!=='ARCHIVED'&&this.resolve(key)===key&&this.history(key)?
@@ -525,6 +540,8 @@ export class ClimbingExplorerIndex{
     const direct=children.filter(key=>!this.history(key)||history&&r.kind==='ROUTE'),details:Record<string,unknown>={...(r.searchArea?{searchArea:r.searchArea}:{}),
       disciplineMix:this.disciplineMix(r.id),
       ...(history?{routeHistory:{status:history.status,reason:history.reason,guide:history.guide}}:{}),
+      ...(variantBase?{variantBase}:{}),...(!history&&variants.length?{routeVariants:variants}:{}),
+      ...(r.kind==='ROUTE'&&r.printedLabel?{printedLabel:r.printedLabel}:{}),
       ...(historicalRoutes.length?{historicalRoutes}:{}),
       ...(this.parkingBounds.has(r.id)?{parkingBounds:this.parkingBounds.get(r.id)}:{}),
       ...(this.openingBeyondOutline(r)?{openingBounds:this.openingBounds.get(r.id)}:{}),
@@ -628,7 +645,7 @@ export class ClimbingExplorerIndex{
       unresolvedSourceFields:r.sourceResolution?.unresolved??[],possibleDuplicates:this.duplicates.get(r.id)??[]};
     const item:ClimbingExplorerItem={view,id:r.id,parentId:r.parentId,kind:r.kind,name:climbingRecordName(r),description:r.description,
       source,sourceId:native?.[1]??sourceRef?.sourceId??r.id,subjectId:native?.[2]??sourceRef?.subjectId??r.id,
-      context:r.generated,geometry,extent:isClimb(r.kind)?null:r.spatial.footprint,revision:r.revision,updatedAt,details,media,
+      context:r.generated,geometry,extent:isClimb(r.kind)||r.kind==='PATH_SEGMENT'?null:r.spatial.footprint,revision:r.revision,updatedAt,details,media,
       rootIds:path.filter(p=>['REGION','AREA','SECTOR'].includes(p.kind)).map(p=>p.id),lifecycle:r.stage,
       provenance:{owner:'ROCKEXPLORER',sources:sourceReferences??r.sources,...(createdByHuman!==undefined?{createdByHuman}:{}),
         ...(humanEdited!==undefined?{humanEdited}:{}),...(r.discoveryOrigins?.length?{discoveryOrigins:r.discoveryOrigins}:{}),generated:r.generated,aliases:this.aliasesFor(id)},path,
@@ -644,7 +661,7 @@ export class ClimbingExplorerIndex{
     const accepts=facetMatcher(q,id=>this.item(id)??undefined);
     const items=(q.parent&&!parent||q.within&&!within||q.related&&!related)?[]:[...this.records.keys()].flatMap(id=>{
       const item=this.item(id)!;if(item.details.routeHistory)return [];
-      if(item.kind==='PATH_SEGMENT'&&(!item.geometry||(!q.q&&q.kind!=='PATH_SEGMENT'&&!this.arrivals.has(id))))return [];
+      if(!includePath(item,!!search,q.kind))return [];
       if(q.browse&&item.context&&isMachinePlace(item)||q.placeUnknown&&!placeNotKnown(item))return [];
       if(search){const rank=search(item,`${item.description} ${this.records.get(id)!.climb?.locationHint?.description??''} ${facilitySearchText(this.records.get(id)!.facility)}`);
         if(rank===null)return [];ranks.set(id,rank);}
@@ -681,7 +698,7 @@ export class ClimbingExplorerIndex{
       q.bounds||q.facilityBoard||q.facilityClimbing||facets.some(key=>q[key]));
     const level=treeLevel<ClimbingExplorerItem>(q.parent&&!this.resolve(q.parent)?[]:items,id=>this.item(id)??undefined,{
       parent:q.parent?this.resolve(q.parent):null,within:q.within?this.resolve(q.within):null,filtered,
-      kind:q.kind,hideEmpty:q.hideEmptyBoulders});
+      kind:q.kind,search:!!q.q.trim(),hideEmpty:q.hideEmptyBoulders});
     return {schemaVersion:1 as const,contract:'rockexplorer.explorer-page.v1' as const,
       items:level.items.slice(q.offset,q.offset+q.limit).map(({view,details,...summary})=>({...summary,details:listDetails(details)})),
       total:level.items.length,unlocated:level.items.filter(i=>!i.geometry&&!i.extent).length,offset:q.offset,limit:q.limit,
@@ -718,7 +735,7 @@ export class ClimbingExplorerIndex{
     const pending=[...selected];
     for(let i=0;i<pending.length;i++){
       const record=this.records.get(pending[i]!);if(!record)continue;
-      for(const id of [...ropedReferences(record),...characteristicReferences(record),...this.item(record.id)?.path.map(p=>p.id)??[]])if(this.records.has(id)&&!selected.has(id)){
+      for(const id of [...ropedReferences(record),...this.variants.get(record.id)??[],...characteristicReferences(record),...this.item(record.id)?.path.map(p=>p.id)??[]])if(this.records.has(id)&&!selected.has(id)){
         selected.add(id);pending.push(id);
         if(selected.size>maximum*2)throw new ClimbingExplorerBoundError('Route closure exceeds snapshot bound');
       }

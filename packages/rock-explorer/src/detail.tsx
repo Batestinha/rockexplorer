@@ -9,7 +9,7 @@ import { ActionMenu, Alert, Button } from '@topomare/ui'
 import { BookOpen, BookPlus, BookmarkPlus, Camera, CircleCheck, CircleSlash, Ellipsis, Footprints, MapPinned, Move, Pencil, PenTool, Plus, Route as PathIcon, Spline, Mountain } from 'lucide-react'
 import { contextualActions, type ToolAction } from './actions'
 import type { Context } from '@rock/contract'
-import { grade, isClimb, label, marked, unlocated, useRead, type Entry, type Item, type PageData, type Observation, type Translate } from './records'
+import { grade, lineAccuracy, isClimb, label, marked, unlocated, useRead, type Entry, type Item, type PageData, type Observation, type Translate } from './records'
 import { SectorGuide } from './SectorGuide'
 import { readSector, type GuideActions } from './guide'
 import { guidePlace } from './album'
@@ -237,6 +237,17 @@ export function Detail({ ctx, item, showMap, guide, restoreScroll }: {
       {t('Back to guide map','Voltar ao mapa do guia')}</Button>}
     <div><small>{label(t,kind)}{unlocated(item) && <> · {t('Unlocated','Por localizar')}</>}</small>
       <h2><ObjectIcon kind={item.kind} context="heading" mix={item.details.disciplineMix} lang={ctx.lang}/><GuideName item={item} t={t} /> {difficulty && !details.gradeDerived && <span className="rx-grade">{difficulty}{marked(item,'grade') && <Mark t={t} />}</span>}</h2>
+      {kind==='ROUTE' && details.route?.variantStatus && <p>{details.route.variantStatus==='PROJECT'
+        ? t('Project','Projeto') : details.route.variantStatus==='ESTABLISHED'
+          ? t('Established route','Via estabelecida') : t('Status unknown','Estado desconhecido')}</p>}
+      {kind==='ROUTE' && details.variantBase && details.variantBase.id===details.route?.variantOfId &&
+        <button type="button" className="rx-pitch-owner" onClick={()=>navigate('explore',{selected:details.variantBase!.id})}>
+          {t('Variant of','Variante de')} · {[details.variantBase.printedLabel,details.variantBase.name].filter(Boolean).join(' · ')}
+        </button>}
+      {kind==='ROUTE' && details.routeVariants?.map(peer=>
+        <button type="button" className="rx-pitch-owner" key={peer.id} onClick={()=>navigate('explore',{selected:peer.id})}>
+          {t('Variant','Variante')} · {[peer.printedLabel,peer.name].filter(Boolean).join(' · ')}
+        </button>)}
       {pitchOwner && <button className="rx-pitch-owner" type="button" onClick={()=>navigate('explore',{selected:pitchOwner.owner.id})}>
         {t('Route','Via')} · <GuideName item={pitchOwner.owner} t={t}/>{pitchOwner.suffix}
       </button>}
@@ -245,7 +256,7 @@ export function Detail({ ctx, item, showMap, guide, restoreScroll }: {
     </div>
     <Restrictions scope={scope} ctx={ctx} item={item} />
     <div className="rx-actions">
-      {!history && isClimb(kind) && <Button variant="primary" icon={<BookPlus />} onClick={() => navigate('log',{selected:id})}>{t('Log ascent','Registar ascensão')}</Button>}
+      {!history && isClimb(kind) && <Button variant="primary" icon={<BookPlus />} onClick={() => navigate('log',{selected:id})}>{details.route?.variantStatus==='PROJECT'?t('Log activity','Registar atividade'):t('Log ascent','Registar ascensão')}</Button>}
       {!history && showMap && (kind !== 'APPROACH' || !!walk) && <Button icon={<MapPinned />} onClick={showMap}>{t('Show on map','Ver no mapa')}</Button>}
       <Button icon={<BookmarkPlus />} onClick={() => navigate('collections',{selected:id})}>{t('Save','Guardar')}</Button>
       {tools.slice(0, direct).map(action => { const Icon = toolIcons[action.id]; return <Button key={action.id} icon={<Icon />}
@@ -280,7 +291,17 @@ export function Detail({ ctx, item, showMap, guide, restoreScroll }: {
           : t('A dotted pin is for browsing only. Do not use it for directions.','O marcador pontilhado serve apenas para consulta. Não o use para navegação.')} />}
     {!history && isClimb(kind) && item.view?.ancestors.at(-1)?.kind==='SECTOR' && !details.climb?.rockId &&
       <Alert tone="info" title={t('Exact rock pending','Rocha por identificar')} />}
-    {kind !== 'APPROACH' && details.approximate && (item.extent || item.geometry) && <Alert tone="info" title={details.certainty==='UNKNOWN'
+    {kind === 'PATH_SEGMENT' && <section className="rx-there">
+      {unlocated(item) ? <h3>{t('Recorded line unavailable','Linha registada indisponível')}</h3> : <>
+        <h3>{t('Mapped path segment','Troço de caminho no mapa')}</h3>
+        <p>{lineAccuracy(item,t)}</p>
+        <p>{t('The circles mark the ends of the recorded line. They do not identify a trailhead or destination.',
+          'Os círculos marcam os extremos da linha registada. Não identificam o início do percurso nem o destino.')}</p>
+      </>}
+      <strong>{t('For reference only. Do not use for navigation. This segment does not establish a continuous approach or permission to pass.',
+        'Apenas para consulta. Não usar para navegação. Este troço não confirma uma aproximação contínua nem autorização de passagem.')}</strong>
+    </section>}
+    {kind !== 'PATH_SEGMENT' && kind !== 'APPROACH' && details.approximate && (item.extent || item.geometry) && <Alert tone="info" title={details.certainty==='UNKNOWN'
       ? t('Location unknown','Localização desconhecida') : details.veryRough || details.certainty==='VERY_UNCERTAIN'
       ? t('Very uncertain location','Localização muito incerta') : details.sketch || details.certainty==='ESTIMATED'
       ? t('Estimated location','Localização estimada') : t('Approximate location','Localização aproximada')}

@@ -29,7 +29,7 @@ export function routeSummary(record:ClimbingRecord,lookup:(id:string)=>ClimbingR
   const grades=pitches.map(p=>fieldVerification(p,'grade')?null:p.grade);
   const derivedLength=complete&&lengths.length>0&&lengths.every((l):l is number=>l!==null)?lengths.reduce((s,l)=>s+l,0):null;
   let derivedGrade:ClimbingRecord['grade']=null;
-  if(complete&&grades.length>0&&grades.every(g=>g?.system==='French'&&frenchRouteRank(g.value)!==undefined)){
+  if(route?.variantStatus!=='PROJECT'&&complete&&grades.length>0&&grades.every(g=>g?.system==='French'&&frenchRouteRank(g.value)!==undefined)){
     const values=grades.map(g=>g!.value.split('/'));
     const highest=(v:string[])=>v.sort((a,b)=>frenchRouteRank(b)!-frenchRouteRank(a)!)[0]!;
     const low=highest(values.map(v=>v[0]!)),high=highest(values.map(v=>v.at(-1)!));

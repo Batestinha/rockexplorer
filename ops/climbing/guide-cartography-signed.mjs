@@ -7,7 +7,7 @@ import {writeFileSync} from 'node:fs'
 import {execFile,execFileSync} from 'node:child_process'
 import {promisify} from 'node:util'
 import {canonicalValue} from '../../dist/climbing/record-state.js'
-import {arrivalUseSQL,accessScopeSQL,accessSQL,gradeDeliverySQL,mapChapterSQL,mapEditionSQL,mapDocumentSQL,mapRepairSQL,inspectSpatialSQL,spatialSQL,retiredPositionSQL,treeSQL,treePhotoSQL} from './guide-revision.mjs'
+import {arrivalUseSQL,accessScopeSQL,accessSQL,gradeDeliverySQL,mapChapterSQL,mapEditionSQL,mapDocumentSQL,mapRepairSQL,inspectSpatialSQL,spatialSQL,retiredPositionSQL,retainedRockSQL,treeSQL,treePhotoSQL} from './guide-revision.mjs'
 import {passageSourceSQL,verifiedPassageSource} from './guide-revision.mjs'
 
 const digest=x=>createHash('sha256').update(canonicalValue(x)).digest('hex')
@@ -51,6 +51,11 @@ export async function signedCartography(db,store,url,packets){
         for(const {value} of p.edits)if(value.proofSha256)proof[value.proofSha256]=(await db.query(
           'SELECT * FROM climbing.approach_evidence_receipts WHERE proof_sha256=$1',[value.proofSha256])).rows[0]
       }
+      if(v.withdraw?.sectorPage){
+        proof.retainedRock=(await db.query(retainedRockSQL,[id])).rows
+        proof.rockDocuments=(await db.query(mapDocumentSQL,[p.sourceId])).rows
+        assert.equal(proof.retainedRock.length,1)
+      }
       if(v.anchor==='AREA'){
         proof.arrivalDocuments=(await db.query(mapDocumentSQL,[p.sourceId])).rows
         proof.arrivalInUse=(await db.query(arrivalUseSQL,[plan.actions.map(a=>a.recordId)])).rows[0].exists
@@ -86,6 +91,18 @@ export async function signedCartography(db,store,url,packets){
         expires:Math.floor(Date.now()/1000)+180,manifest:digest(p)}
       await assert.rejects(run('rehearse-machine'))
       grant.sector=plan.sectorId
+      if(v.withdraw?.sectorPage){
+        const wrong=structuredClone(p),[edit]=wrong.edits
+        edit.value.withdraw.providerRetirement.receipt=digest('other retirement')
+        wrong.plan.actions[0].finding=edit.finding=digest([edit.assessment,edit.value])
+        wrong.review=digest(wrong.plan)
+        writeFileSync('/review/revision.json',canonicalValue(wrong))
+        grant.manifest=digest(wrong)
+        await assert.rejects(run('rehearse-machine'),/Refresh spatialHistory.providerRetirement/)
+        assert.deepEqual(await snapshot(),before)
+        writeFileSync('/review/revision.json',canonicalValue(p))
+        grant.manifest=digest(p)
+      }
       if(v.passageSource){
         // A valid grant and self-consistent hashes cannot turn the overlay
         // document into the historical child chapter.
@@ -177,6 +194,13 @@ export async function signedCartography(db,store,url,packets){
         assert.deepEqual(prior.record.spatial,withdrawal.previous)
         assert.deepEqual(updated.contributions,prior.contributions)
         assert.deepEqual(updated.record.sources,prior.record.sources)
+        if(withdrawal.sectorPage){
+          assert.deepEqual(updated.record.media,prior.record.media)
+          assert.deepEqual(updated.record.grouping,prior.record.grouping)
+          assert.deepEqual(updated.record.parentId,prior.record.parentId)
+          assert.equal((await db.query(retainedRockSQL,[id])).rowCount,0)
+          console.log('PASS signed retained rock with independent sector page and closed previous observation')
+        }
         assert.equal(updated.record.spatial.precision,'UNKNOWN')
         const old=await db.query('SELECT state FROM climbing.changes WHERE record_id=$1 AND revision=$2',[id,revision])
         assert.deepEqual(old.rows[0].state.record.spatial,withdrawal.previous)

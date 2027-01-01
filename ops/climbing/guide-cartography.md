@@ -253,6 +253,32 @@ CLIFF uses the same fields. Other retired formations in the same sector need the
 
 After publication check `retiredPosition` on each verified receipt against the binding, previous and stored digests, record and tree seal. Reread the formation, child, ancestry and public, editor and refreshed saved views. Check both marker and extent are absent and no withdrawn source returned. Reconcile an interrupted delivery by its original receipt before taking any further action.
 
+### A retained catalogue point after source retirement
+
+When the formation has no active citation, an original PAGE on its current sector can provide independent evidence for a separate spatial correction. This option is limited to an unchanged catalogue observation retained by a verified machine retirement. It never restores the earlier claim. A matching source or page does not determine whether the rock should have a position.
+
+1. Use `rock record` for the formation, its current sector, area and region. Inspect `spatialHistory` as above. Check child observations, original media, affected approaches and any human restrictions. Stop on unresolved provenance. Choose the authenticated PDF and review the exact current sector PAGE independently.
+2. Use one `cartography` AMEND with no staged assets, the current importer, the PDF digest as original, its registered guide and the PAGE sourceId. Use the sector UUID as plan.sectorId. Use one action for the formation UUID at its current revision with decision `correct`. Construct the value below from the returned records. The variable `page` denotes the actual provider-owned sector media entry with kind SOURCE_MAP and role PAGE. A figure, a joined copy or a sibling sector cannot supply this reference.
+
+```js
+const value = {
+  kind: rock.kind, sectorRevision: sector.revision,
+  basis: 'unknown', precision: 'UNKNOWN',
+  point: null, footprint: null, horizontalUncertaintyMetres: null,
+  withdraw: {
+    previous: rock.spatial,
+    providerRetirement: spatialHistory.providerRetirement,
+    area: {id: area.id, revision: area.revision},
+    region: {id: region.id, revision: region.revision},
+    sectorPage: {id: page.id, assetId: page.assetId, revision: page.revision,
+                 hash: page.sha256, source: page.source}
+  }
+}
+```
+
+3. Bind the complete value and independent assessment in the finding. Run `rock preview` and compare the single row's geography, identity, media and afterRecord. Missing history, a measurement, a confirmation, a hold, a changed PAGE or an inactive document requires review. This path cannot reparent, assign a new point or redirect a walk.
+4. If you choose to publish, use the identical packet. Reconcile the original ticket and `rock receipt` before any further operation. Compare cartography.previous, stored, record, providerRetirement, sectorPage, assessment, sourceId and original. Reread the record, its parent and children. Check the original group and photos in both apps and in a refreshed saved copy. A dashed position-unknown chooser uses a parent's point for browsing only. Independently positioned climbs keep their own observations.
+
 ## Independent geography alongside a pending AREA delivery
 
 Use this form when the public AREA remains published and a separate, authenticated machine contribution is pending. A successful inspection authorizes no change by itself. It gives no approval to the pending contribution. Keep review and passage decisions separate. The resident chooses the evidence, geometry, gaps and whether to publish.

@@ -11,7 +11,10 @@ import * as core from '../dist/climbing/record-state.js'
 import {ClimbingExplorerIndex} from '../dist/climbing/explorer.js'
 import {webPhotoSQL} from './guide-revision.mjs'
 import {webStandalone,webBinding,webHistory} from './guide-roped-check.mjs'
+import {sourcePanelFixture,checkSourcePanel} from './guide-web-source.test.mjs'
 const {graph}=webStandalone
+const mixed=sourcePanelFixture(core)
+for(const [id,state] of mixed.graph)graph.set(id,state)
 for(const id of webHistory.projected.keys())graph.set(id,webHistory.graph.get(id))
 const connectionString='postgresql://postgres@127.0.0.1/gallery_fixture'
 const hash=v=>createHash('sha256').update(core.canonicalValue(v)).digest('hex')
@@ -53,19 +56,19 @@ try{
   await new Promise(resolve=>server.listen('/authority/verify.sock',resolve))
   const run=async(mode,seal='')=>JSON.parse((await promisify(execFile)(process.execPath,['ops/guide-revision.mjs'],
     {timeout:30000,env:{GUIDE_ACTION:mode,GUIDE_REHEARSAL_SHA256:seal}})).stdout)
-  for(const {p:packet,projected} of [webStandalone,webBinding,webHistory]){
+  for(const {p:packet,projected} of [webStandalone,webBinding,webHistory,mixed]){
     const {plan}=packet
     const grant={contract:'platform.guide-revision.v1',destination:'rockdb',kind:'SERVICE',actor:randomUUID(),id:randomUUID(),
       operation:packet.operation,request:packet.request,sector:plan.sectorId,original:packet.original,
       scope:packet.scope,importer:packet.importer,actions:plan.actions.length}
     const before=await snapshot()
-    if(packet===webHistory.p&&process.env.CHECK_RESIDENT_PROJECTOR){
+    if((packet===webHistory.p||packet===mixed.p)&&process.env.CHECK_RESIDENT_PROJECTOR){
       const {rows}=JSON.parse(execFileSync(process.execPath,['/proof/project.mjs'],{
         input:core.canonicalValue([[packet],before.map(r=>r.state),false,[],{}])}))
-      assert.equal(rows.length,2)
+      assert.equal(rows.length,projected.size)
       for(const row of rows){
         assert.equal(row.after,hash(projected.get(row.id)))
-        assert.deepEqual(row.webGallery.photo,projected.get(row.id).record.media[0])
+        assert.deepEqual(row.webGallery.photo,projected.get(row.id).record.media.find(m=>m.assetId===packet.edits[0].value.asset.assetId))
         assert.deepEqual(row.webGallery.members,packet.edits[0].value.members)
       }
     }
@@ -116,7 +119,9 @@ try{
   const index=new ClimbingExplorerIndex(entries,new Map(),'1')
   const sector=webHistory.p.plan.sectorId
   const active=index.page({kind:'ROUTE',mode:'FLAT',sort:'QUALITY'}).items
-  assert.equal(active.length,2)
+  assert.equal(active.length,4)
+  checkSourcePanel(index,mixed.p)
+  console.log('PASS mixed-source signed panel, preserved drawings, source witnesses and saved membership')
   assert.equal(index.item(sector).view.counts.routes,2)
   const historical=[...webHistory.projected.keys()]
   for(const uid of historical){

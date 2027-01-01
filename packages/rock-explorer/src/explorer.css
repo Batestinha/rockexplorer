@@ -32,6 +32,12 @@
   color:var(--ui-window-fg); background:var(--ui-window-bg); border-top:1px solid var(--ui-divider);
 }
 .rx-walk-key::before { content:""; display:inline-block; width:30px; border-top:4px dashed #ad4317; vertical-align:middle; margin-inline-end:8px }
+.rx-walk-notices:not(:empty) {
+  display:flex; flex-wrap:wrap; gap:4px 12px; padding:0 12px 6px;
+  font-size:.75rem; overflow-wrap:anywhere; color:var(--ui-window-fg); background:var(--ui-window-bg)
+}
+.rx-walk-notices .rx-waiting-key { background:#7c2d12; color:white; padding:2px 6px; border-radius:.4rem }
+.rx-walk-notices .rx-waiting-key[data-state=ATTENTION] { background:#7f1d1d }
 /* Keep the original cartography and placement, and inherit the workspace kit's chrome. */
 :root[data-theme] .rx-map.rockexplorer-workspace, :root .rx-map.rockexplorer-workspace {
   --explorer-top:12px;
@@ -190,7 +196,10 @@
   /* On short screens leave room for the key, control rows and a trail alert.
      The grip and scrollable details stay available at the lower stop. */
   .rx[data-mode=map] .rx-map-wrap:has(> .rx-walk-key) ~ .rx-pane[data-stop=half] {
-    flex-basis:clamp(min(9rem, 50%), 100% - 21rem, 50%);
+    flex-basis:clamp(min(9rem, 50%), 100% - 21rem - var(--place-key-height, 0px), 50%);
+  }
+  .rx[data-mode=map] .rx-map-wrap:has(> .rx-walk-notices:not(:empty)) ~ .rx-pane[data-stop=half] {
+    --place-key-height:1.5rem;
   }
   .rx[data-mode=map] .rx-pane[data-stop=full] { flex-basis:100% }
   .rx-pane > .rx-meta { gap:2px; padding:2px 6px 2px 10px }

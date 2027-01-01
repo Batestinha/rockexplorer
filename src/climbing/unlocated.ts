@@ -6,6 +6,7 @@ import {isClimb} from './roped-model.js';
  * on the map, so every app says so instead of leaving it looking located. Nothing here invents a point.
  * - A climb is placed by its own stated point (precision other than UNKNOWN) or by its rock: the first BOULDER or CLIFF up
  *   its parents, itself placed. A sector-owned climb (no rock) without a point of its own is unlocated.
+ * - A path segment is placed by its own line. It cannot place a container.
  * - A rock, parking or other place is placed by its own point or outline.
  * - A container (REGION, AREA, SECTOR, SEARCH_AREA) by its own point or outline, or by any placed descendant that is not
  *   archived. */
@@ -23,7 +24,7 @@ export function recordUnlocated(id:string,records:ReadonlyMap<string,ClimbingRec
     const r=records.get(recordId);if(!r||seen.has(recordId))return false;seen.add(recordId);
     let result:boolean;
     if(r.stage==='ARCHIVED')result=false;
-    else if(r.kind==='PATH_SEGMENT')result=Boolean(r.line?.coordinates.length);
+    else if(r.kind==='PATH_SEGMENT')result=(r.line?.coordinates.length??0)>=2;
     else if(isClimb(r.kind)){
       result=stated(r);
       // Up the parents to the first rock (a pitch sits on its route, the route on its rock).
@@ -42,8 +43,9 @@ export function recordUnlocated(id:string,records:ReadonlyMap<string,ClimbingRec
 /** What an app can tell from one record when the owner did not say (older owner, or its view flag off): a sector-owned
  * climb with no point of its own, or a rock or parking with no point or outline. A container is left unmarked here: its
  * placement depends on its descendants, which only the owner sees whole. */
-export function recordUnlocatedLocally(r:Pick<ClimbingRecord,'kind'|'spatial'|'climb'|'stage'|'verification'>):boolean{
+export function recordUnlocatedLocally(r:Pick<ClimbingRecord,'kind'|'spatial'|'climb'|'stage'|'verification'> & Partial<Pick<ClimbingRecord,'line'>>):boolean{
   if(r.stage==='ARCHIVED'||CONTAINERS.has(r.kind))return false;
+  if(r.kind==='PATH_SEGMENT')return (r.line?.coordinates.length??0)<2;
   if(isClimb(r.kind))return !stated(r)&&(!r.climb?.rockId||Boolean(fieldVerification(r,'climb','rockId')));
   return !own(r);
 }

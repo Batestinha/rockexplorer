@@ -5280,6 +5280,14 @@
                               }
                             ]
                           },
+                          "variantStatus": {
+                            "type": "string",
+                            "enum": [
+                              "PROJECT",
+                              "UNKNOWN",
+                              "ESTABLISHED"
+                            ]
+                          },
                           "belays": {
                             "type": "array",
                             "items": {
@@ -14354,6 +14362,14 @@
                                   {
                                     "type": "null"
                                   }
+                                ]
+                              },
+                              "variantStatus": {
+                                "type": "string",
+                                "enum": [
+                                  "PROJECT",
+                                  "UNKNOWN",
+                                  "ESTABLISHED"
                                 ]
                               },
                               "belays": {
