@@ -285,8 +285,10 @@ function GuideExcerpt({ctx,item,scope,notice,first}:Scoped & {notice:LegacyNotic
 function noticeCredit(t:Translate,c:NoticeCitation|undefined){
   if(!c)
     return t('No verified notice source','Sem fonte verificada para o aviso')
-  return <>{t('Notice source','Fonte do aviso')} · {c.authority} · <a href={c.url}
-    target="_blank" rel="noopener noreferrer">{c.reference}</a> · {t('Consulted','Consulta')} <time dateTime={c.observed}>{c.observed}</time></>
+  return [c,...(c.supporting??[])].map(({url,authority,reference,observed},i)=><span key={url}>
+    {i>0&&<br/>}{t('Notice source','Fonte do aviso')} · {authority} · <a href={url} data-notice-evidence={c.evidenceSha256}
+      target="_blank" rel="noopener noreferrer">{reference}</a> · {t('Consulted','Consulta')} <time dateTime={observed}>{observed}</time>
+  </span>)
 }
 
 function observationLinks(links:ObservationLink[],offset=0){

@@ -1,0 +1,15 @@
+--- a/authorize.py
++++ b/authorize.py
+@@ -107,2 +107,3 @@
+                       and all(evidence[k]==v for k,v in citation.items() if k!='evidenceSha256')
++                      and evidence.get('supporting',[])==citation.get('supporting',[])
+                       and citation in r['access']['noticeCitations']
+--- a/project.py
++++ b/project.py
+@@ -414,2 +414,6 @@
+         history['noticeDocument']=packet['original']
++        if packet['edits'][0]['value'].get('noticeBasis')=='delivery':
++            sql=spatial_template('noticeDeliverySQL')
++            rid=literal(packet['plan']['actions'][0]['recordId'])
++            history['noticeDelivery']=query("SELECT coalesce(json_agg(g),'[]') FROM ("+sql.replace('$1',rid)+") g")
+     if packet['plan']['subject']=='fixtureRetirement':

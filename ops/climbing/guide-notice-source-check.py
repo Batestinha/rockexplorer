@@ -32,7 +32,7 @@ def verify(signer):
         claim = dict(key='guide_index:'+rid,withdrawn=False,claimIds=[digest('assessment')],
                      fields=dict(sources=[ref.copy()]))
         chart = {rid:dict(state=dict(record=rec,contributions=[claim]))}
-        def prepare(document, guide='Fixture', attach=False):
+        def prepare(document, guide='Fixture', attach=False, delivered=False, omit=False):
             # Seal all request-controlled hashes and the mock projected rule
             # around the selected file. Self-consistency alone cannot pass.
             (proof/'authorized').write_text(document+'\n')
@@ -42,12 +42,19 @@ def verify(signer):
             public = dict(recordId=rid,ruleId=rule['id'],ruleSha256=digest(rule),
                           authority='Fixture office',reference='Notice 4',observed='2024-01-01',
                           url='https://public.example/doc?id=2')
+            if delivered:
+                public['supporting'] = [dict(authority='Other office',reference='Arrival',
+                    observed='2024-01-02',url='https://public.example/arrival')]
             evidence = dict(public,contract='rockingest.notice-citation.v1',use='public-facts-only',
                             original=document,sourceId=source)
             key = digest(evidence)
             save(proof/('notice-'+key+'.json'),evidence)
+            if omit:
+                del public['supporting']
             citation = dict(public,evidenceSha256=key)
             value = dict(sectorRevision=4,noticeCitation=citation)
+            if delivered:
+                value['noticeBasis'] = 'delivery'
             if not attach:
                 value['accessRules'] = [rule]
             finding = digest([assessment,value])
@@ -98,6 +105,20 @@ def verify(signer):
             save(proof/'library.json',dict(policy,**change))
             test.assertRaises(ValueError,signer.preflight,packet,chart)
             test.assertRaises(ValueError,signer.validate)
+        policy['documents'][1]['edition']['title'] = 'Fixture'
+        save(proof/'library.json',policy)
+        rec['sources'].append(dict(ref,subjectId=str(uuid4())))
+        claim.update(key='rocksuite:'+source+':'+rid,fields=dict(sources=rec['sources']))
+        packet,rule,_ = prepare(original,attach=True,delivered=True)
+        rec['information'] = dict(accessRules=[rule])
+        signer.preflight(packet,chart)
+        test.assertEqual(signer.validate(),[packet])
+        prepare(original,attach=True,delivered=True,omit=True)
+        test.assertRaisesRegex(ValueError,'Notice evidence',signer.validate)
+        bad,_,_ = prepare(original,delivered=True)
+        test.assertRaisesRegex(ValueError,'citation only',signer.preflight,bad,chart)
+        save(proof/'library.json',dict(policy,held=[original]))
+        test.assertRaises(ValueError,signer.preflight,packet,chart)
     print('PASS notice preflight, projection, receipt readback, registered files, owner match, duplicates and holds')
 
 

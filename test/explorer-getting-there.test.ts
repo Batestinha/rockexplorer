@@ -65,6 +65,7 @@ it('binds notice references to the exact public owner and rule in detail and par
   const rule={id:'road',kind:'PERMISSION' as const,text:'Fixture',sourceId:'guide',mandatory:true,validUntil:'2030-10-10'}
   const citation={recordId:id,ruleId:rule.id,evidenceSha256:'b'.repeat(64),
     ruleSha256:createHash('sha256').update(canonicalValue(rule)).digest('hex'),
+    supporting:[{authority:'Second office',reference:'Arrival',url:'https://public.example/access',observed:'2026-02-21'}],
     authority:'Fixture authority',reference:'Section 2',observed:'2026-01-02',url:'https://public.example/notice'}
   const area=record(id,'AREA',null,{sources:[{sourceId:'guide',subjectId:id,guide:'Earlier guide'}],
     information:{schemaVersion:1,accessRules:[rule]}})
@@ -72,6 +73,10 @@ it('binds notice references to the exact public owner and rule in detail and par
   const parent=record('wall','CLIFF','s')
   const view=(source=area)=>new ClimbingExplorerIndex([source,sector,parent].map(record=>({
     record,updatedAt:'2026-12-24T00:00:00.000Z',noticeCitations:[citation]})),new Map(),'2')
+  const {matchesNoticeCitation}=await import('../src/climbing/notice-citation.js')
+  const [page]=citation.supporting
+  for(const url of [citation.url,'javascript:alert(1)','https://private.local/x','https://public.example/a?token=2'])
+    expect(matchesNoticeCitation({...citation,supporting:[{...page!,url}]},id,rule)).toBe(false)
   const current=view()
   expect(current.item(id)!.details.noticeCitations).toEqual([citation])
   expect(current.item('s')!.details.noticeCitations).toBeUndefined()

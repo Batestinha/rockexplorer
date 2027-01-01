@@ -1351,9 +1351,90 @@ WHERE t.total=t.head-t.first+1 AND t.fields ? k.field AND t.fields->k.field IS D
 // A proposed rule cannot attest its own PDF. The isolated projection gets
 // the registered edition from operator preflight. Under the write lock use
 // only the independently authenticated grant for the same manifest.
-function noticeDocument(state,p,value,document){
+// A legacy contribution can contain several subjects from the same PDF.
+// Require the exact delivery, the still-current sealed source and a signed
+// access edit on the same unchanged claim. Never resolve a chapter by title.
+export const noticeDeliverySQL=`WITH target AS (
+ SELECT id,revision,state FROM climbing.records WHERE id=$1 AND state#>>'{record,visibility}'='PUBLIC'
+), origin AS (
+ SELECT r.id,r.revision,r.state,c.revision AS first,d.payload_sha256 AS delivery,
+ d.source_id::text AS source,d.payload->>'sourceSha256' AS original,live.payload_sha256 AS current_delivery
+ FROM target r JOIN climbing.changes c ON c.record_id=r.id AND c.revision>r.revision-512
+ JOIN climbing.climb_deliveries d ON d.idempotency_key=c.mutation_id
+ JOIN climbing.climb_heads h ON h.climb_id=d.climb_id AND h.source_id=d.source_id
+ JOIN climbing.climb_deliveries live ON live.revision_id=h.revision_id AND live.source_id=h.source_id AND live.climb_id=h.climb_id
+ CROSS JOIN LATERAL jsonb_array_elements(r.state->'contributions') claim
+ CROSS JOIN LATERAL jsonb_array_elements(d.payload->'records') f
+ CROSS JOIN LATERAL jsonb_array_elements(live.payload->'records') active
+ WHERE c.operation='CLIMB_DELIVERY' AND c.actor='service:rockingest'
+ AND c.state->'contributions'=r.state->'contributions'
+ AND claim->>'key'='rocksuite:'||d.source_id||':'||r.id AND claim->>'withdrawn'='false'
+ AND claim#>'{fields,sources}'=r.state#>'{record,sources}'
+ AND f->>'id'=r.id AND f->'fields'=claim->'fields' AND f->'revision'=claim->'revision'
+ AND f->'evidenceIds'=claim->'claimIds' AND jsonb_array_length(f->'evidenceIds')>0
+ AND h.operation='UPSERT' AND r.id=ANY(h.context_ids) AND active->>'id'=r.id
+ AND active->'fields'=claim->'fields' AND active->'revision'=claim->'revision'
+ AND active->'evidenceIds'=claim->'claimIds'
+ AND live.payload->>'sourceDocumentId'=d.payload->>'sourceDocumentId'
+ AND live.payload->>'sourceSha256'=d.payload->>'sourceSha256'
+ AND live.payload->>'revision'=h.revision::text AND d.proof->>'assemblyId'=c.decision_id
+ AND NOT EXISTS (SELECT FROM (VALUES (d.payload,d.proof,d.idempotency_key,d.revision_id,d.payload_sha256),
+   (live.payload,live.proof,live.idempotency_key,live.revision_id,live.payload_sha256)) v(p,seal,k,rev,hash)
+   WHERE (p->>'contract'='rocksuite.source-contribution.v2' AND p->>'operation'='UPSERT'
+     AND p->>'revisionId'=rev::text AND p->>'sourceId'=d.source_id::text AND p->>'climbId'=d.climb_id::text
+     AND p->>'idempotencyKey'=k::text AND jsonb_array_length(p->'sources')=1
+     AND p#>>'{sources,0,sha256}'=p->>'sourceSha256' AND p#>>'{sources,0,sourceDocumentId}'=p->>'sourceDocumentId'
+     AND seal->>'contract'='rocksuite.climb-seal.v1' AND seal->>'payloadSha256'=hash
+     AND seal->>'idempotencyKey'=k::text AND seal->>'assemblyId'=p#>>'{assembly,id}'
+     AND seal->>'dependencySha256'=p#>>'{assembly,dependencySha256}'
+     AND seal->>'evidenceSha256' ~ '^[0-9a-f]{64}$') IS NOT TRUE)
+)
+SELECT o.id,o.revision::integer AS head,o.delivery,o.current_delivery,o.source,o.original,
+ m.request#>>'{p,guide}' AS guide,m.request#>>'{p,plan,sectorId}' AS sector,
+ m.request#>>ARRAY['p','edits',(n-1)::text,'assessment'] AS assessment
+ FROM origin o JOIN climbing.changes e ON e.record_id=o.id AND e.revision>o.first AND e.revision<=o.revision
+ JOIN climbing.mutations m ON m.actor=e.actor AND m.mutation_id=e.mutation_id
+ CROSS JOIN LATERAL jsonb_array_elements(m.request#>'{p,plan,actions}') WITH ORDINALITY a(action,n)
+ WHERE e.operation='EDIT' AND e.actor='service:rockingest' AND m.request#>>'{grant,id}'=e.decision_id
+ AND m.request#>>'{grant,contract}'='platform.guide-revision.v1' AND m.request#>>'{grant,kind}'='SERVICE'
+ AND m.request#>>'{grant,manifest}'=m.request_sha256 AND m.request#>>'{grant,original}'=o.original
+ AND m.request#>>'{grant,operation}'='AMEND' AND m.request#>>'{grant,scope}'=m.request#>>'{p,scope}'
+ AND m.request#>>'{grant,importer}'=m.request#>>'{p,importer}'
+ AND m.request#>>'{grant,request}'=e.mutation_id::text AND m.request#>>'{grant,sector}'=m.request#>>'{p,plan,sectorId}'
+ AND m.request#>>'{p,contract}'='rockingest.guide-revision.v1' AND m.request#>>'{p,request}'=e.mutation_id::text
+ AND m.request#>>'{p,operation}'='AMEND' AND m.request#>>'{p,plan,subject}'='placeAccess'
+ AND m.request#>>'{p,sourceId}'=o.source AND m.request#>>'{p,original}'=o.original
+ AND action->>'recordId'=o.id AND action->>'revision'=(e.revision-1)::text
+ AND m.request#>>ARRAY['p','edits',(n-1)::text,'field']='placeAccess'
+ AND m.request#>ARRAY['p','edits',(n-1)::text,'value'] ?| ARRAY['navigation','accessRules']
+ AND action->>'finding'=m.request#>>ARRAY['p','edits',(n-1)::text,'finding']
+ AND e.state#>'{record,information,accessRules}'=o.state#>'{record,information,accessRules}'
+ AND (SELECT count(*)=o.revision-o.first+1 AND bool_and(
+   (z.state->'contributions'=o.state->'contributions' AND z.state#>'{record,sources}'=o.state#>'{record,sources}'
+    AND (z.revision<e.revision OR z.state#>'{record,information,accessRules}'=o.state#>'{record,information,accessRules}')) IS TRUE)
+   FROM climbing.changes z WHERE z.record_id=o.id AND z.revision BETWEEN o.first AND o.revision)`
+
+function deliveredNotice(state,p,value,rows){
+  const r=state.record,refs=r.sources,active=state.contributions.filter(c=>!c.withdrawn)
+  assert.deepEqual(value,{sectorRevision:value.sectorRevision,noticeBasis:'delivery',noticeCitation:value.noticeCitation},
+    'Use a citation-only delivery amendment')
+  assert(p.edits.length===1&&['AREA','SECTOR'].includes(r.kind)&&value.noticeCitation&&
+    active.length===1&&active[0].key==='rocksuite:'+p.sourceId+':'+r.id&&!active[0].markedReview&&!active[0].unverified&&
+    isDeepStrictEqual(active[0].fields.sources,refs)&&refs.length&&new Set(refs.map(s=>s.subjectId)).size===refs.length&&
+    refs.every(s=>uuid(s.subjectId)&&s.sourceId===p.sourceId&&s.kind==='file'&&!s.url&&s.guide===p.guide),
+    'Expected one active delivered file with unchanged distinct subjects')
+  const rules=r.information?.accessRules??[],rule=rules.find(x=>x.id===value.noticeCitation.ruleId)
+  assert(rule&&rules.filter(x=>x.sourceId===p.sourceId).every(x=>x.evidenceIds?.length===2&&x.evidenceIds[1]===p.original),
+    'Existing notice evidence differs from the approved original')
+  const matches=rows?.filter(x=>x.id===r.id&&x.head===r.revision&&x.source===p.sourceId&&x.original===p.original&&
+    hex(x.delivery)&&hex(x.current_delivery)&&x.guide===p.guide&&x.sector===p.plan.sectorId&&x.assessment===rule.evidenceIds?.[0])
+  assert(matches?.length===1,'Missing or ambiguous sealed delivery or signed access assessment for this chapter and anchor')
+}
+
+function noticeDocument(state,p,value,document,rows){
   const r=state.record
   assert(document===p.original&&hex(document),'Missing or different authorized notice original')
+  if(value.noticeBasis==='delivery')return deliveredNotice(state,p,value,rows)
   const matches=s=>s.sourceId===p.sourceId
   const refs=r.sources.filter(matches)
   const claims=state.contributions.filter(c=>!c.withdrawn&&c.fields.sources?.some(matches))
@@ -1723,6 +1804,7 @@ function placeAccess(graph,p,core,histories){
           state.contributions.some(c=>!c.withdrawn&&c.fields.sources?.some(matches)),'Missing active formation source subject')
       }else assert(r.id===sector.id||(r.kind==='AREA'&&r.id===sector.parentId),'Outside the verified sector and area')
       const allowed=rock?['sectorRevision','subjectId','environment','accessRules']:['sectorRevision','description','navigation','accessRules']
+      if(!rock&&value.noticeCitation&&!value.webCapture&&value.noticeBasis==='delivery')allowed.push('noticeBasis')
       assert(Object.keys(value).every(k=>allowed.includes(k)||k==='noticeCitation'),'Unexpected access field')
       patch={}
       if(Object.hasOwn(value,'description')){
@@ -1735,7 +1817,7 @@ function placeAccess(graph,p,core,histories){
     }
     const citing=!hint&&Object.hasOwn(value,'noticeCitation')
     if(p.edits.some(e=>Object.hasOwn(e.value,'noticeCitation'))&&!p.edits[i].value.webCapture)
-      noticeDocument(state,p,value,histories.get('noticeDocument'))
+      noticeDocument(state,p,value,histories.get('noticeDocument'),histories.get('noticeDelivery'))
     const protectedFields=new Set(Object.keys(patch))
     if(citing){
       protectedFields.add('information')
@@ -4801,6 +4883,8 @@ async function run(){
     }
     if(p.plan.subject==='placeAccess'&&p.edits.some(e=>Object.hasOwn(e.value,'noticeCitation')))
       histories.set('noticeDocument',grant.original)
+    if(p.plan.subject==='placeAccess'&&p.edits[0].value.noticeBasis==='delivery')
+      histories.set('noticeDelivery',(await query(noticeDeliverySQL,[p.plan.actions[0].recordId])).rows)
     const independent=p.plan.subject==='placeAccess'&&p.edits[0]?.field==='independentAccess'
     const overlay=spatial&&p.edits[0].value.independentArea
     if(independent||overlay){

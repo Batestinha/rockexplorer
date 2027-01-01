@@ -15,12 +15,17 @@ const publicUrl=z.string().max(460).refine(s=>{
       /\.(?:internal|local|localhost|home\.arpa|onion|lan)$/u.test(host))return false;
     try{return new URL(s).href===s;}catch{return false;}
   },'Use a canonical public HTTPS notice URL');
-const publicReference=z.object({
+const reference=z.object({authority:label,reference:label,observed:z.string().date(),url:publicUrl}).strict();
+const binding=reference.extend({
   recordId:z.string().min(1).max(512),ruleId:z.string().min(1).max(512),ruleSha256:digest,evidenceSha256:digest,
-  authority:label,reference:label,observed:z.string().date(),
-  url:publicUrl,
-}).strict();
-export const NoticeCitationSchema=publicReference.extend({recordId:z.string().uuid()});
+  supporting:z.array(reference).min(1).max(7).optional(),
+});
+function distinctPages(c:z.infer<typeof binding>){
+  const urls=[c.url,...(c.supporting??[]).map(r=>r.url)];
+  return new Set(urls).size===urls.length;
+}
+const publicReference=binding.refine(distinctPages,'Duplicate notice URL');
+export const NoticeCitationSchema=binding.extend({recordId:z.string().uuid()}).refine(distinctPages,'Duplicate notice URL');
 export type NoticeCitation=z.infer<typeof NoticeCitationSchema>;
 // Old or partially refreshed saves can carry different revisions of the
 // same named rule. Verify the complete statement before showing its link.
