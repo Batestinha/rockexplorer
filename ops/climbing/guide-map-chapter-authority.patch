@@ -1,0 +1,97 @@
+--- a/authorize.py
++++ b/authorize.py
+@@ -285,2 +285,9 @@
++def verify_chapter(packet,receipt,target,revision):
++    from ops.map_chapter import verify
++    check(len(read(Path('plans.json'))['packets'])==1,'Use one chapter packet')
++    verify(receipt,read(root/'library.json'),(root/'authorized').read_text().splitlines(),
++           packet['original'],packet['guide'],packet['sourceId'],target,revision)
++
++
+ def map_edition(original,guide):
+     policy=read(root/'library.json')
+@@ -309,3 +316,7 @@
+               'Use one area arrival packet without media')
+-        map_edition(chapter,packet['guide'])
++        witness=packet['edits'][0]['value']['witness']
++        if 'chapter' in witness:
++            verify_chapter(packet,witness['chapter'],witness['id'],witness['revision'])
++        else:
++            map_edition(chapter,packet['guide'])
+     if any(e.get('field')=='independentAccess' for e in packet['edits']):
+@@ -333,3 +344,5 @@
+         group=packet['edits'][0]['value']['mapId']
+-        if {'replacePage','sharePages'}.intersection(packet['edits'][0]['value']):
++        if 'chapter' in packet['edits'][0]['value']:
++            verify_chapter(packet,packet['edits'][0]['value']['chapter'],owner['id'],owner['revision'])
++        elif {'replacePage','sharePages'}.intersection(packet['edits'][0]['value']):
+             # Several chapters may share a title. The locked owner independently
+@@ -790,2 +803,12 @@
+             done[-1]['mapViews']=views
++            if 'chapter' in e['value']:
++                binding=e['value']['chapter']['binding']
++                citation=projected[rid]['citation']
++                check(binding==projected[rid]['chapter'] and citation in after[rid]['sources']
++                      and citation['sourceId']==packet['sourceId'] and citation['subjectId']==binding['subjectId']
++                      and binding['addCitation']==(citation not in before[rid]['sources'])
++                      and all(s in after[rid]['sources'] for s in before[rid]['sources'])
++                      and all(m in after[rid]['media'] for m in before[rid]['media'])
++                      and digest(after[rid])==projected[rid]['afterRecord'],'Chapter or prior artwork changed')
++                done[-1].update(chapter=binding,citation=citation,inspection=e['value']['chapter']['delivery'])
+             if 'sharePages' in e['value']:
+--- a/project.py
++++ b/project.py
+@@ -249,5 +249,11 @@
+         ref,=p['inspect']
+-        check(set(ref)=={'id','revision','mapSourceId','guide','inspectionId'} and type(ref['revision']) is int
++        check(set(ref)-{'chapter'}=={'id','revision','mapSourceId','guide','inspectionId'} and type(ref['revision']) is int
+               and all(literal(ref[k])=="'"+ref[k]+"'" for k in ('id','mapSourceId','inspectionId')),'Use exact map inspection fields')
+-        map_edition(p['original'],ref['guide'])
++        if 'chapter' in ref:
++            from ops.map_chapter import registration
++            check(set(ref['chapter'])=={'file','witnessId'},'Use the exact file and witnessId')
++            history['registration']=registration(read(Path('proof/library.json')),
++                Path('proof/authorized').read_text().splitlines(),p['original'],ref['guide'],ref['chapter'])
++        else:
++            map_edition(p['original'],ref['guide'])
+         graph={v['state']['record']['id']:v['state'] for v in public_graph({ref['id']})}
+@@ -263,4 +269,8 @@
+         history['mapEdition']=query("SELECT coalesce(json_agg(g),'[]') FROM ("+audit.replace('$1',literal(source)).replace('$2',"'"+p['original']+"'")+") g")
+-    if not map_inspect and {'replacePage','sharePages','webMap','edition'}.intersection(p['edits'][0]['value']):
+-        target=literal(p['plan']['actions'][0]['recordId'])
++    selection=ref.get('chapter') if map_inspect else p['edits'][0]['value'].get('chapter',{}).get('binding')
++    if selection:
++        audit=Path('ops/guide-revision.mjs').read_text().split('export const mapChapterSQL=`',1)[1].split('`',1)[0]
++        history['mapChapter']=query("SELECT coalesce(json_agg(g),'[]') FROM ("+audit.replace('$1',literal(selection['witnessId']))+") g")
++    if selection or not map_inspect and {'replacePage','sharePages','webMap','edition'}.intersection(p['edits'][0]['value']):
++        target=literal(ref['id'] if map_inspect else p['plan']['actions'][0]['recordId'])
+         audit=Path('ops/guide-revision.mjs').read_text().split('export const mapRepairSQL=`',1)[1].split('`',1)[0]
+@@ -326,2 +336,6 @@
+         history['arrivalDocuments']=query("SELECT coalesce(json_agg(g),'[]') FROM ("+sql.replace('$1',literal(packets[0]['sourceId']))+") g")
++        witness=packets[0]['edits'][0]['value']['witness']
++        if 'chapter' in witness:
++            audit=Path('ops/guide-revision.mjs').read_text().split('export const mapChapterSQL=`',1)[1].split('`',1)[0]
++            history['mapChapter']=query("SELECT coalesce(json_agg(g),'[]') FROM ("+audit.replace('$1',literal(witness['id']))+") g")
+     proofs=[key for packet in packets for key in walk_proofs(packet)]
+@@ -467,2 +481,5 @@
+     result['panel']=panel
++if map_inspect and 'registration' in history:
++    from ops.map_chapter import attest
++    attest(result,packets[0],history['registration'])
+ with Path('projection.json').open('xb') as f:f.write(encode(result))
+--- a/ops/project.mjs
++++ b/ops/project.mjs
+@@ -18,3 +18,6 @@
+   try{
+-    evidence=mapDocument(graph.get(id),revision,mapSourceId,guide,original,origins.get(mapSourceId),origins.get('mapEdition'))
++    if(origins.has('registration')){
++      const {inspectChapter}=await import('/proof/guide-revision.mjs')
++      evidence={binding:inspectChapter(graph.get(id),{...ref,guide},original,origins.get('registration'),origins)}
++    }else evidence=mapDocument(graph.get(id),revision,mapSourceId,guide,original,origins.get(mapSourceId),origins.get('mapEdition'))
+   }catch(error){
+@@ -71,2 +74,5 @@
+           citation:next.record.sources.find(s=>s.sourceId===p.sourceId&&s.subjectId===a.recordId&&s.guide===p.guide)}}:{}),
++      ...(p.plan.subject==='sourceMapSpread'&&p.edits[i].value.chapter?
++        {chapter:p.edits[i].value.chapter.binding,citation:next.record.sources.find(s=>
++          s.sourceId===p.sourceId&&s.subjectId===p.edits[i].value.chapter.binding.subjectId)}:{}),
+       ...(p.plan.subject==='sourceMapSpread'?{mapViews:next.record.media

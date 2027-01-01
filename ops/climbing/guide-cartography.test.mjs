@@ -822,7 +822,7 @@ test('the owner persists, reconciles and reads back the precise decision and wal
         packets.push(tree)
         packets.push(()=>signedRetiredFixture(db,store))
         const independent=await independentPackets(db,id)
-        packets.unshift(...independent.packets)
+        packets.unshift(...independent.packets,...await chapterPackets(db,region))
         await signedCartography(db,store,url,packets)
         const history=await inspect()
         assert.equal(history.head,3)
@@ -1511,4 +1511,148 @@ async function signedRetiredFixture(db,store){
   p.plan.context.seal=projectTree(g,p,core,await history()).tree.seal
   p.review=digest(p.plan)
   return p
+}
+
+async function chapterFixture(){
+  const {inspectChapter}=await import('./guide-revision.mjs')
+  const {generateKeyPairSync,sign}=await import('node:crypto')
+  const {privateKey,publicKey}=generateKeyPairSync('ed25519')
+  const verifier=Buffer.from(publicKey.export({format:'jwk'}).x,'base64url').toString('hex')
+  const guide='Example',original=sha('guide')
+  // Independent UUIDv5 vectors for both deployed registries.
+  const index='0ad7e2b4-cb93-5cae-b742-6de449ff10f1',atlas='cf9a025f-f237-5f51-8945-b5b277efa84d'
+  const document='6bd6018d-8224-5ba1-abb7-68b0d2c4ffb6'
+  const registration={file:'Chapter IV',number:4,total:6,editionId:sha('edition')}
+  const subject=id=>{
+    const h=createHash('sha1').update(Buffer.from('6ba7b8119dad11d180b400c04fd430c8','hex'))
+      .update('rockingest:guide-index:v1:'+JSON.stringify(['subject',id,original])).digest('hex')
+    return [h.slice(0,8),h.slice(8,12),'5'+h.slice(13,16),((parseInt(h[16],16)&3)|8).toString(16)+h.slice(17,20),h.slice(20,32)].join('-')
+  }
+  const receipt=binding=>{
+    const delivery=sha(uid()),inspectionId=uid()
+    const signature=sign(null,Buffer.from(core.canonicalValue(['rockingest.map-chapter.v1',delivery,inspectionId,binding])),privateKey).toString('hex')
+    return {binding,delivery,inspectionId,verifier,signature}
+  }
+  const source=id=>({kind:'file',sourceId:index,subjectId:subject(id),guide,title:guide,url:null})
+  return {inspectChapter,index,atlas,guide,original,document,registration,receipt,source}
+}
+
+test('signed chapters keep independent atlas documents and original index credits on new area and sector groups',async()=>{
+  const {inspectChapter,index,atlas,guide,original,document,registration,receipt,source}=await chapterFixture()
+  for(const id of [area,sectorId,region]){
+    const g=structuredClone(graph),s=citeMap(g.get(id))
+    s.contributions[0].fields.sources=[source(id)]
+    s.record={...core.resolveRecordState(s),revision:1}
+    const before=structuredClone(s),witnessId=uid()
+    const page={id:uid(),assetId:uid(),hash:sha(uid()),source:{sourceId:atlas,sourceDocumentId:document,
+      page:7,mapId:uid(),role:'PAGE',order:0,crop:null}}
+    const witness={id:witnessId,revision:6,pages:[page],sources:[source(witnessId)]}
+    const audit={revision:1,head:1,fields:[]}
+    const h=new Map([[atlas,[]],['mapChapter',[witness]],['mapRepair',[audit]]])
+    const inspect=()=>inspectChapter(s,{id,revision:1,guide,mapSourceId:atlas},original,{...registration,witnessId},h)
+    const binding=inspect()
+    assert.equal(binding.sourceDocumentId,document)
+    assert.equal(binding.addCitation,true)
+    const value={...firstMap(area,1,1),chapter:receipt(binding)}
+    for(const v of value.views)Object.assign(v.source,{sourceId:atlas,sourceDocumentId:document})
+    const apply=()=>revise(g,make('sourceMapSpread',[[id,value]],sectorId,atlas),core,h).get(id)
+    const next=apply()
+    assert.deepEqual(next.record.sources.filter(x=>x.sourceId!==atlas),s.record.sources)
+    assert.equal(next.record.sources.find(x=>x.sourceId===atlas).subjectId,binding.subjectId)
+    assert.deepEqual(next.record.media.map(m=>m.source),value.views.map(v=>v.source))
+    assert.deepEqual(next.record.spatial,s.record.spatial)
+    assert.deepEqual(next.contributions.at(-1).claimIds,[sha(id),original,document,'ATLAS_PAGE'])
+    assert.equal(next.record.revision,2)
+    for(const mutate of [()=>value.chapter.binding.file='Other',()=>value.chapter.signature='0'.repeat(128),
+      ()=>value.views[0].source.sourceDocumentId=uid(),()=>value.views[1].source.sourceId=index,
+      ()=>value.adjoin=[],()=>witness.revision++,()=>witness.pages=[],()=>witness.sources[0].subjectId=uid(),
+      ()=>audit.fields=['media'],()=>s.reviewHold={},()=>s.corrections.sources=[],
+      ()=>h.set(atlas,[{document,digest:sha('other'),active:true}])]){
+      const saved=structuredClone([value,witness,audit,s])
+      mutate()
+      assert.throws(apply)
+      for(const [i,obj] of [value,witness,audit,s].entries()){
+        for(const k of Object.keys(obj))delete obj[k]
+        Object.assign(obj,saved[i])
+      }
+      h.set(atlas,[])
+    }
+    assert.deepEqual(s,before)
+    const updated=new Map(g).set(id,next)
+    const refreshed=new Map(h).set('mapRepair',[{head:2,revision:2,fields:['media'],automated:true}])
+    const second=inspectChapter(next,{id,revision:2,guide,mapSourceId:atlas},original,
+      {...registration,witnessId},refreshed)
+    assert.equal(second.addCitation,false)
+    assert.deepEqual(second.existingViews.map(m=>m.role),['PAGE','FIGURE'])
+    const extra={...firstMap(area,id===area?2:1,id===sectorId?2:1),chapter:receipt(second)}
+    for(const v of extra.views)Object.assign(v.source,{sourceId:atlas,sourceDocumentId:document,order:2})
+    const attach=()=>revise(updated,make('sourceMapSpread',[[id,extra,2]],sectorId,atlas),core,refreshed).get(id)
+    assert.throws(attach,/distinct full pages/)
+    for(const v of extra.views)Object.assign(v.source,{page:5,printedPage:84})
+    const more=attach()
+    assert.deepEqual(more.contributions,next.contributions)
+    assert.deepEqual(more.record.media.slice(0,2),next.record.media)
+    // The local index can prove an unlinked arrival without borrowing the atlas source.
+    if(id===sectorId){
+      h.set('mapChapter',[{id,revision:1,pages:[],sources:[source(id)]}])
+      h.set(index,[])
+      const proof=receipt(inspectChapter(s,{id,revision:1,guide,mapSourceId:index},original,
+        {...registration,witnessId:id,editionId:null},h))
+      assert.equal(proof.binding.sourceDocumentId,'d4f466ea-550d-5520-9871-0a42e2c8bff1')
+      assert.equal(proof.binding.addCitation,false)
+      const group={...firstMap(area,1,1),chapter:proof}
+      for(const v of group.views)Object.assign(v.source,{sourceId:index,sourceDocumentId:proof.binding.sourceDocumentId})
+      const local=revise(g,make('sourceMapSpread',[[id,group]],sectorId,index),core,h).get(id)
+      assert.deepEqual(local.contributions,s.contributions)
+      h.set('arrivalDocuments',[]).set('arrivalInUse',false)
+      const v=areaEvidence(parking,id)
+      v.witness.chapter=proof
+      const park=()=>revise(g,make('walkingNetwork',[[lot,v,0]],area,index),core,h).get(lot)
+      assert.deepEqual(park().record.sectorIds,[])
+      v.witness.chapter=value.chapter
+      assert.throws(park)
+    }
+  }
+})
+
+// Synthetic owner receipt from the original atlas import. Retain the distinct
+// page and asset identities. No provider snapshot or delivery ledger exists.
+async function chapterPackets(db,parent){
+  const {inspectChapter,index,atlas,guide,original,document,registration,receipt,source}=await chapterFixture()
+  const {mapChapterSQL,mapRepairSQL}=await import('./guide-revision.mjs')
+  const [place,child,witnessId]=[uid(),uid(),uid()],g=new Map()
+  for(const [id,s] of [state(place,'AREA',parent,'Chapter area'),state(child,'SECTOR',place,'Chapter sector'),
+      state(witnessId,'SECTOR',place,'Original witness')]){
+    citeMap(s)
+    s.contributions[0].fields.sources=[source(id)]
+    s.record={...core.resolveRecordState(s),revision:1}
+    g.set(id,s)
+    await db.query('INSERT INTO climbing.records(id,revision,state) VALUES($1,1,$2)',[id,s])
+    await db.query("INSERT INTO climbing.changes(record_id,revision,state,operation,actor,mutation_id,decision_id) VALUES($1,1,$2,'CREATE','service:rockingest',$3,$4)",[id,s,uid(),uid()])
+  }
+  const page={id:uid(),assetId:uid(),kind:'SOURCE_MAP',provider:'CATALOG',status:'READY',revision:1,
+    problemIds:[],sha256:sha(uid()),byteSize:90,mimeType:'image/jpeg',attribution:guide,
+    source:{sourceId:atlas,sourceDocumentId:document,mapId:uid(),role:'PAGE',order:0,page:7,crop:null}}
+  const mutation=uid(),patch={media:[page]},actor='service:rockexplorer:guide-photos'
+  const updated=core.editRecord(g.get(witnessId),{expectedRevision:1,mutationId:mutation,patch,reset:[]})
+  const request={operation:'REVIEW_GUIDE_PLACEMENT_AND_MEDIA',manifest:sha(uid()),changes:{[witnessId]:patch},
+    after:{[witnessId]:digest(updated)}}
+  await db.query('INSERT INTO climbing.mutations(actor,mutation_id,request_sha256,request,response) VALUES($1,$2,$3,$4,$5)',
+    [actor,mutation,digest(request),request,{}])
+  await db.query('UPDATE climbing.records SET revision=2,state=$2 WHERE id=$1',[witnessId,updated])
+  await db.query("INSERT INTO climbing.changes(record_id,revision,state,operation,actor,mutation_id,decision_id) VALUES($1,2,$2,'MEDIA',$3,$4,$5)",
+    [witnessId,updated,actor,mutation,'guide-photos:'+digest(request)])
+  const inspect=async(id,mapSourceId,witness)=>{
+    const history=new Map([[mapSourceId,[]],['mapChapter',(await db.query(mapChapterSQL,[witness])).rows],
+      ['mapRepair',(await db.query(mapRepairSQL,[id])).rows]])
+    return receipt(inspectChapter(g.get(id),{id,revision:1,guide,mapSourceId},original,
+      {...registration,witnessId:witness},history))
+  }
+  const park=areaEvidence(parking,child,(await db.query('SELECT revision FROM climbing.records WHERE id=$1',[parent])).rows[0].revision)
+  park.region={id:parent,revision:Number(park.region.revision)}
+  park.witness.chapter=await inspect(child,index,child)
+  const map=firstMap(place,1,1)
+  map.chapter=await inspect(place,atlas,witnessId)
+  for(const v of map.views)Object.assign(v.source,{sourceId:atlas,sourceDocumentId:document})
+  return [make('walkingNetwork',[[uid(),park,0]],place,index),make('sourceMapSpread',[[place,map]],child,atlas)]
 }

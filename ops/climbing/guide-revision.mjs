@@ -3156,10 +3156,15 @@ function geographyAmendment(graph,p,core,histories,independent){
     assert((r.id===sectorId||r.parentId===sectorId&&r.kind==='SECTOR')&&!state.corrections.sources&&
       !r.sourceResolution?.unresolved?.length&&r.sources.some(s=>s.sourceId===p.sourceId&&s.guide===p.guide),
       'Use an active area or direct sector citation')
-    mapDocument(state,witness.revision,p.sourceId,p.guide,p.original,histories.get('arrivalDocuments'))
+    if(Object.hasOwn(witness,'chapter')){
+      assert(witness.revision===r.revision&&actions.length===1&&p.edits[0].value.kind==='PARKING'&&
+        p.edits[0].value.association==='UNLINKED'&&!p.edits[0].value.previousAnchor,
+        'Use one unlinked area parking with its exact chapter')
+      checkChapter(state,p,witness.chapter,histories,true)
+    }else mapDocument(state,witness.revision,p.sourceId,p.guide,p.original,histories.get('arrivalDocuments'))
     assert(histories.get('arrivalInUse')===false,'Record already referenced by a walk or route, or missing dependency check')
     scope={anchor:'AREA',areaRevision:anchorRecord.revision,region:{id:ancestor.id,revision:ancestor.revision},
-      witness:{id:r.id,revision:r.revision},association:'UNLINKED'}
+      witness:{id:r.id,revision:r.revision,...(witness.chapter?{chapter:witness.chapter}:{})},association:'UNLINKED'}
   }
   // The v1 grant binds one anchor UUID and the complete manifest. A place
   // without a sector must never borrow a neighbouring sector's grant.
@@ -3753,10 +3758,165 @@ export function mapDocument(state,revision,sourceId,guide,original,documents,nam
   return {sourceDocumentId:documentKey(original),basis:'INDEX_PDF'}
 }
 
+// Reproduce the two deployed UUIDv5 registries. A computed UUID is only
+// an expectation. Require the exact signed index subject or an original
+// page introduced by an authenticated owner mutation as well.
+function chapterId(atlas,...parts){
+  const json=JSON.stringify(parts)
+  const name=atlas?'rockingest:atlas:v1:'+sha(json):'rockingest:guide-index:v1:'+json
+  const h=createHash('sha1').update(Buffer.from('6ba7b8119dad11d180b400c04fd430c8','hex')).update(name).digest()
+  h[6]=(h[6]&15)|80
+  h[8]=(h[8]&63)|128
+  return h.subarray(0,16).toString('hex').replace(/^(........)(....)(....)(....)/,'$1-$2-$3-$4-')
+}
+
+// A single, explicitly nominated public witness. Return only the original
+// active index references and still-visible pages from owner imports.
+export const mapChapterSQL=`WITH witness AS (
+ SELECT r.id,r.revision,r.state,c.state#>'{contributions,0}' claim
+ FROM climbing.records r JOIN climbing.changes c ON c.record_id=r.id AND c.revision=1
+ WHERE r.id=$1 AND r.revision BETWEEN 1 AND 512 AND c.actor='service:rockingest'
+ AND c.operation='CREATE' AND c.decision_id IS NOT NULL
+ AND c.state#>>'{contributions,0,key}'='guide_index:'||r.id
+ AND c.state#>>'{contributions,0,revision}'='1'
+ AND c.state#>>'{contributions,0,withdrawn}'='false'
+ AND NOT ((c.state#>'{contributions,0}') ?| ARRAY['unverified','markedReview'])
+ AND r.state#>>'{record,visibility}'='PUBLIC' AND r.state#>>'{record,stage}' NOT IN ('ARCHIVED','BUSTED')
+ AND r.state#>>'{record,kind}' IN ('AREA','REGION','SECTOR')
+ AND r.state->>'createdByHuman'='false'
+ AND NOT (r.state ?| ARRAY['reviewHold','pendingCorrections','pendingUpdate','pendingCompletion','beforeArchiveStage'])
+ AND NOT (r.state->'record' ? 'obsolete')
+ AND NOT EXISTS(SELECT FROM jsonb_array_elements(r.state->'contributions') v
+   WHERE v ?| ARRAY['unverified','markedReview'])
+ AND NOT (r.state->'corrections' ?| ARRAY['sources','presentation'])
+ AND coalesce(r.state#>>'{record,review}','ACCEPTED')='ACCEPTED'
+ AND coalesce(r.state#>'{record,sourceResolution,unresolved}','[]')='[]'
+ AND NOT EXISTS(SELECT FROM jsonb_array_elements(r.state->'confirmations') x
+   WHERE x->>'field' IN ('sources','media','container','presentation'))
+ AND (SELECT count(*) FROM climbing.changes h WHERE h.record_id=r.id AND h.revision BETWEEN 1 AND r.revision
+   AND (h.state->'contributions') @> jsonb_build_array(c.state#>'{contributions,0}')
+   AND (h.state#>'{record,sources}') @> (c.state#>'{contributions,0,fields,sources}')
+   AND (h.revision<>r.revision OR h.state=r.state))=r.revision
+)
+SELECT w.id,w.revision::integer,w.claim#>'{fields,sources}' sources,
+ ARRAY(SELECT jsonb_build_object('id',a->>'id','assetId',a->>'assetId','hash',a->>'sha256','source',a->'source')
+  FROM jsonb_array_elements(w.state#>'{record,media}') a
+  WHERE a->>'kind'='SOURCE_MAP' AND a#>>'{source,role}'='PAGE' AND a->>'provider'='CATALOG'
+  AND a->>'status'='READY' AND coalesce(a->>'visibility','PUBLIC')='PUBLIC'
+  AND a->>'mimeType'='image/jpeg'
+  AND NOT coalesce((w.state->'suppressedMediaIds') ? (a->>'id'),false)
+  AND (w.state#>'{record,container}' IS NULL OR (w.state#>'{record,container,guideMaps,mapIds}') ? (a#>>'{source,mapId}'))
+  AND EXISTS(SELECT FROM climbing.changes h JOIN climbing.mutations m USING(actor,mutation_id)
+    JOIN climbing.changes prior ON prior.record_id=h.record_id AND prior.revision=h.revision-1
+    WHERE h.record_id=w.id AND h.revision<=w.revision AND h.operation='MEDIA'
+    AND h.actor='service:rockexplorer:guide-photos'
+    AND h.state#>'{record,media}' @> jsonb_build_array(a)
+    AND NOT (prior.state#>'{record,media}' @> jsonb_build_array(a))
+    AND ((m.request->>'operation'='REVIEW_GUIDE_PLACEMENT_AND_MEDIA'
+      AND m.request->>'manifest' ~ '^[0-9a-f]{64}$' AND h.decision_id='guide-photos:'||m.request_sha256
+      AND m.request->'changes'->w.id->'media' @> jsonb_build_array(a))
+     OR (m.request->>'operation'='PUBLISH_VERIFIED_GUIDE_PHOTOS'
+      AND m.request->>'planDigest' ~ '^[0-9a-f]{64}$' AND h.decision_id='guide-photos:'||(m.request->>'planDigest')
+      AND (m.request->'sources') @> jsonb_build_array(jsonb_build_object('id',w.id,
+        'patch',jsonb_build_object('media',jsonb_build_array(a)))))))
+  ORDER BY a->>'id' LIMIT 65) pages
+FROM witness w`
+
+function chapterGuards(state,events){
+  const r=available(state)
+  assert(!state.createdByHuman&&!state.beforeArchiveStage&&!state.corrections.sources&&!state.corrections.presentation&&
+    !state.corrections.container?.guideMaps&&!state.suppressedMediaIds?.length&&
+    (!r.container||r.container.guideMaps.status==='PRESENT')&&
+    !state.confirmations?.some(c=>['sources','media','presentation','container'].includes(c.field))&&
+    !r.sourceResolution?.unresolved?.length&&!state.contributions.some(c=>c.unverified||c.markedReview)&&
+    events?.at(-1)?.revision===r.revision&&events.every(e=>e.head===r.revision&&
+      (!e.fields.length||e.automated===true||e.imported===true||e.reviewed===true))&&
+    (!state.corrections.media||events.some(e=>e.fields.includes('media'))),'Protected or unresolved chapter history')
+}
+
+export function inspectChapter(state,{id,revision,guide,mapSourceId:sourceId},original,registration,history,arrival=false){
+  const r=available(state)
+  assert(r.id===id&&r.revision===revision&&r.stage!=='BUSTED'&&['REGION','AREA','SECTOR'].includes(r.kind),
+    'Stale or unavailable chapter target')
+  const {file,number,total,editionId,witnessId}=registration
+  assert(typeof file==='string'&&file.trim()&&typeof guide==='string'&&guide.trim()&&hex(original)&&
+    Number.isSafeInteger(number)&&number>0&&Number.isSafeInteger(total)&&total>=number&&
+    (editionId===null||hex(editionId))&&uuid(witnessId),'Invalid chapter registration')
+  const atlas=sourceId===chapterId(true,'guide',guide)
+  assert(atlas||sourceId===chapterId(false,'guide',guide),'Wrong registered guide namespace')
+  const sourceDocumentId=chapterId(atlas,'document',original)
+  const docs=history.get(arrival?'arrivalDocuments':sourceId)
+  assert(Array.isArray(docs)&&docs.length<=256&&docs.every(d=>
+    (d.document!==sourceDocumentId&&d.digest!==original)||
+    (d.document===sourceDocumentId&&d.digest===original&&d.active===true)),'Conflicting or retired chapter delivery')
+  const rows=history.get('mapChapter'),w=rows?.[0]
+  assert(rows?.length===1&&w.id===witnessId&&w.pages.length<=64&&
+    (w.id!==id||w.revision===revision),'Missing or stale active chapter witness')
+  const index=chapterId(false,'guide',guide)
+  const subject=chapterId(false,'subject',w.id,original)
+  const cited=w.sources.filter(s=>s.sourceId===index&&s.guide===guide&&s.kind==='file'&&!s.url)
+  assert(cited.length,'Missing active index credit for this title')
+  const exact=cited.filter(s=>s.subjectId===subject)
+  const pages=w.pages.filter(m=>m.source.sourceId===sourceId&&m.source.sourceDocumentId===sourceDocumentId)
+  const alternate=chapterId(!atlas,'document',original)
+  const native=r.media.filter(m=>m.kind==='SOURCE_MAP'&&
+    [sourceDocumentId,alternate].includes(m.source.sourceDocumentId))
+  assert(native.length<=64&&native.every(m=>m.status==='READY'&&(!m.visibility||m.visibility==='PUBLIC')&&
+    m.source.sourceId===chapterId(m.source.sourceDocumentId===sourceDocumentId?atlas:!atlas,'guide',guide)),
+    'Conflicting or unavailable map identity on this target')
+  // Commit the full source, including joins and fractional crops. Keep the
+  // signed cross-language representation bounded and free of floats.
+  const existingViews=native.map(({id,assetId,sha256,source})=>{
+    const {sourceId,sourceDocumentId,mapId,role,order,page,printedPage=null}=source
+    return {id,assetId,hash:sha256,sourceHash:sha(JSON.stringify(sorted(source))),
+      sourceId,sourceDocumentId,mapId,role,order,page,printedPage}
+  })
+  assert(pages.every(m=>uuid(m.assetId)&&hex(m.hash)&&m.source.role==='PAGE'&&m.source.crop===null),
+    'Invalid chapter page identity')
+  const local=!atlas&&w.id===id&&exact.length===1
+  assert(local||pages.length&&(!atlas||exact.length===1),'Require the exact indexed chapter or an authenticated original PAGE witness')
+  if(arrival)assert(local&&!state.createdByHuman,'Area arrival requires the exact local indexed chapter')
+  else chapterGuards(state,history.get('mapRepair'))
+  const subjectId=chapterId(atlas,'subject',id,original)
+  const same=s=>s.sourceId===sourceId&&s.subjectId===subjectId
+  const existing=r.sources.filter(same)
+  const claims=state.contributions.filter(c=>c.fields.sources.some(same))
+  const key='rockingest:edition:'+sourceId+':'+sourceDocumentId
+  const addCitation=!existing.length
+  assert(!state.contributions.some(c=>c.withdrawn&&c.fields.sources.some(s=>
+    s.sourceId===sourceId&&s.guide===guide)),'Withdrawn chapter source')
+  if(addCitation){
+    assert(!local&&!claims.length&&!state.contributions.some(c=>c.key===key),'Withdrawn chapter citation')
+  }else{
+    const [claim]=claims
+    assert(existing.length===1&&existing[0].guide===guide&&existing[0].kind==='file'&&!existing[0].url&&
+      claims.length===1&&!claim.withdrawn&&!claim.unverified&&!claim.markedReview&&
+      (local&&claim.key==='guide_index:'+id||claim.key===key&&claim.claimIds[1]===original&&
+        claim.claimIds[2]===sourceDocumentId),'Conflicting chapter citation')
+  }
+  return {id,revision,sourceId,sourceDocumentId,subjectId,guide,original,file,number,total,editionId,
+    witnessId,witnessRevision:w.revision,pages,existingViews,addCitation,basis:atlas?'ATLAS_PAGE':local?'INDEX_SUBJECT':'INDEX_PAGE'}
+}
+
+// The private authority pins the verification key to the retained preview.
+// The locked owner independently reproduces all database evidence.
+function checkChapter(state,p,proof,history,arrival=false){
+  const {binding,inspectionId,delivery,verifier,signature}=proof
+  assert.deepEqual(proof,{binding,inspectionId,delivery,verifier,signature})
+  assert(uuid(inspectionId)&&hex(delivery)&&hex(verifier)&&/^[a-f0-9]{128}$/.test(signature),'Invalid chapter receipt')
+  const key=createPublicKey({format:'jwk',key:{kty:'OKP',crv:'Ed25519',x:Buffer.from(verifier,'hex').toString('base64url')}})
+  assert(verify(null,Buffer.from(JSON.stringify(sorted(['rockingest.map-chapter.v1',delivery,inspectionId,binding]))),
+    key,Buffer.from(signature,'hex')),'Invalid chapter signature')
+  const {id,revision}=state.record
+  assert.deepEqual(binding,inspectChapter(state,{id,revision,guide:p.guide,mapSourceId:p.sourceId},
+    p.original,binding,history,arrival),'Refresh the exact signed chapter witness')
+  return binding
+}
+
 // Audit copied corrections, including those created by earlier scope transfers.
 // Only report the affected field categories and unchanged reference identities.
 export const mapRepairSQL=`WITH events AS (
- SELECT c.*,lag(c.state) OVER w prior,lag(c.revision) OVER w previous,r.revision head,
+ SELECT r.id,c.*,lag(c.state) OVER w prior,lag(c.revision) OVER w previous,r.revision head,
         c.state=r.state current_state
  FROM climbing.records r CROSS JOIN LATERAL (
    SELECT revision,actor,operation,state,mutation_id,decision_id FROM climbing.changes
@@ -3769,6 +3929,13 @@ export const mapRepairSQL=`WITH events AS (
     ELSE state->'corrections'->k IS DISTINCT FROM prior->'corrections'->k END) fields FROM events
 )
 SELECT t.head::integer,t.revision::integer,t.fields,
+ coalesce(t.previous=t.revision-1 AND t.actor='service:rockexplorer:guide-photos'
+   AND t.operation='MEDIA' AND t.fields=ARRAY['media']
+   AND m.request->>'operation'='REVIEW_GUIDE_PLACEMENT_AND_MEDIA'
+   AND m.request->>'manifest' ~ '^[0-9a-f]{64}$' AND t.decision_id='guide-photos:'||m.request_sha256
+   AND m.request->'changes'->t.id->'media'=t.state#>'{record,media}'
+   AND t.state#>'{corrections,media}'=t.state#>'{record,media}'
+   AND (t.state#>'{record,media}') @> (t.prior#>'{record,media}'),false) reviewed,
  coalesce(t.previous=t.revision-1 AND (
    (t.actor='service:rockexplorer:guide-map-scope' AND
      (t.operation,m.request->>'operation') IN (('SOURCE_WITHDRAWAL','REPAIR_GUIDE_MAP_SCOPE'),('EDIT','TRANSFER_GUIDE_MAP_SCOPE')))
@@ -3959,10 +4126,14 @@ function citeEdition(state,p,documents,events,namespace){
     views.every(v=>v.source.sourceDocumentId===binding.sourceDocumentId&&['PAGE','FIGURE'].includes(v.source.role))&&
     views.some(v=>v.source.role==='PAGE')&&new Set(views.map(v=>v.hash)).size===views.length,
     'Use a fresh group and distinct full originals for the inspected edition')
+  return editionClaim(r,p,item,binding,key,r.id)
+}
+
+function editionClaim(r,p,item,binding,key,subjectId){
   // Only the explicit citation participates in the source union. Do not
   // assert a second opinion on any resolved place field.
-  const source={kind:'file',sourceId:p.sourceId,subjectId:r.id,title:p.guide,guide:p.guide,url:null}
-  assert(!r.sources.some(s=>s.sourceId===p.sourceId&&s.subjectId===r.id),'Source subject already occupied')
+  const source={kind:'file',sourceId:p.sourceId,subjectId,title:p.guide,guide:p.guide,url:null}
+  assert(!r.sources.some(s=>s.sourceId===p.sourceId&&s.subjectId===subjectId),'Source subject already occupied')
   const fields={kind:r.kind,name:r.name,parentId:r.parentId,visibility:'PUBLIC',stage:r.stage,generated:false,
     spatial:{point:null,footprint:null,precision:'UNKNOWN',horizontalUncertaintyMetres:null,evidenceIds:[]},
     sectorId:null,sectorIds:[],parkingId:null,segmentIds:[],line:null,media:[],characteristics:[],establishment:[],
@@ -4007,7 +4178,8 @@ function sharedMapLeaves(state,p,documents,events,base){
   return leaves
 }
 
-function originalMaps(graph,p,core,documents,events,namespace){
+function originalMaps(graph,p,core,histories){
+  const documents=histories.get(p.sourceId),events=histories.get('mapRepair'),namespace=histories.get('mapEdition')
   assert(p.operation==='AMEND'&&p.edits.length===1)
   const [a]=p.plan.actions,[item]=p.edits
   assert(item.field==='sourceMapSpread'&&hex(item.assessment)&&a.finding===item.finding&&
@@ -4019,7 +4191,28 @@ function originalMaps(graph,p,core,documents,events,namespace){
   const state=core.RecordStateSchema.parse(graph.get(a.recordId)),r=available(state)
   assert(!state.createdByHuman&&r.revision===a.revision&&r.id===a.recordId&&
     ({SECTOR:sector.id,AREA:areaId,REGION:area.parentId})[r.kind]===r.id,'Wrong map owner')
-  const claim=Object.hasOwn(item.value,'edition')?citeEdition(state,p,documents,events,namespace):null
+  const chapter=Object.hasOwn(item.value,'chapter')?checkChapter(state,p,item.value.chapter,histories):null
+  if(chapter){
+    assert.deepEqual(item.value,{areaId,areaRevision,sectorRevision,mapId,views,chapter:item.value.chapter},
+      'Use a separate new group for an exact chapter')
+    const inventory=r.media.concat((state.providerMedia??[]).flatMap(s=>s.media))
+    assert(chapter.existingViews.every(m=>m.sourceId===p.sourceId),
+      'Keep the original map namespace already present on the target')
+    assert(a.decision==='correct'&&uuid(mapId)&&views.some(v=>v.source.role==='PAGE')&&
+      views.every(v=>v.source.sourceDocumentId===chapter.sourceDocumentId&&['PAGE','FIGURE'].includes(v.source.role))&&
+      new Set(views.map(v=>v.hash)).size===views.length&&
+      !inventory.some(m=>m.kind==='SOURCE_MAP'&&(m.source.mapId===mapId||
+        views.some(v=>m.sha256===v.hash||m.source.sourceDocumentId===chapter.sourceDocumentId&&
+          m.source.role==='PAGE'&&v.source.role==='PAGE'&&m.source.page===v.source.page))),
+      'Require a fresh group and distinct full pages from the inspected document')
+  }
+  let claim=null
+  if(chapter?.addCitation){
+    const key='rockingest:edition:'+p.sourceId+':'+chapter.sourceDocumentId
+    claim=editionClaim(r,p,item,chapter,key,chapter.subjectId)
+  }else if(Object.hasOwn(item.value,'edition')){
+    claim=citeEdition(state,p,documents,events,namespace)
+  }
   const witnessed=Object.hasOwn(item.value,'documentPage')
   if(witnessed)assert(Object.keys(item.value).every(k=>
     ['areaId','areaRevision','sectorRevision','mapId','views','documentPage'].includes(k))&&uuid(mapId),
@@ -4045,9 +4238,9 @@ function originalMaps(graph,p,core,documents,events,namespace){
       m.source.sourceDocumentId===base.sourceDocumentId&&(m.sha256===v.hash||
       m.source.role==='PAGE'&&v.source.role==='PAGE'&&m.source.page===v.source.page))),
       'Keep existing pages in their original groups')
-  }else if(!claim&&!share&&!retain)assert(
+  }else if(!chapter&&!claim&&!share&&!retain)assert(
     (prior.length||[sector,area,r].some(t=>t.sources.some(s=>s.guide===p.guide&&s.sourceId===p.sourceId))),'Uncited map')
-  if(!prior.length&&!replaced&&!witnessed&&!claim&&!share){
+  if(!prior.length&&!replaced&&!witnessed&&!chapter&&!claim&&!share){
     const witness=[r,area,sector].find(t=>t.sources.some(s=>s.guide===p.guide&&s.sourceId===p.sourceId))
     const binding=mapDocument(graph.get(witness.id),witness.revision,p.sourceId,p.guide,p.original,documents)
     assert.equal(base.sourceDocumentId,binding.sourceDocumentId,'Inspect the current map document before attaching')
@@ -4086,7 +4279,7 @@ function originalMaps(graph,p,core,documents,events,namespace){
     assert(!media.some(m=>m.id===assetId||m.assetId===assetId))
     media.push({id:assetId,assetId,kind:'SOURCE_MAP',provider:'CATALOG',status:'READY',
       revision:1,problemIds:[],sha256:hash,byteSize,mimeType:'image/jpeg',source,
-      attribution:p.guide+(claim?' · '+item.value.edition.purpose:'')+' · PDF p. '+(source.joinedPages?.join('–')??source.page)})
+      attribution:p.guide+(chapter?' · '+chapter.file:claim?' · '+item.value.edition.purpose:'')+' · PDF p. '+(source.joinedPages?.join('–')??source.page)})
   }
   const members=media.filter(m=>m.kind==='SOURCE_MAP'&&m.source.mapId===mapId)
   const pages=members.filter(m=>m.source.role==='PAGE').map(m=>m.source.page).sort((a,b)=>a-b)
@@ -4114,7 +4307,7 @@ function originalMaps(graph,p,core,documents,events,namespace){
     patch.container={...r.container,guideMaps:{status:'PRESENT',mapIds}}
   }
   const working=claim?{...state,contributions:[...state.contributions,claim]}:state
-  if(claim&&patch.container){
+  if((claim||chapter)&&patch.container){
     assert(!r.container.guideMaps.mapIds.includes(mapId),'Map identity already in use')
     patch.container.guideMaps.mapIds=[...r.container.guideMaps.mapIds,mapId]
   }
@@ -4129,9 +4322,9 @@ function originalMaps(graph,p,core,documents,events,namespace){
     if(!patch.container)assert.deepEqual(next.record.container,r.container)
     const other=({media,container,...rest})=>rest
     assert.deepEqual(other(next.corrections),other(state.corrections))
-    assert.deepEqual(next.record.media.filter(m=>m.source?.mapId!==mapId),r.media)
   }
-  if(witnessed||claim){
+  if(claim||chapter)assert.deepEqual(next.record.media.filter(m=>m.source?.mapId!==mapId),r.media)
+  if(witnessed||claim||chapter){
     assert.deepEqual(next.providerMedia,state.providerMedia)
     assert.deepEqual(next.suppressedMediaIds??[],state.suppressedMediaIds??[])
     const added=new Set(members.map(m=>m.id))
@@ -4418,7 +4611,7 @@ export function revise(graph,p,core,histories=new Map()){
   if(p.plan.subject==='fixtureRetirement')return retireFixtures(graph,p,core,histories)
   assert(!p.edits.some(e=>e.field==='archiveFixture'),'Use a dedicated fixture packet')
   if(p.plan.subject==='documentaryPhoto')return documentary(graph,p,core,histories)
-  if(p.plan.subject==='sourceMapSpread')return originalMaps(graph,p,core,histories.get(p.sourceId),histories.get('mapRepair'),histories.get('mapEdition'))
+  if(p.plan.subject==='sourceMapSpread')return originalMaps(graph,p,core,histories)
   assert(!p.edits.some(e=>e.field==='sourceMapSpread'),'Use the dedicated sourceMapSpread subject')
   if(spatialSubject(p.plan.subject)){
     if(p.edits.some(e=>Object.hasOwn(e.value,'independentArea')))return independentGeography(graph,p,core,histories)
@@ -4842,9 +5035,15 @@ async function run(){
       assert.equal(rows.length,1,'Missing unique signed photo history')
       histories.set(ids[0],rows[0])
     }
+    const chapter=p.plan.subject==='sourceMapSpread'?p.edits[0].value.chapter:
+      p.plan.subject==='walkingNetwork'&&p.edits[0].value.anchor==='AREA'?p.edits[0].value.witness?.chapter:null
+    if(chapter){
+      assert(uuid(chapter.binding.witnessId),'Use an exact chapter witness')
+      histories.set('mapChapter',(await query(mapChapterSQL,[chapter.binding.witnessId])).rows)
+    }
     if(p.plan.subject==='sourceMapSpread'&&p.edits[0].value.edition)
       histories.set('mapEdition',(await query(mapEditionSQL,[p.sourceId,p.original])).rows)
-    if(p.plan.subject==='sourceMapSpread'&&(p.edits[0].value.replacePage||p.edits[0].value.sharePages||p.edits[0].value.webMap||p.edits[0].value.edition))
+    if(p.plan.subject==='sourceMapSpread'&&(p.edits[0].value.replacePage||p.edits[0].value.sharePages||p.edits[0].value.webMap||p.edits[0].value.edition||chapter))
       histories.set('mapRepair',(await query(mapRepairSQL,[ids[0]])).rows)
     if(p.plan.subject==='walkingNetwork'&&p.edits[0].value.anchor==='AREA'){
       histories.set('arrivalDocuments',(await query(mapDocumentSQL,[p.sourceId])).rows)

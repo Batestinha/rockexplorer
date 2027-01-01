@@ -7,7 +7,7 @@ import {writeFileSync} from 'node:fs'
 import {execFile,execFileSync} from 'node:child_process'
 import {promisify} from 'node:util'
 import {canonicalValue} from '../../dist/climbing/record-state.js'
-import {arrivalUseSQL,accessScopeSQL,accessSQL,gradeDeliverySQL,mapEditionSQL,mapDocumentSQL,mapRepairSQL,inspectSpatialSQL,spatialSQL,retiredPositionSQL,treeSQL,treePhotoSQL} from './guide-revision.mjs'
+import {arrivalUseSQL,accessScopeSQL,accessSQL,gradeDeliverySQL,mapChapterSQL,mapEditionSQL,mapDocumentSQL,mapRepairSQL,inspectSpatialSQL,spatialSQL,retiredPositionSQL,treeSQL,treePhotoSQL} from './guide-revision.mjs'
 
 const digest=x=>createHash('sha256').update(canonicalValue(x)).digest('hex')
 export async function signedCartography(db,store,url,packets){
@@ -53,7 +53,9 @@ export async function signedCartography(db,store,url,packets){
         proof.arrivalInUse=(await db.query(arrivalUseSQL,[plan.actions.map(a=>a.recordId)])).rows[0].exists
       }
       if(v.edition)proof.mapEdition=(await db.query(mapEditionSQL,[p.sourceId,p.original])).rows
-      if(v.replacePage||v.sharePages||v.webMap||v.edition)proof.mapRepair=(await db.query(mapRepairSQL,[id])).rows
+      const chapter=v.chapter??v.witness?.chapter
+      if(chapter)proof.mapChapter=(await db.query(mapChapterSQL,[chapter.binding.witnessId])).rows
+      if(v.replacePage||v.sharePages||v.webMap||v.edition||v.chapter)proof.mapRepair=(await db.query(mapRepairSQL,[id])).rows
       if(plan.subject==='placeTree'){
         if(v.geometry?.withdraw?.retired){
           const child=v.geometry.withdraw.retired.child.id
@@ -250,6 +252,26 @@ export async function signedCartography(db,store,url,packets){
           const {asset,subjectId,purpose,order,caption}=v.webMap
           assert.deepEqual(row.mapViews,[{assetId:asset.assetId,hash:asset.sha256,source:{role:'WEB',sourceId:p.sourceId,
             subjectId,purpose,order,caption,mapId:v.mapId,receipt:asset.receipt,web:asset.web}}])
+        }
+        if(v.chapter){
+          const old=before.find(s=>s.record.id===id)
+          assert.deepEqual(row.chapter,v.chapter.binding)
+          assert.equal(row.citation.subjectId,row.chapter.subjectId)
+          assert.deepEqual(stored.contributions.slice(0,-1),old.contributions)
+          assert.deepEqual(stored.record.spatial,old.record.spatial)
+          assert.deepEqual(stored.record.sources.filter(s=>s.sourceId!==p.sourceId),old.record.sources)
+          assert.deepEqual(stored.record.media.filter(m=>m.source.mapId!==v.mapId),old.record.media)
+          const fresh=new store.constructor(db)
+          for(const reader of [await fresh.explorer(['PUBLIC']),await fresh.explorer(['PUBLIC'],'live')]){
+            for(const page of [reader.item(id),reader.exportPage({within:id}).items.find(s=>s.id===id)]){
+              assert.deepEqual(page.provenance.sources.find(s=>s.sourceId===p.sourceId),row.citation)
+              assert.deepEqual(page.media.map(m=>m.source),stored.record.media.map(m=>m.source))
+            }
+          }
+          assert.deepEqual((await run('publish-machine',preview.after,env)).actions,plan.actions)
+          assert.deepEqual(await snapshot(),after)
+          console.log('PASS signed chapter citation and exact pages, saved export, rollback and replay')
+          continue
         }
         if(v.edition){
           const old=before.find(s=>s.record.id===id)
