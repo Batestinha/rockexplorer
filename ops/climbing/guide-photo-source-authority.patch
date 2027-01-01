@@ -1,0 +1,55 @@
+--- a/authorize.py
++++ b/authorize.py
+@@ -291,20 +291,35 @@
+             check(len(active)==1 and not active[0].get('markedReview') and not active[0].get('unverified') and
+                   sum(map(attested,state['record']['sources']))==1,'Missing unique active source subject')
+         return
+-    check(doc.get('authorized') is True and packet['plan']['subject']=='documentaryPhoto' and
+-          len(packet['edits'])==len(packet['plan']['actions'])==1 and packet['edits'][0]['field']=='classifyPhoto',
++    check(packet['plan']['subject']=='documentaryPhoto',
+           'Use a unique authorized file matching the guide on the child claims')
++    # Reuse only. The broker sealed one unheld PDF and the catalogue has
++    # one exact digest above. A shared title or missing legacy display flag
++    # needs the sealed climb below. Never override an explicit catalogue veto.
++    check('authorized' not in doc or doc['authorized'] is True,'Catalogue denies this documentary PDF')
++    check(packet['operation']=='AMEND' and len(packet['edits'])==len(packet['plan']['actions'])==1 and
++          packet['edits'][0]['field']=='classifyPhoto' and packet['plan']['actions'][0]['decision']=='correct' and
++          packet['edits'][0]['value'].get('role')=='DOCUMENTARY',
++          'Expected one existing documentary photo classification against a sealed climb')
+     # In addition to the owner's mandatory signed sourcePhoto history and
+     # uninterrupted exact asset, require the sealed current climb delivery.
+     action=packet['plan']['actions'][0]
+     rid=action['recordId']
+     state=chart[rid]['state']
+-    check(state['record'].get('climb') and state['record']['revision']==action['revision'],'Expected current climb')
++    record=state['record']
++    check(record.get('climb') and record['id']==rid and record['revision']==action['revision'] and
++          record['visibility']=='PUBLIC' and record['stage']!='ARCHIVED' and not record.get('obsolete') and
++          record.get('review') in (None,'ACCEPTED') and
++          not any(k in state for k in ('reviewHold','pendingUpdate','pendingCompletion','pendingCorrections')),
++          'Expected current unheld public climb for photo classification')
++    check(not any(c['field']=='media' for c in state.get('confirmations',[])),
++          'Protected media confirmation on this climb')
+     sql=Path('ops/guide-revision.mjs').read_text().split('export const gradeDeliverySQL=`',1)[1].split('`',1)[0]
+     rows=query("SELECT coalesce(json_agg(g),'[]') FROM ("+sql.replace('$1',literal(packet['sourceId'])).replace(
+         '$2','ARRAY['+literal(rid)+']')+") g")
+-    check(len(rows)==1 and rows[0]['digest']==chapter and rows[0]['source']==packet['sourceId'] and
+-          rows[0]['id']==rid and rows[0]['head']==action['revision'],'Missing exact sealed chapter delivery')
++    check(len(rows)==1,'Expected one sealed climb delivery for the photo source')
++    check(rows[0]['digest']==chapter and rows[0]['source']==packet['sourceId'] and
++          rows[0]['id']==rid and rows[0]['head']==action['revision'],'Photo PDF or climb differs from sealed delivery')
+     entry=rows[0]['entry']
+     active=[c for c in state['contributions'] if not c['withdrawn']]
+     check(len(active)==1 and active[0]['key']=='rocksuite:'+packet['sourceId']+':'+rid and
+@@ -314,7 +329,10 @@
+     sources=entry['fields']['sources']
+     check(len(sources)==1 and sources[0]['sourceId']==packet['sourceId'] and sources[0]['kind']=='file' and
+           sources[0]['guide']==packet['guide'] and sources[0]['subjectId']==packet['edits'][0]['value']['subjectId'],
+-          'Wrong sealed chapter subject')
++          'Wrong sealed photo source or subject')
++    identity=('kind','sourceId','guide','subjectId')
++    check(sum(all(s.get(k)==sources[0][k] for k in identity) for s in record['sources'])==1,
++          'Expected one current citation for the sealed photo source and subject')
+
+
+ def verify_chapter(packet,receipt,target,revision):
