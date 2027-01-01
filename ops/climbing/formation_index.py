@@ -44,7 +44,7 @@ def book_page(entry, summary, original):
     return int(match[1])
 
 
-def read_packet(pin):
+def read_inventory(pin):
     legacy = pin.get('format') == 'book-inventory-v1'
     folder = RECEIPTS / pin['directory'] / ('proof' if legacy else 'packet')
     require(folder.resolve() == folder and folder.is_relative_to(RECEIPTS),
@@ -68,7 +68,12 @@ def read_packet(pin):
     claims = {row['id']: row['contribution'] for row in records}
     require(len(listings) == len(draft['climbs']) and len(claims) == len(records),
             'Ambiguous index identities')
-    if legacy:
+    return draft['idempotencyKey'], listings, claims
+
+
+def read_packet(pin):
+    key, listings, claims = read_inventory(pin)
+    if pin.get('format') == 'book-inventory-v1':
         # Page attestations are part of the operator-pinned manifest. Never
         # substitute a user-provided page or synthesize one from a listing ID.
         pages = pin['bookPages']
@@ -78,7 +83,7 @@ def read_packet(pin):
                 del listings[rid]
                 continue
             listings[rid] = dict(entry, page=entry['sha256'][:16] + '-' + str(page))
-    return draft['idempotencyKey'], listings, claims
+    return key, listings, claims
 
 
 def canonical(value):
@@ -258,3 +263,51 @@ def verify(packet, query, pins):
         require(evidence['guide'] == packet['guide'] and evidence['sectorId'] == packet['plan']['sectorId']
                 and evidence['beforeEvidence'] == member['beforeEvidence'],
                 'Formation witness differs from retained signed listing')
+
+
+def retired_positions(packet, pairs, query, pins, sql):
+    """Match private owner evidence to the exact signed CREATE. No page inference."""
+    require(1 <= len(pairs) <= 128, 'Invalid retirement set')
+
+    def literals(keys):
+        require(all(str(UUID(k)) == k for k in keys), 'Expected canonical retirement UUIDs')
+        return 'ARRAY[' + ','.join("'" + k + "'" for k in keys) + ']'
+
+    children = [v['child']['id'] for v in pairs.values()]
+    require(len(set(children)) == len(children), 'Repeated retirement witness')
+    statement = sql.replace('$1', literals(pairs)).replace('$2', literals(children))
+    rows = query("SELECT coalesce(json_agg(h),'[]') FROM (" + statement + ") h")
+    require(len(rows) == len(pairs) and {r['holder'] for r in rows} == set(pairs),
+            'Missing unique provider retirement naming this holder and child')
+    cache = {}
+    for row in rows:
+        binding = pairs[row['holder']]
+        child = binding['child']
+        rid, mutation = row['child'], row['creation']
+        require(rid == child['id'] and row['child_head'] == child['revision'] and
+                row['retired'] == binding['revision'] and row['receipt'] == binding['receipt'],
+                'Refresh the child and retirement receipt')
+        require(row['continuous'] is True and row['child_verified'] is True,
+                'Protected or incomplete provider or child history')
+        pin = pins.get(mutation)
+        require(pin and sha((row['decision'] + '\n').encode()) == pin['decisionSha256'],
+                'Missing retained signed child index or wrong CREATE grant for ' + rid)
+        if mutation not in cache:
+            require(len(cache) < 8, 'Too many retained indexes')
+            cache[mutation] = read_inventory(pin)
+        key, entries, claims = cache[mutation]
+        entry, claim = entries.get(rid), claims.get(rid)
+        require(key == mutation and entry and claim and claim == row['claim'] and
+                claim['key'] == 'guide_index:' + rid and claim['revision'] == 1 and
+                claim['withdrawn'] is False and not claim.get('unverified') and not claim.get('markedReview') and
+                claim['claimIds'] == [entry['evidence']] == [child['evidence']],
+                'Changed original index claim for ' + rid)
+        fields = claim['fields']
+        sources = fields['sources']
+        require(len(sources) == 1 and sources[0]['kind'] == 'file' and not sources[0].get('url') and
+                sources[0]['sourceId'] == packet['sourceId'] and sources[0]['subjectId'] == child['subjectId'] and
+                sources[0]['guide'] == packet['guide'] == entry['book'] and not entry.get('url') and
+                entry['sha256'] == packet['original'] and entry['kind'] == fields['kind'] and
+                fields['parentId'] == entry['sector'] == packet['plan']['sectorId'],
+                'Different original, source, subject or sector for ' + rid)
+    return rows

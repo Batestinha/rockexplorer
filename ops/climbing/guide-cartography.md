@@ -233,3 +233,19 @@ Only you decide whether an existing BOULDER or CLIFF has insufficient evidence f
 For placeTree put those geometry fields and withdraw together inside geometry. Keep kind and revision in their ordinary tree fields. Use an independent assessment, bind the whole value in the finding, and inspect all related effects before considering publication. The signed record history and claims keep the earlier observation. Measured, confirmed, human or unresolved corrections and holds remain protected. Never remove evidence to obtain acceptance.
 
 Verify the current public record, map, hierarchy, saved detail, dependent climbs and walks. Compare the selected ID and geometry with the owner and the retained prior revision. Distinguish parent browsing context from navigation. A prior saved copy can remain stale until refreshed.
+
+### Withdraw a retained position after a provider retires its source
+
+Use this variant only for an existing public formation whose single legacy provider claim was withdrawn. It requires the exact retained original and a current public child named in the provider retirement. It never restores the old source. A title, page number or nearby climb alone gives no authority.
+
+1. Inspect the formation with **Trace a spatial correction** above. Read `spatialHistory.providerRetirement` for the revision and receipt digest. This identifies a candidate event. The locked owner independently checks the continuous provider history, unchanged observation and exact retirement snapshots.
+2. Read the child with `rock record` and use the ordinary `inspect` preview on its ID for `guideIndexEvidence`. Check the child and formation share the same public READY catalogue photo with the child in its problemIds. Use the photo's sha256, the child’s current file subjectId, and the original signed listing evidence digest. The signer checks the exact authorized PDF against the retained CREATE grant and inventory. No page is inferred from a listing key.
+3. Use a single **placeTree** AMEND, anchored at the current sector, without assets or destination. Use the original digest, sourceId and guide of the child. Set the formation action to correct with its exact current revision. For each withdrawal use the following value, replacing the placeholders and sample integers with your current readbacks. Include the complete previous spatial object.
+
+```json
+{"mode":"locate","kind":"BOULDER","geometry":{"basis":"unknown","precision":"UNKNOWN","point":null,"footprint":null,"horizontalUncertaintyMetres":null,"withdraw":{"previous":{},"retired":{"revision":6,"receipt":"<provider retirement SHA256>","child":{"id":"<child UUID>","revision":4,"subjectId":"<child file subject UUID>","evidence":"<index evidence SHA256>"},"photo":"<shared catalogue photo SHA256>"}}}}
+```
+
+CLIFF uses the same fields. Other retired formations in the same sector need their own witnesses. Independently assessed locate actions for the sector, area or region may accompany them. Use the ordinary finding, review, preview and seal procedure in guide-tree.md. The seal includes the unchanged children and ancestors. Verify each `projection.tree.effects[].retiredPosition`, changed field list and spatial result. A missing retained index, changed ancestry, unrelated child, unresolved history, hold or protected position stops the operation. Keep that case open and preserve the original evidence.
+
+After publication check `retiredPosition` on each verified receipt against the binding, previous and stored digests, record and tree seal. Reread the formation, child, ancestry and public, editor and refreshed saved views. Check both marker and extent are absent and no withdrawn source returned. Reconcile an interrupted delivery by its original receipt before taking any further action.

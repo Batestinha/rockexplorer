@@ -7,7 +7,7 @@ import {writeFileSync} from 'node:fs'
 import {execFile,execFileSync} from 'node:child_process'
 import {promisify} from 'node:util'
 import {canonicalValue} from '../../dist/climbing/record-state.js'
-import {arrivalUseSQL,accessScopeSQL,accessSQL,gradeDeliverySQL,mapEditionSQL,mapDocumentSQL,mapRepairSQL,inspectSpatialSQL,spatialSQL,treeSQL,treePhotoSQL} from './guide-revision.mjs'
+import {arrivalUseSQL,accessScopeSQL,accessSQL,gradeDeliverySQL,mapEditionSQL,mapDocumentSQL,mapRepairSQL,inspectSpatialSQL,spatialSQL,retiredPositionSQL,treeSQL,treePhotoSQL} from './guide-revision.mjs'
 
 const digest=x=>createHash('sha256').update(canonicalValue(x)).digest('hex')
 export async function signedCartography(db,store,url,packets){
@@ -50,6 +50,10 @@ export async function signedCartography(db,store,url,packets){
       if(v.edition)proof.mapEdition=(await db.query(mapEditionSQL,[p.sourceId,p.original])).rows
       if(v.replacePage||v.sharePages||v.webMap||v.edition)proof.mapRepair=(await db.query(mapRepairSQL,[id])).rows
       if(plan.subject==='placeTree'){
+        if(v.geometry?.withdraw?.retired){
+          const child=v.geometry.withdraw.retired.child.id
+          proof.retiredPositions=(await db.query(retiredPositionSQL,[[id],[child]])).rows
+        }
         const ids=before.map(s=>s.record.id)
         for(const sql of [treeSQL,treePhotoSQL])for(const event of (await db.query(sql,[ids])).rows)
           (proof[event.record_id]??=[]).push(event)

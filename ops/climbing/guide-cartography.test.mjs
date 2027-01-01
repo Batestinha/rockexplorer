@@ -6,7 +6,7 @@ import {test} from 'node:test'
 import * as core from '../../dist/climbing/record-state.js'
 import {assertClimbingGraph} from '../../dist/climbing/model.js'
 import {assertImportedBoundaries} from '../../dist/climbing/imported-boundaries.js'
-import {projectTree,mapDocumentSQL,mapDocument,packet,revise,checkTrace,inspectSpatialSQL,spatialSQL} from './guide-revision.mjs'
+import {projectTree,mapDocumentSQL,mapDocument,packet,revise,checkTrace,inspectSpatialSQL,spatialSQL,retiredPositionSQL} from './guide-revision.mjs'
 import {sectorOutlines} from '../../services/climbing-api/dist/sector-outlines.js'
 import {planApproachTerminals} from '../../services/climbing-api/dist/approach-terminals.js'
 import {planApproachDerivations} from '../../services/climbing-api/dist/approach-derivations.js'
@@ -820,6 +820,7 @@ test('the owner persists, reconciles and reads back the precise decision and wal
         tree.plan.context.seal=projectTree(treeGraph,tree,core).tree.seal
         tree.review=digest(tree.plan)
         packets.push(tree)
+        packets.push(()=>signedRetiredFixture(db,store))
         packets.unshift(...await independentPackets(db,id))
         await signedCartography(db,store,url,packets)
         const history=await inspect()
@@ -1358,3 +1359,147 @@ test('uncited authorized edition binds a new citation and map, preserves legacy 
     assert.deepEqual(old,before)
   }
 })
+
+function retiredFixture(kind='BOULDER'){
+  const {id,s,withdraw:{previous}}=rockExample(kind)
+  const {id:k,s:child,value:{subjectId}}=originalClimb(kind==='BOULDER'?'PROBLEM':'ROUTE')
+  const photo=sha(uid()),evidence=sha(uid()),receipt=sha(uid())
+  const media=[{id:'guide-photo:'+photo,sha256:photo,assetId:uid(),kind:'PHOTO',revision:1,
+    problemIds:[k],provider:'CATALOG',status:'READY'}]
+  child.record={...child.record,revision:4,parentId:id,climb:{...child.record.climb,rockId:id},media,spatial:empty}
+  const claim={...child.contributions[0],key:'guide_index:'+k,claimIds:[evidence]}
+  claim.fields={...claim.fields,parentId:sectorId,climb:{...claim.fields.climb,ownership:'SECTOR',rockId:null},spatial:empty}
+  child.contributions=[claim]
+  child.corrections={parentId:id,climb:child.record.climb,media}
+  const legacy={...s.contributions[0],key:'climbing_ingest:'+uid()}
+  const prior={...s,contributions:[legacy],record:{...s.record,revision:5}}
+  const withdrawn={...s,corrections:{spatial:previous,stage:s.record.stage},
+    contributions:[{...legacy,revision:2,withdrawn:true}],record:{...s.record,revision:6,sources:[]}}
+  const holder={...withdrawn,record:{...withdrawn.record,revision:7,media},corrections:{...withdrawn.corrections,media}}
+  const retired={child:{id:k,revision:4,subjectId,evidence},revision:6,receipt,photo}
+  const proof={holder:id,head:7,child:k,child_head:4,retired:6,receipt,claim:structuredClone(claim),
+    prior,withdrawn,before_hash:digest(prior),after_hash:digest(withdrawn),continuous:true,child_verified:true}
+  const {sectorRevision,...geometry}={...unknown,withdraw:{previous,retired}}
+  const action=[id,{mode:'locate',kind,geometry},7]
+  return {id,k,holder,child,retired,proof,action,event:{field:'spatial',head:7,revision:'6',machine:true}}
+}
+function retirementTree(fixtures){
+  const g=structuredClone(graph),audit=new Map([['retiredPositions',fixtures.map(f=>f.proof)]])
+  for(const f of fixtures){
+    g.set(f.id,f.holder).set(f.k,f.child)
+    audit.set(f.id,[f.event])
+  }
+  const {sectorRevision,...geometry}=pos
+  const p=make('placeTree',[...fixtures.map(f=>f.action),[area,{mode:'locate',kind:'AREA',geometry}],
+    [sectorId,{mode:'locate',kind:'SECTOR',geometry:{...geometry,point:{type:'Point',coordinates:[9,19]}}}]])
+  return {g,p,audit}
+}
+test('retired positions bind distinct children, sealed branch and saved extent without a source revival',()=>{
+  const fixtures=[retiredFixture(),retiredFixture('CLIFF')],{g,p,audit}=retirementTree(fixtures)
+  const before=structuredClone(g)
+  const {tree}=projectTree(g,p,core,audit)
+  assert.equal(tree.dependencies,3)
+  assert.throws(()=>revise(g,p,core,audit),/Preview/)
+  p.plan.context.seal=tree.seal
+  p.review=digest(p.plan)
+  const changes=revise(g,packet(Buffer.from(JSON.stringify(p))),core,audit)
+  assert.deepEqual(g,before)
+  assert.equal(changes.size,4)
+  assert.deepEqual(changes.get(area).record.spatial.point,point)
+  assert.deepEqual(changes.get(sectorId).record.spatial.point.coordinates,[9,19])
+  const result=new Map([...g,...changes]),index=viewer(result)
+  assertClimbingGraph([...result.values()].map(s=>s.record))
+  const saved=index.snapshot({within:region}).items
+  for(const {id,k,holder,retired} of fixtures){
+    const next=changes.get(id)
+    const born=core.newSourceRecord(k,g.get(k).contributions[0])
+    assert.equal(born.record.revision,1)
+    assert.equal(born.record.parentId,sectorId)
+    assert.deepEqual(tree.effects.find(x=>x.id===id).retiredPosition,retired)
+    assert.deepEqual(next,{...holder,corrections:{...holder.corrections,spatial:next.record.spatial},
+      record:{...holder.record,revision:8,spatial:next.record.spatial}})
+    assert.deepEqual(next.record.spatial,{...empty,evidenceIds:['rockingest:cartography:v1','basis:unknown',sha(id),p.original]})
+    assert(!changes.has(k))
+    for(const entry of [index.item(id),saved.find(x=>x.id===id),index.exportPage({within:id}).items.find(x=>x.id===id)]){
+      assert.equal(entry.geometry,null)
+      assert.equal(entry.extent,null)
+      assert.equal(entry.view.record.spatial.point,null)
+    }
+  }
+  g.get(fixtures[0].k).record.description='Changed'
+  assert.throws(()=>revise(g,p,core,audit),/Tree changed/)
+})
+test('retirement proof cannot substitute a holder, claim, observation, photo, receipt, branch or manual decision',()=>{
+  for(const mutate of [
+    f=>f.proof.continuous=false,f=>f.proof.child_verified=false,f=>f.proof.holder=uid(),f=>f.proof.child=uid(),
+    f=>f.proof.before_hash=sha('wrong'),f=>f.proof.withdrawn.record.revision++,
+    f=>f.retired.receipt=sha('different'),f=>f.retired.revision++,f=>f.retired.child.revision++,
+    f=>f.retired.child.evidence=sha('other'),f=>f.retired.child.subjectId=uid(),f=>f.retired.photo=sha('other'),
+    f=>f.holder.confirmations=[{field:'spatial'}],f=>f.holder.createdByHuman=true,f=>f.holder.reviewHold={},
+    f=>f.holder.pendingCompletion={},f=>f.child.pendingCorrections={},f=>f.event.machine=false,
+    f=>f.event.head++,f=>f.holder.record.revision++,f=>f.holder.record.sources=f.child.record.sources,
+    f=>f.child.contributions[0].withdrawn=true,f=>f.child.record.parentId=rock,f=>f.child.record.climb.areaId=uid(),
+    f=>f.holder.record.spatial={...f.holder.record.spatial,measurement:{method:'MANUAL'}},
+    f=>f.holder.record.spatial={...f.holder.record.spatial,measurement:{method:'GNSS'}},
+    f=>f.action[1].geometry.withdraw.previous={...empty},f=>f.action[1].mode='move',
+    f=>f.holder.record.sourceResolution={unresolved:['spatial']},f=>f.child.record.media=[]
+  ]){
+    const f=retiredFixture()
+    mutate(f)
+    const {g,p,audit}=retirementTree([f])
+    assert.throws(()=>projectTree(g,p,core,audit),undefined,String(mutate))
+  }
+  const f=retiredFixture(),{g,p,audit}=retirementTree([f])
+  assert.throws(()=>projectTree(g,p,core),/retirement/)
+  g.get(region).reviewHold={}
+  assert.throws(()=>projectTree(g,p,core,audit),/hold/)
+  assert.throws(()=>revise(g,amend([[f.id,{...f.action[1].geometry,kind:'BOULDER',sectorRevision:1},7]]),core,audit))
+})
+
+// Exercise the real journal lookup and signed publish/lookup path only inside
+// the disposable cartography database. The retained inventory signer has its
+// own isolated synthetic receipt tests in test_formation_index.py.
+async function signedRetiredFixture(db,store){
+  const {id,k,child,holder,proof,action,retired}=retiredFixture()
+  const {prior,withdrawn}=proof
+  const change=(state,op,actor,mutation,decision)=>db.query(
+    'INSERT INTO climbing.changes(record_id,revision,state,operation,actor,mutation_id,decision_id) VALUES($1,$2,$3,$4,$5,$6,$7)',
+    [state.record.id,state.record.revision,state,op,actor,mutation,decision])
+  await db.query('INSERT INTO climbing.records(id,revision,state) VALUES($1,$2,$3),($4,$5,$6)',
+    [id,holder.record.revision,holder,k,child.record.revision,child])
+  const snapshot=uid()
+  await db.query("INSERT INTO climbing.backfills(snapshot_id,snapshot_sha256,receipt) VALUES($1,$2,'{}')",[snapshot,digest(prior)])
+  await change(prior,'CREATE','migration:climbing-core',snapshot,digest(prior))
+  const event=async(actor,operation,before,after,plan,decision,op)=>{
+    const mutation=uid(),key=after.record.id
+    const request={operation,plan,before:{[key]:digest(before)},after:{[key]:digest(after)}}
+    const hash=digest(request)
+    await db.query('INSERT INTO climbing.mutations(actor,mutation_id,request_sha256,response,request) VALUES($1,$2,$3,$4,$5)',
+      [actor,mutation,hash,{hash,records:[key],mutationId:mutation},request])
+    await change(after,op,actor,mutation,decision)
+    return hash
+  }
+  const plan={contract:'rockexplorer.retire-legacy-inputs.v1',items:{[id]:{rev:5,kind:'BOULDER',parent:sectorId,children:[k]}}}
+  retired.receipt=await event('service:rockexplorer:retire-legacy-inputs','RETIRE_LEGACY_INPUTS',prior,
+    withdrawn,plan,'owner-cutover:'+digest(plan),'SOURCE_WITHDRAWAL')
+  await change(holder,'MEDIA','service:rockexplorer:guide-trace',uid(),uid())
+  const born=core.newSourceRecord(k,child.contributions[0])
+  await change(born,'CREATE','service:rockingest',uid(),uid())
+  const attached={...child,record:{...child.record,media:[],revision:2},corrections:{parentId:id,climb:child.record.climb}}
+  await event('service:rockexplorer:guide-problem-rebuild','RESOLVE_GUIDE_PROBLEM_ROCKS',born,attached,[],uid(),'SOURCE_WITHDRAWAL')
+  const illustrated={...child,record:{...child.record,revision:3}}
+  await event('service:rockexplorer:guide-photos','PUBLISH_VERIFIED_GUIDE_PHOTOS',attached,illustrated,
+    {},'guide-photos:'+sha('proof'),'MEDIA')
+  await event('service:rockexplorer:guide-photos','PUBLISH_VERIFIED_GUIDE_PHOTOS',illustrated,child,
+    {},'guide-photos:'+sha('next'),'MEDIA')
+  const inspect=(await db.query(inspectSpatialSQL,[[id]])).rows[0].result
+  assert.deepEqual(inspect.providerRetirement,{revision:6,receipt:retired.receipt})
+  assert.equal(inspect.historyCheck,'MACHINE_CHAIN')
+  const history=async()=>new Map([[id,(await db.query(spatialSQL,[[id]])).rows],
+    ['retiredPositions',(await db.query(retiredPositionSQL,[[id],[k]])).rows]])
+  const g=await store.loadGraph(db),p=make('placeTree',[action])
+  p.plan.context.revision=g.get(sectorId).record.revision
+  p.plan.context.seal=projectTree(g,p,core,await history()).tree.seal
+  p.review=digest(p.plan)
+  return p
+}
