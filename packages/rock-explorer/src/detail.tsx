@@ -13,7 +13,7 @@ import { grade, isClimb, label, marked, unlocated, useRead, type Entry, type Ite
 import { SectorGuide } from './SectorGuide'
 import { readSector, type GuideActions } from './guide'
 import { guidePlace } from './album'
-import { Gallery, PlaceMaps, ReferenceOnly } from './gallery'
+import { Gallery, PlaceMaps } from './gallery'
 import { accessText } from '@topomare/rockexplorer/climbing/access-text'
 import { GuideDescription, ApproachFacts, approachKeys, FromParking, GettingThere, SourceLocation, Restrictions, useAccessScope } from './getting-there'
 import { Crumbs, GuideName, Mark } from './entries'
@@ -231,7 +231,7 @@ export function Detail({ ctx, item, showMap, guide, restoreScroll }: {
   const copy = accessText(item.description)
   const description = kind === 'PARKING' ? [copy.description, ...copy.notes].filter(Boolean).join('\n\n') : copy.description
   const difficulty = grade(item)
-  return <ReferenceOnly.Provider value={scope.blocked}><article className="rx-detail">
+  return <article className="rx-detail">
     <Crumbs ctx={ctx} item={item} />
     {returnToMap && <Button flat onClick={()=>ctx.navigate('explore',{selected:item.parentId,search:null})}>
       {t('Back to guide map','Voltar ao mapa do guia')}</Button>}
@@ -319,5 +319,5 @@ export function Detail({ ctx, item, showMap, guide, restoreScroll }: {
       {credits?.length ? credits.map((credit,i) => <p key={i}>{safe(credit.url)
         ? <a rel="noreferrer" target="_blank" href={safe(credit.url)}>{credit.label}</a> : credit.label}</p>) : label(t,item.source)}
     </section>
-  </article></ReferenceOnly.Provider>
+  </article>
 }

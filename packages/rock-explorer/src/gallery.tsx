@@ -260,9 +260,6 @@ export function Cover({item,fallback}:{item:Item;fallback:React.ReactNode}) {
 
 type Route = {climbId:string; number?:string|number; color:string}
 
-// Legend summaries reuse descriptions outside the detail disclosure.
-export const ReferenceOnly=createContext(false)
-
 // The mounted inline row owns resolution of the exact mark and climb. Only
 // mirror its text in this figure's dialog. Never duplicate controls or fetch
 // a second legend, and drop the selection if that row leaves the current view.
@@ -273,7 +270,6 @@ function LegendRow({ctx, image, item, route, note, lookup,highlighted}: {
 }) {
   const { t, navigate } = ctx
   const selection=useContext(FigureSelection)
-  const referenceOnly=useContext(ReferenceOnly)
   const id = route.climbId
   // A large cliff can have more climbs than the first page. Only request
   // missing climbs in the visible panel, never every image on a guide sheet.
@@ -306,13 +302,11 @@ function LegendRow({ctx, image, item, route, note, lookup,highlighted}: {
       {number!=null && <strong className="rx-num" style={image?.layer && (highlighted||id===item.id) ? {background:'#fff46b',borderColor:'#161819',color:'#141414'} : {borderColor:route.color}}>{number}</strong>}
       <span className="rx-entry">
         <span className="rx-legend-title"><ObjectIcon context="type" kind={record?.kind ?? 'CLIMB'}/><strong>{name}{entry&&marked(entry,'name')&&<Mark t={t}/>}</strong>{difficulty && <strong className="rx-grade">{difficulty}{entry&&marked(entry,'grade')&&<Mark t={t}/>}</strong>}</span>
-        {!referenceOnly && record?.description && <span className="rx-description">{record.description}</span>}
+        {/* A climb's description always reads in its row, also on a record whose directions are withheld: it says how
+            the climb goes, not how to get there (user, 2027-01-01). No fold and no second column beside the name. */}
+        {record?.description && <span className="rx-description">{record.description}</span>}
       </span>
     </button>
-    {referenceOnly&&record?.description&&<details className="rx-steps" key={id}>
-      <summary>{t('Guide text · Reference only · Do not use for navigation','Texto do guia · Apenas para consulta · Não usar para navegação')}</summary>
-      <p className="rx-description">{record.description}</p>
-    </details>}
     {edit && <Button flat icon={<Pencil />} title={editLabel} aria-label={editLabel}
       onClick={() => navigate('edit',{selected:id})} />}
     {expanded && inline && <div className="rx-inline">{inline(id,record?.description)}</div>}

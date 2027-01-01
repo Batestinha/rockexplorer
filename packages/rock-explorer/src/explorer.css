@@ -164,7 +164,8 @@
 .rx-icon .rx-frame { max-height:100% }
 .rx-lightbox[data-zoom=true] .rx-frame { min-width:160% }
 .rx-legend-row { display:flex; align-items:center; gap:4px; padding-inline-end:4px }
-.rx-legend-row .rx-row { flex:1; min-width:0; align-items:start }
+/* The name keeps a readable width: anything else in the row wraps below it and never squeezes it to one letter a line. */
+.rx-legend-row .rx-row { flex:1 1 12rem; min-width:0; align-items:start }
 .rx-legend-row .rx-entry { align-self:center }
 .rx-legend-title { display:flex; flex-wrap:wrap; justify-content:space-between; gap:4px 10px }
 .rx-description { white-space:pre-wrap; overflow-wrap:anywhere }

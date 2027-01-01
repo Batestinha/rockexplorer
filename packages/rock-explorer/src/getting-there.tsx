@@ -12,7 +12,7 @@ import { sectionStatus, walkEvidence } from './walk-evidence'
 import { WalkSections } from './walk-sections'
 import { shownPreferred } from '@topomare/rockexplorer/climbing/access-presentation'
 import { accessSections, approachMode, type ApproachMode, credibleSeconds, orderWalks, readableLegs, shownMetres, type AccessRecord, type AccessSection, type Leg, type Place, type Walk } from './access'
-import { useRead, ancestors, label, marked, type Item, type Observation, type Translate } from './records'
+import { useRead, ancestors, isClimb, label, marked, type Item, type Observation, type Translate } from './records'
 import { Mark, Name, Row } from './entries'
 import { accessDates, currentAccess, fragment, linkedParking, parkingWalks } from './access'
 
@@ -589,7 +589,12 @@ export function GuideDescription({ctx:{t},item,scope,description}:Scoped & {desc
   if(scope.loading)return null
   const historical=scope.blocked||scope.shared
   const selection=scope.passages.get(item.id)
-  if((historical||selection)&&item.description){
+  // What a climb or a rock says about itself is not a way in: it reads directly, also where directions are withheld
+  // (user, 2027-01-01). Only text that carries an "Access:" paragraph, and the text of places, walks and parking, stays
+  // behind the reference-only fold.
+  const written=accessText(item.description)
+  const direct=!selection&&(isClimb(item.kind)||item.kind==='BOULDER'||item.kind==='CLIFF')&&!written.notes.length&&!written.notices.length
+  if((historical||selection)&&item.description&&!direct){
     const current=selection?.current??item.description
     const separate=historical?separateDescription(current):accessText(current).description
     return <>
