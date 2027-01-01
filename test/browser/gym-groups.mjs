@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import {fileURLToPath} from 'node:url';
 import {createServer} from 'vite';
 import {chromium} from 'playwright-core';
-const server=await createServer({root:fileURLToPath(new URL('.',import.meta.url)),configFile:false,plugins:[tailwindcss()],cacheDir:process.env.VITE_CACHE_DIR??'node_modules/.vite',server:{host:'127.0.0.1',port:0,fs:{allow:[fileURLToPath(new URL('../..',import.meta.url))]}}});
+const server=await createServer({root:fileURLToPath(new URL('.',import.meta.url)),configFile:false,plugins:[tailwindcss()],
+ resolve:{alias:{'@topomare/rockexplorer':fileURLToPath(new URL('../../src',import.meta.url))}},
+ cacheDir:process.env.VITE_CACHE_DIR??'node_modules/.vite',server:{host:'127.0.0.1',port:0,fs:{allow:[fileURLToPath(new URL('../..',import.meta.url))]}}});
 let browser;
 try{
  await server.listen();browser=await chromium.launch({...(process.env.CHROMIUM_PATH?{executablePath:process.env.CHROMIUM_PATH}:{}),headless:true,args:['--no-sandbox','--use-angle=swiftshader','--enable-unsafe-swiftshader']});
@@ -32,16 +34,33 @@ try{
    });
    assert.ok(drift<0.01,'group drifted '+drift+'px at zoom '+zoom);
  }
- const click=async coordinate=>{const p=await map.evaluate((map,coordinate)=>{const p=map.project(coordinate),b=map.getCanvas().getBoundingClientRect();return {x:b.left+p.x,y:b.top+p.y};},coordinate);await page.mouse.click(p.x,p.y);};
+ const click=async (coordinate,dx=0,dy=0)=>{
+   const p=await map.evaluate((map,{coordinate,dx,dy})=>{
+     const point=map.project(coordinate),b=map.getCanvas().getBoundingClientRect();
+     const x=point.x+dx,y=point.y+dy,layers=['rx-area-paths-stroke'];
+     return {x:b.left+x,y:b.top+y,exact:map.queryRenderedFeatures([x,y],{layers}).length,
+       nearby:map.queryRenderedFeatures([[x-5,y-5],[x+5,y+5]],{layers}).length};
+   },{coordinate,dx,dy});
+   assert.ok(p.nearby,'walking stroke must compete for the click');
+   assert.equal(Boolean(p.exact),dy===0);
+   await page.mouse.click(p.x,p.y);
+ };
  await click(group[0].geometry.coordinates);
  await page.waitForFunction(()=>window.gymMap.getZoom()>16&&!window.gymMap.isMoving()&&window.gymMap.queryRenderedFeatures({layers:['rockexplorer-gym-groups']}).length===0);
  const openedZoom=await map.evaluate(map=>map.getZoom());assert(openedZoom>16);
  assert.equal(await map.evaluate(map=>map.queryRenderedFeatures({layers:['rockexplorer-gym-groups']}).length),0);
  await pins.locator('[data-pin] [data-badge=count]').waitFor({state:'detached'});
  await page.waitForFunction(()=>document.querySelectorAll('[data-map-markers] [data-pin]').length===2);
- await click([-9,38]);await page.getByLabel('Selected gym').filter({hasText:'a'}).waitFor();
+ await click([-9,38]);
+ await page.getByLabel('Selected gym').filter({hasText:/^a$/}).waitFor();
  await page.waitForTimeout(500);assert.equal(await map.evaluate(map=>map.getZoom()),openedZoom,'Selecting a member must not undo cluster expansion');
  assert.equal(await map.evaluate(map=>map.queryRenderedFeatures({layers:['rockexplorer-gym-groups']}).length),0);
+ // The stroke wins outside the artwork, even with only its touch tolerance.
+ await click([-9,38],90,5);
+ await page.getByLabel('Selected gym').filter({hasText:/^walk$/}).waitFor();
+ await click([-9,38],0,5);
+ await page.getByLabel('Selected gym').filter({hasText:/^a$/}).waitFor();
+ console.log('Group and individual pins retain direct hits over a walking stroke. Exposed stroke remains selectable.');
  const artwork=await page.evaluate(async root=>{
   // Gym groups keep the wall visible around a clear count and a full discipline ring.
   const {groupMarkerImage}=await import(root+'/map/group-artwork.ts');const {DISCIPLINE_COLORS}=await import(root+'/map/discipline-mix.ts');

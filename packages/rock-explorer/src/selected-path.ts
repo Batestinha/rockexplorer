@@ -1,6 +1,8 @@
 import { useEffect } from 'react'
 import { Marker, type Map as LibreMap } from 'maplibre-gl'
 import type { Item } from './records'
+import { hitsPin } from '@topomare/rockexplorer/map/marker-layout'
+import { GYM_GROUP_MARKER_LAYER } from '@topomare/rockexplorer/map/gym-group-interaction'
 
 const source = 'rx-selected-path'
 const halo = source + '-halo', stroke = source + '-line'
@@ -92,6 +94,13 @@ export function useAreaPaths(map: LibreMap | undefined, items: readonly Item[]) 
 export function hitAreaPaths(map: LibreMap, { x, y }: { x: number; y: number }, items: readonly Item[]) {
   if (!items.length || !map.getLayer(edge)) return []
   const hits = map.queryRenderedFeatures([[x - 5, y - 5], [x + 5, y + 5]], { layers: [edge] })
+  if (!hits.length) return []
+  // This consumer runs before MapView resolves markers and count groups.
+  // Yield a direct pin hit to that handler, without extending the pin over
+  // exposed strokes via the path tolerance or transparent sprite corners.
+  const layers = ['rockdev-places', GYM_GROUP_MARKER_LAYER].filter(id => map.getLayer(id))
+  if (layers.length && map.queryRenderedFeatures([x, y], { layers })
+    .some(feature => hitsPin(map, [x, y], feature, 0))) return []
   const ids = new Set(hits.map(hit => hit.properties.id))
   return items.filter(row => ids.has(row.id)).map(({id, name, kind}) => ({kind:'place' as const,id,name,target:kind}))
 }
