@@ -251,7 +251,15 @@ def reconcile_marks(answer,claims,ids):
         if proposed:
             mark.update(proposed=proposed,kind='unknown',
                         climbs=[i for i in mark['climbs'] if isinstance(i,str) and i in ids])
-    return inventory(answer.get('marks'),ids) and not disputed
+    try:
+        return inventory(answer.get('marks'),ids) and not disputed
+    except (ValueError,TypeError):
+        # An incomplete inventory still conveys evidence and can request tools.
+        # Preserve its original form in the opinion and require a fresh audit.
+        answer['unparsedMarks']=answer.get('marks')
+        answer['marks']=[dict(at='See unparsedMarks in prior opinion',kind='unknown',
+                             climbs=[],why='Review incomplete inventory and resolve this claim')]
+        return False
 
 
 def decide(db,row,source,root):

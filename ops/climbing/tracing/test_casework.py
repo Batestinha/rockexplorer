@@ -298,3 +298,34 @@ c.DBOS.destroy()
                       resolutions=[proposal])
         self.assertTrue(a.reconcile_marks(decision,claims,{'one'}))
         self.assertFalse(claims)
+
+    @unittest.skipUnless(c,'install requirements-casework.lock for durable workflow tests')
+    def test_follow_through_and_fairness(self):
+        old=self.add('old','review')
+        underway=self.add('current','review')
+        ready=self.add('approved','approved')
+        follow=self.add('investigate','pending')
+        l.migrate(self.db)
+        with self.db:
+            self.db.execute("update topo_case set phase='draw' where key!=?",(self.key,))
+            self.db.execute("update topo_case set phase='investigate' where key=?",(follow,))
+            self.db.execute("update topo_case set changed=1 where key=?",(old,))
+            row=self.db.execute('select * from topo_case where key=?',(underway,)).fetchone()
+            for _ in range(5):
+                token=l.claim(self.db,row,'visual')
+                self.db.execute("update topo_run set state='done',finished=unixepoch() where token=?",(token,))
+        with patch.object(w,'visual_capacity',return_value=4),patch.object(c,'dispatch'):
+            c.schedule(self.db)
+            self.assertEqual({r[0] for r in self.db.execute('select key from topo_run where finished is null')},
+                             {ready,underway,follow,self.key})
+            with self.db:
+                self.db.execute("update topo_run set state='done',finished=unixepoch() where key=?",(underway,))
+            c.schedule(self.db)
+            self.assertIn(old,{r[0] for r in self.db.execute('select key from topo_run where finished is null')})
+
+    def test_malformed_mark_can_still_request_research(self):
+        request=dict(action='research',marks=[dict(at='left')])
+        self.assertFalse(a.reconcile_marks(request,{},set()))
+        self.assertEqual(request['action'],'research')
+        self.assertEqual(request['marks'][0]['kind'],'unknown')
+        self.assertEqual(request['unparsedMarks'],[dict(at='left')])

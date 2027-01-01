@@ -28,6 +28,7 @@ CREATE TABLE IF NOT EXISTS topo_reply(
 CREATE TABLE IF NOT EXISTS topo_run(
  token text primary key, key text, photo text, revision integer, phase text,
  lane text, state text, at integer, finished integer);
+CREATE INDEX IF NOT EXISTS topo_turns ON topo_run(key,phase,state);
 CREATE UNIQUE INDEX IF NOT EXISTS topo_one ON topo_run(photo) WHERE finished IS NULL;
 CREATE TABLE IF NOT EXISTS topo_meta(name text primary key,value text);
 """

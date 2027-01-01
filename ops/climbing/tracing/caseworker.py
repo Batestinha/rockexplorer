@@ -153,7 +153,7 @@ def reconcile(db):
 
 
 LANES={'publish':'publication','browser':'browser','draw':'visual','audit':'verification',
-       'recovery':'recovery','challenge':'recovery','inventory':'research','investigate':'research','inspect':'research'}
+       'recovery':'recovery','challenge':'recovery','inventory':'research','investigate':'recovery','inspect':'recovery'}
 
 
 def schedule(db):
@@ -164,8 +164,17 @@ def schedule(db):
     for row in db.execute("""select c.*,j.stage from topo_case c join job j using(key)
              left join priority p using(key) where live and c.due<=unixepoch()
              and not exists(select 1 from topo_run r where r.photo=c.photo and r.finished is null)
-             order by p.requested is null,c.changed+case when j.stage='verified' then -900
-                when phase='draw' then -240 else 0 end,c.key"""):
+             order by p.requested is null,
+                case when j.stage='approved' or phase='recovery' then 0
+                     when phase='inventory' and j.stage='verified' then 1
+                     when phase='draw' and j.stage='review' and
+                       (select count(*) from topo_run t where t.key=c.key and
+                        t.phase='draw' and t.state='done')%6!=0 then 1
+                     when phase='inspect' then 1 else 2 end,
+                case when phase='draw' and j.stage='review' and
+                       (select count(*) from topo_run t where t.key=c.key and
+                        t.phase='draw' and t.state='done')%6!=0 then -c.changed
+                     else c.changed end,c.key"""):
         lane=LANES.get(row['phase'])
         if lane:
             choices.setdefault(lane,[]).append(row)
@@ -180,8 +189,12 @@ def schedule(db):
     for _ in range(free):
         if not choices or stop.is_set():
             break
-        lane=min(choices,key=lambda l:(active.get(l,0),l!='verification',l!='recovery',
-                                       choices[l][0]['changed']))
+        # Follow a drawing through edits and approval instead of spreading every
+        # paid turn across the entire catalogue. Six turns yield priority only.
+        # New intake and existing investigations each retain a separate seat.
+        priority=('verification','recovery','visual','research')
+        lane=min(choices,key=lambda l:(bool(active.get(l)),l!='visual' if active.get(l) else False,
+                                       priority.index(l)))
         row=choices[lane].pop(0)
         if not choices[lane]:
             del choices[lane]
