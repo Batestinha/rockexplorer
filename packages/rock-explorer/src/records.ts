@@ -1,4 +1,5 @@
 import type {NoticeCitation} from '@topomare/rockexplorer/climbing/notice-citation'
+import { segmentLine } from './cartography'
 import { useEffect, useRef, useState } from 'react'
 import type { Context } from '@rock/contract'
 import { isMachinePlace, placeNotKnown, type ChildFacts } from '@topomare/rockexplorer/climbing/explorer-browse'
@@ -160,6 +161,7 @@ type Facts = {
   }
 }
 export interface Item extends Entry {
+  revision?: number
   savedClimbNotes?: Array<{ id: string; name: string; description: string }>
   description: string
   source: string
@@ -173,7 +175,8 @@ export interface Item extends Entry {
   media: Media[]
   provenance?: { sources?: Array<{sourceId:string;guide?:string;title?:string}>; documents?: Array<{ title: string; url?: string; edition?: string }> }
   view?: {
-    record?: { information?: Facts['information']; sources?:Array<{sourceId:string;subjectId?:string;guide?:string;title?:string}>; visibility?:string; review?:string; printedLabel?: string; spatial?: { precision?: string; point?: Shape; footprint?: Shape } }
+    record?: { id?: string; kind?: string; revision?: number; stage?: string; line?: Shape | null
+      information?: Facts['information']; sources?:Array<{sourceId:string;subjectId?:string;guide?:string;title?:string}>; visibility?:string; review?:string; printedLabel?: string; spatial?: { precision?: string; point?: Shape; footprint?: Shape } }
     children: Entry[]
     media?: Array<{ id: string; sha256?: string; problemIds?: string[]; documentaryPhoto?: unknown
       assetId?: string; kind?: string; status?: string; source?: Media['source'] }>
@@ -192,6 +195,7 @@ export const kinds = {
   PLACE: ['Place','Local'], BOULDER: ['Boulder','Bloco'], PROBLEM: ['Problem','Problema'],
   CLIFF: ['Cliff','Falésia'], ROUTE: ['Route','Via'], PITCH: ['Pitch','Largo'],
   CLIMBING_FACILITY: ['Climbing gym','Ginásio de escalada'], APPROACH: ['Approach','Aproximação'],
+  PATH_SEGMENT: ['Path segment','Troço de caminho'],
   PARKING: ['Parking','Estacionamento'], SEARCH_AREA: ['Search area','Zona de pesquisa']
 } as const
 const labels: Record<string, readonly [string, string]> = {
@@ -239,9 +243,22 @@ export function marked(entry: Entry, field: string, key?: string) {
     .some(mark => (mark.field === field || (field === 'name' && mark.field === 'printedLabel')) && (!key || key === mark.key))
 }
 
+export function lineAccuracy(item: Item, t: Translate) {
+  const {certainty, horizontalUncertaintyMetres: metres, veryRough, sketch} = item.details
+  const accuracy = certainty === 'UNKNOWN' ? t('Line accuracy unknown','Precisão da linha desconhecida')
+    : veryRough || certainty === 'VERY_UNCERTAIN' ? t('Very uncertain line','Linha muito incerta')
+    : sketch || certainty === 'ESTIMATED' ? t('Estimated line','Linha estimada')
+    : certainty === 'PRECISE' ? t('Precise line','Linha precisa')
+    : certainty === 'APPROXIMATE' || item.details.approximate ? t('Approximate line','Linha aproximada')
+    : t('Line accuracy unknown','Precisão da linha desconhecida')
+  return metres != null && Number.isFinite(metres) && metres >= 0
+    ? accuracy + ' · ' + t('Horizontal uncertainty','Incerteza horizontal') + ' ' + metres + ' m' : accuracy
+}
+
 // A sector is never a substitute for an unlocated climb. Respect the owner's placement
 // verdict and only fall back to a recorded, verified rock when a climb has no direct point.
 export function placement(item: Item): { hostId?: string; pin?: Item } {
+  if (item.kind === 'PATH_SEGMENT') return segmentLine(item) ? { pin: { ...item, extent: null } } : {}
   // A walk is placed by its drawn path; it has no point of its own.
   if (item.kind === 'APPROACH') return item.geometry ? { pin: item } : {}
   const spatial = item.view?.record?.spatial
@@ -264,6 +281,7 @@ export function placement(item: Item): { hostId?: string; pin?: Item } {
   return {}
 }
 export function unlocated(item: Item) {
+  if (item.kind === 'PATH_SEGMENT') return !segmentLine(item)
   if (item.kind === 'APPROACH') return !item.geometry
   if (item.view?.located !== undefined) return !item.view.located
   if (['REGION','AREA','SECTOR','SEARCH_AREA'].includes(item.kind)) return false

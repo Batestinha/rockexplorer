@@ -1,6 +1,6 @@
 import {activeNoticeCitations,noticeCatalogue,type NoticeCitation} from './notice-citation.js';
 import {facetMatcher, facets, qualityOrder, validChoice, type Facet} from './explorer-filters.js';
-import {treeLevel} from './explorer-tree.js';
+import {includePath,treeLevel} from './explorer-tree.js';
 import {PendingGuideMapsSchema} from './ingestion-preparation.js';
 import {TopoPresentationSchema,type TopoPresentation} from '../model.js';
 import {characteristicReferences} from './characteristics.js';
@@ -628,7 +628,7 @@ export class ClimbingExplorerIndex{
       unresolvedSourceFields:r.sourceResolution?.unresolved??[],possibleDuplicates:this.duplicates.get(r.id)??[]};
     const item:ClimbingExplorerItem={view,id:r.id,parentId:r.parentId,kind:r.kind,name:climbingRecordName(r),description:r.description,
       source,sourceId:native?.[1]??sourceRef?.sourceId??r.id,subjectId:native?.[2]??sourceRef?.subjectId??r.id,
-      context:r.generated,geometry,extent:isClimb(r.kind)?null:r.spatial.footprint,revision:r.revision,updatedAt,details,media,
+      context:r.generated,geometry,extent:isClimb(r.kind)||r.kind==='PATH_SEGMENT'?null:r.spatial.footprint,revision:r.revision,updatedAt,details,media,
       rootIds:path.filter(p=>['REGION','AREA','SECTOR'].includes(p.kind)).map(p=>p.id),lifecycle:r.stage,
       provenance:{owner:'ROCKEXPLORER',sources:sourceReferences??r.sources,...(createdByHuman!==undefined?{createdByHuman}:{}),
         ...(humanEdited!==undefined?{humanEdited}:{}),...(r.discoveryOrigins?.length?{discoveryOrigins:r.discoveryOrigins}:{}),generated:r.generated,aliases:this.aliasesFor(id)},path,
@@ -643,7 +643,7 @@ export class ClimbingExplorerIndex{
     const accepts=facetMatcher(q,id=>this.item(id)??undefined);
     const items=(q.parent&&!parent||q.within&&!within||q.related&&!related)?[]:[...this.records.keys()].flatMap(id=>{
       const item=this.item(id)!;if(item.details.routeHistory)return [];
-      if(item.kind==='PATH_SEGMENT'&&(!item.geometry||(!q.q&&q.kind!=='PATH_SEGMENT'&&!this.arrivals.has(id))))return [];
+      if(!includePath(item,!!search,q.kind))return [];
       if(q.browse&&item.context&&isMachinePlace(item)||q.placeUnknown&&!placeNotKnown(item))return [];
       if(search){const rank=search(item,`${item.description} ${this.records.get(id)!.climb?.locationHint?.description??''} ${facilitySearchText(this.records.get(id)!.facility)}`);
         if(rank===null)return [];ranks.set(id,rank);}
@@ -680,7 +680,7 @@ export class ClimbingExplorerIndex{
       q.bounds||q.facilityBoard||q.facilityClimbing||facets.some(key=>q[key]));
     const level=treeLevel<ClimbingExplorerItem>(q.parent&&!this.resolve(q.parent)?[]:items,id=>this.item(id)??undefined,{
       parent:q.parent?this.resolve(q.parent):null,within:q.within?this.resolve(q.within):null,filtered,
-      kind:q.kind,hideEmpty:q.hideEmptyBoulders});
+      kind:q.kind,search:!!q.q.trim(),hideEmpty:q.hideEmptyBoulders});
     return {schemaVersion:1 as const,contract:'rockexplorer.explorer-page.v1' as const,
       items:level.items.slice(q.offset,q.offset+q.limit).map(({view,details,...summary})=>({...summary,details:listDetails(details)})),
       total:level.items.length,unlocated:level.items.filter(i=>!i.geometry&&!i.extent).length,offset:q.offset,limit:q.limit,

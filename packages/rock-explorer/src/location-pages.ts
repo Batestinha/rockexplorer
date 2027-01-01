@@ -82,7 +82,7 @@ export function locationPage(data:LocationData,path:string,all=false):PageData{
   let rows=items,matches:number|undefined,unplaced:number|undefined
   if(p.get('outline')==='true'){
     const level=treeLevel(items,id=>known.get(id),{kind,parent:p.get('parent'),within:p.get('within'),
-      filtered:true,hideEmpty:p.get('hideEmptyBoulders')==='true'})
+      filtered:true,search:!!p.get('q')?.trim(),hideEmpty:p.get('hideEmptyBoulders')==='true'})
     rows=level.items
     matches=level.matches
     unplaced=level.unplaced

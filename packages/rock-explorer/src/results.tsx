@@ -23,7 +23,7 @@ export function listing(params: URLSearchParams, query: URLSearchParams) {
   const show = params.get('show')
   const sectors = climbs && show === 'sectors'
   const tree = !query.has('placeUnknown') && !sectors && (show === 'tree' ||
-    (show !== 'climbs' && (!query.has('q') || climbs) && !query.has('sort')))
+    (show !== 'climbs' && query.get('kind') !== 'PATH_SEGMENT' && (!query.has('q') || climbs) && !query.has('sort')))
 
   const geographic = tree && !query.has('within')
   const limit = geographic ? 200 : opening ? 100 : 36

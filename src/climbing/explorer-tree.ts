@@ -1,7 +1,12 @@
 import {compareNames, isMachinePlace, openingGroup, OPENING_GROUPS, placeNotKnown, type BrowseNode} from './explorer-browse.js'
 
 type TreeItem = BrowseNode & {path?: readonly BrowseNode[]; parentId?: string | null; details?: Record<string,unknown>; hasProblems?: boolean}
-type Options = {parent?: string | null | undefined; within?: string | null | undefined; filtered: boolean; hideEmpty: boolean; kind?: string | undefined}
+type Options = {search?: boolean; parent?: string | null | undefined; within?: string | null | undefined; filtered: boolean; hideEmpty: boolean; kind?: string | undefined}
+
+// Do not promote a routing dependency to an independent arrival in a saved guide.
+export function includePath(row:TreeItem, search:boolean, kind?:string) {
+  return row.kind!=='PATH_SEGMENT' || search || kind==='PATH_SEGMENT' || row.details?.arrivalEvidence===true
+}
 
 /** Roll up complete, authorized matches BEFORE slicing a page. Only immediate children
  * of the requested branch go over the wire. Missing ancestors in a saved pack are skipped. */
@@ -12,8 +17,10 @@ export function treeLevel<T extends TreeItem>(items: readonly T[], lookup: (id:s
   const routes = new Set(items.filter(row => row.kind === 'ROUTE').map(row => row.id))
   let matches = 0, unplaced = 0
   const parent = options.parent ?? null
+  // A matched segment remains findable when switching the results to the
+  // hierarchy. Leave routing dependencies out of ordinary browsing.
   for (const row of items) {
-    if (isMachinePlace(row) || row.kind === 'PATH_SEGMENT' && row.details?.arrivalEvidence !== true) continue
+    if (isMachinePlace(row) || !includePath(row,!!options.search,options.kind)) continue
     const climb = row.kind === 'PROBLEM' || row.kind === 'ROUTE' || row.kind === 'PITCH'
     if (parent && row.parentId !== parent && !row.path?.some(n => n.id === parent)) continue
     const included = row.kind === 'PITCH' && options.kind !== 'PITCH' &&
