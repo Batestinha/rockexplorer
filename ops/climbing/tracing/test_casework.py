@@ -245,3 +245,23 @@ c.DBOS.destroy()
         self.assertEqual(self.db.execute('select state from topo_run where token=?',(token,)).fetchone()[0],'failed')
         last=self.db.execute('select detail from topo_event order by seq desc limit 1').fetchone()[0]
         self.assertIn('interrupted action',last)
+
+    def test_reply_does_not_close_new_assignment(self):
+        l.migrate(self.db)
+        first=l.order(self.db,self.key,'research',dict(need='first'))
+        follow=l.order(self.db,self.key,'association',dict(need='another question'))
+        l.consume(self.db,self.key,[1],2,follow)
+        self.assertEqual(dict(self.db.execute('select id,state from topo_order')),
+                         {first:'answered',follow:'open'})
+
+    @unittest.skipUnless(c,'install requirements-casework.lock for durable workflow tests')
+    def test_evidence_arriving_during_audit_prevents_acceptance(self):
+        l.migrate(self.db)
+        with self.db:
+            l.move(self.db,self.key,'audit',{})
+            token=l.claim(self.db,self.db.execute('select * from topo_case').fetchone(),'verification')
+        self.send(self.key)
+        l.ingest(self.db,self.inbox)
+        c.finish(self.db,token,('accepted',dict(decision=dict(marks=[])),0))
+        self.assertEqual(l.status(self.db)['phases'],{'investigate':1})
+        self.assertEqual(l.status(self.db)['consumed'],0)

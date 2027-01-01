@@ -146,12 +146,13 @@ def answers(db,key):
         'select id,detail from topo_reply where key=? and consumed is null order by id',(key,))]
 
 
-def consume(db,key,ids,seq):
+def consume(db,key,ids,seq,new_ticket=None):
     db.executemany('update topo_reply set consumed=? where key=? and id=? and consumed is null',
                    [(seq,key,i) for i in ids])
     if ids:
         db.execute("""update topo_order set state='answered',reply=? where key=? and state='open'
-                   and role in ('research','engineering','association','external')""",(encode(ids),key))
+                   and role in ('research','engineering','association','external')
+                   and id is not ?""",(encode(ids),key,new_ticket))
 
 
 def awaken(db,signal):
@@ -170,6 +171,10 @@ def awaken(db,signal):
                 where k.live and d.photo=t.destination and d.phase='accepted')''').fetchall():
         if transfers_clear(db,key):
             move(db,key,'investigate',dict(reason='destination accepted'))
+    for key, in db.execute('''select distinct c.key from topo_case c join job j using(key)
+            join topo_transfer t on t.photo=c.photo where j.live and c.phase='accepted' ''').fetchall():
+        if not transfers_clear(db,key):
+            move(db,key,'investigate',dict(reason='destination changed'))
     if prior!=signal:
         put(db,'signal',signal)
 
@@ -195,7 +200,8 @@ def status(db):
         where cohort!='later' and not exists(select 1 from job j join coverage v using(key)
             where j.live and j.photo=coalesce((select destination from topo_transfer t
             where t.photo=l.photo and t.climb=l.climb),l.photo) and v.climb=l.climb)""")
-    return dict(openLinks=unverified,scope=n,cohorts=counts,phases=phases,accepted=phases.get('accepted',0),
+    return dict(complete=bool(n and n==phases.get('accepted') and not unverified),
+        openLinks=unverified,scope=n,cohorts=counts,phases=phases,accepted=phases.get('accepted',0),
         outstanding=n-phases.get('accepted',0),lastCompletion=last,
         secondsWithoutCompletion=now-(last or get(db,'cutover',now)),
         active=dict(db.execute("select lane,count(*) from topo_run where finished is null group by lane")),

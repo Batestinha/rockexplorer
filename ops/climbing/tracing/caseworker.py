@@ -77,6 +77,11 @@ def finish(db,token,result=None,error=None):
                 else:
                     delay=1800 if phase!='external' else 0
             if phase=='accepted':
+                if (ledger.answers(db,key) or not ledger.transfers_clear(db,key)
+                    or row['stage']!='verified'):
+                    phase='investigate'
+                    detail['recheck']='new evidence or changed delivery during audit'
+            if phase=='accepted':
                 ledger.put(db,'lastProof-'+key,ledger.get(db,'views-'+key))
                 db.execute("update topo_order set state='resolved' where key=? and state='open'",(key,))
             if row['phase']=='audit' and phase!='accepted':
@@ -84,7 +89,7 @@ def finish(db,token,result=None,error=None):
         if phase=='held':
             ledger.order(db,key,'owner',dict(need='Resolve owner prerequisite',trigger='Observed owner clearance'))
         seq=ledger.move(db,key,phase,detail,delay,phase=='accepted' or row['phase']=='publish')
-        ledger.consume(db,key,detail.get('consumed',[]),seq)
+        ledger.consume(db,key,detail.get('consumed',[]),seq,detail.get('ticket'))
         db.execute('update topo_case set failures=0 where key=?',(key,))
 
 
