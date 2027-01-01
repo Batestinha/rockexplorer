@@ -28,6 +28,7 @@ export function installMapComposition(map:LibreMap, {
   status.append(message,retry);cover.append(snapshot,status);surface.append(cover);
   const previousBusy=host.getAttribute('aria-busy');
   let frame:Frame|undefined, pending=false, disposed=false, timer:ReturnType<typeof setTimeout>|undefined;
+  let loadingHint:ReturnType<typeof setTimeout>|undefined;
   let sourcesDirty=true,sourceZoom=NaN,progressive=false,requiredSources:string[]=[];
   let readyFrame=false;
   let firstUsefulMap=false,lastSelectedLayers='';
@@ -70,6 +71,10 @@ export function installMapComposition(map:LibreMap, {
     if(disposed||pending)return;
     pending=true;readyFrame=false;cover.hidden=false;cover.dataset.state='loading';
     message.textContent=labels.loading;retry.hidden=true;host.setAttribute('aria-busy','true');
+    // On first entry there is no previous map underneath the controls.
+    // Keep fast loads quiet and keep replacement styles on their last frame.
+    cover.toggleAttribute('data-initial',!frame);
+    if(!frame)loadingHint=setTimeout(()=>{cover.dataset.showLoading='true';},750);
     moveFrame();
     timer=setTimeout(()=>{
       if(disposed||!pending)return;
@@ -91,7 +96,8 @@ export function installMapComposition(map:LibreMap, {
   };
   const commit=()=>{
     if(!capture())return;
-    clearTimeout(timer);pending=false;cover.hidden=true;cover.dataset.state='ready';
+    clearTimeout(timer);clearTimeout(loadingHint);delete cover.dataset.showLoading;
+    pending=false;cover.hidden=true;cover.dataset.state='ready';
     host.setAttribute('aria-busy','false');
     if(!firstUsefulMap){firstUsefulMap=true;markExplorerMilestone(host,'first-useful-map');}
   };
@@ -123,7 +129,7 @@ export function installMapComposition(map:LibreMap, {
   };
   const retryLoad=(event:Event)=>{
     event.stopPropagation();
-    clearTimeout(timer);pending=false;begin();
+    clearTimeout(timer);clearTimeout(loadingHint);pending=false;begin();
     const style=map.getStyle();
     for(const [id,source] of Object.entries(style.sources)){
       if(['vector','raster','raster-dem'].includes(source.type)&&map.getSource(id))map.refreshTiles(id);
@@ -136,7 +142,7 @@ export function installMapComposition(map:LibreMap, {
   map.on('render',render);map.on('idle',idle);map.on('style.load',begin);map.on('styledata',dirty);
   begin();
   return ()=>{
-    disposed=true;clearTimeout(timer);
+    disposed=true;clearTimeout(timer);clearTimeout(loadingHint);
     map.off('render',render);map.off('idle',idle);map.off('style.load',begin);map.off('styledata',dirty);
     retry.removeEventListener('click',retryLoad);cover.remove();snapshot.width=0;snapshot.height=0;
     if(previousBusy===null)host.removeAttribute('aria-busy');else host.setAttribute('aria-busy',previousBusy);

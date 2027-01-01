@@ -49,7 +49,33 @@ try{
  const sourceReady=source=>page.waitForFunction(id=>window.fixture.map.isSourceLoaded(id),source);
  const change=async scene=>{await page.evaluate(name=>window.fixture.scene(name),scene);await pending();};
  await pending();
- assert.equal(await cover.getByRole('status').count(),0,'loading keeps aria-busy without a visible or announced toast');
+ await cover.getByRole('status').waitFor({state:'visible',timeout:3500});
+ assert.equal(await cover.getByRole('status').innerText(),'Loading map…');
+ // Model the portal in VectorMapMarkers. Count real rendered pixels, since
+ // an opaque, pointer-transparent cover still allows DOM hits and boxes.
+ const glyph=await cover.evaluateHandle(node=>{
+   const map=window.fixture.map;
+   Object.assign(map.getContainer().style,{width:'390px',height:'316px'});
+   map.resize().jumpTo({zoom:8.75});
+   node.insertAdjacentHTML('beforebegin','<svg data-map-markers="vector" width="100%" height="100%" style="position:absolute;inset:0;pointer-events:none"><circle cx="80" cy="80" r="20" fill="#ff00ff"/></svg>');
+   return node.previousElementSibling;
+ });
+ const pixel=async()=>{
+   const png=await page.screenshot({clip:{x:80,y:80,width:1,height:1}});
+   return page.evaluate(async data=>{
+     const image=new Image();image.src='data:image/png;base64,'+data;await image.decode();
+     const ctx=document.createElement('canvas').getContext('2d');ctx.drawImage(image,0,0);
+     return Array.from(ctx.getImageData(0,0,1,1).data);
+   },png.toString('base64'));
+ };
+ assert.deepEqual(await pixel(),[255,0,255,255],'first load exposes projected markers before tiles arrive');
+ await glyph.evaluate(el=>{
+   el.parentElement.append(el);
+   const map=window.fixture.map;
+   Object.assign(map.getContainer().style,{width:'800px',height:'600px'});
+   map.resize().jumpTo({zoom:2});
+ });
+ assert.deepEqual(await pixel(),[255,0,255,255],'late marker mounts are also visible');
  assert.equal(await page.locator('#map').getAttribute('aria-busy'),'true');
  allow('first','base');await sourceReady('base');
  allow('first','detail');await sourceReady('detail');
@@ -71,6 +97,9 @@ try{
  assert.equal(await page.evaluate(()=>window.fixture.clicks()),panClicks+1);
  allow('pan','base');await sourceReady('base');
  await change('second');allow('second','base');allow('second','detail');allow('second','contours');
+ assert.notDeepEqual(await pixel(),[255,0,255,255],'retained snapshots keep new markers covered');
+ assert.equal(await cover.getByRole('status').count(),0,'replacement styles stay quiet');
+ await glyph.evaluate(el=>el.remove());await glyph.dispose();
  await sourceReady('detail');assert.equal(await page.evaluate(()=>window.fixture.frame()),completed,'retain the complete frame during partial arrival');
  await page.evaluate(()=>window.fixture.map.panBy([80,0],{duration:0}));
  await page.waitForFunction(()=>document.querySelector('.rockexplorer-map-composition-frame').style.transform!=='matrix(1,0,0,1,0,0)');
