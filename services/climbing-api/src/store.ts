@@ -515,7 +515,7 @@ export class ClimbingStore{
       // actual editor history, including explicit markers from the immutable
       // pre-cutover exports. A scalar lookup uses the export's unique identity
       // instead of scanning unrelated retained fact payloads for each snapshot.
-      const rows=(await client.query(`SELECT state->'record' record,state ?| ARRAY['reviewHold','pendingUpdate','pendingCompletion','pendingCorrections','routeHistory'] segment_blocked,state->'regionalParking' regional_parking,state->'mapPresentations' map_presentations,state->'administrative' administrative,state->'noticeCitations' notice_citations,state->'routeHistory' route_history,state->'documentaryPhotos' documentary_photos, ${reviewStateSql(includeArchived)} review_state,updated_at,
+      const rows=(await client.query(`SELECT state->'record' record,state ?| ARRAY['reviewHold','pendingUpdate','pendingCompletion','pendingCorrections','routeHistory'] segment_blocked,state->'regionalParking' regional_parking,state->'mapPresentations' map_presentations,state->'artworkPurposes' artwork_purposes,state->'administrative' administrative,state->'noticeCitations' notice_citations,state->'routeHistory' route_history,state->'documentaryPhotos' documentary_photos, ${reviewStateSql(includeArchived)} review_state,updated_at,
         coalesce((state->>'createdByHuman')::boolean,false) created_by_human,
         jsonb_path_query_array(state,'$.contributions[*].fields.sources[*]')||jsonb_path_query_array(state,'$.priorEditions[*].fields.sources[*]') source_references,
         (EXISTS(SELECT 1 FROM climbing.changes c JOIN climbing.changes previous
@@ -673,7 +673,7 @@ export class ClimbingStore{
             ownerTraces.set(id,[...ownerTraces.get(id)??[],{...trace,backgroundId:receipt.assetId}]);
         }
       }
-      return new ClimbingExplorerIndex(projected.map((record,i)=>({record,regionalParking:rows[i]!.regional_parking??undefined,mapPresentations:rows[i]!.map_presentations??undefined,noticeCitations:rows[i]!.notice_citations??undefined,administrative:rows[i]!.administrative??undefined,documentaryPhotos:rows[i]!.documentary_photos??undefined,routeHistory:rows[i]!.route_history??undefined,segments:segments.get(record.id)??[],topoPanels:panels.get(record.id)??[],ownerTraces:ownerTraces.get(record.id)??[],updatedAt:new Date(rows[i]!.updated_at).toISOString(),
+      return new ClimbingExplorerIndex(projected.map((record,i)=>({record,regionalParking:rows[i]!.regional_parking??undefined,mapPresentations:rows[i]!.map_presentations??undefined,artworkPurposes:rows[i]!.artwork_purposes??undefined,noticeCitations:rows[i]!.notice_citations??undefined,administrative:rows[i]!.administrative??undefined,documentaryPhotos:rows[i]!.documentary_photos??undefined,routeHistory:rows[i]!.route_history??undefined,segments:segments.get(record.id)??[],topoPanels:panels.get(record.id)??[],ownerTraces:ownerTraces.get(record.id)??[],updatedAt:new Date(rows[i]!.updated_at).toISOString(),
         createdByHuman:rows[i]!.created_by_human,humanEdited:rows[i]!.human_edited,
         // Withdrawal stops a claim from supplying facts; it does not erase a
         // retained record's guidebook origin or the editor's contribution.
@@ -1342,6 +1342,33 @@ export class ClimbingStore{
       if((priorPresentation||state.mapPresentations)&&canonicalValue(priorPresentation)!==canonicalValue(state.mapPresentations)&&
         (actor.id!=='service:rockingest'||operation!=='EDIT'||!geometry||!RecordStateSchema.safeParse(state).success))
         throw new CoreConflict('DELIVERY_CONFLICT','Preserve signed map presentation');
+      const before=current.get(id),decisions=state.artworkPurposes??[];
+      const previous=before?.artworkPurposes??[];
+      if(canonicalValue(previous)!==canonicalValue(decisions)){
+        const decision=decisions.at(-1);
+        if(!before||!decision||!geometry||actor.id!=='service:rockingest'||operation!=='EDIT'||
+           decision.revision!==before.record.revision+1||
+           canonicalValue(decisions.slice(0,-1))!==canonicalValue(previous.filter(d=>d.mapId!==decision.mapId))||
+           changed.size!==1||!RecordStateSchema.safeParse(state).success)
+          throw new CoreConflict('DELIVERY_CONFLICT','Only one signed artwork decision may change');
+        const record=before.record;
+        const group=state.record.media.filter(m=>m.kind==='SOURCE_MAP'&&m.source?.mapId===decision.mapId);
+        const refs=group.map(({id,assetId,revision,sha256:hash,source})=>({id,assetId,revision,hash,source}));
+        if(canonicalValue(refs)!==canonicalValue(decision.references))
+          throw new CoreConflict('DELIVERY_CONFLICT','Artwork references changed');
+        // A new group can carry a purpose in the same signed edit. Rebuild
+        // the only allowed attachment from the prior state and this group.
+        const existing=record.media.some(m=>m.kind==='SOURCE_MAP'&&m.source?.mapId===decision.mapId);
+        const maps=record.container?.guideMaps;
+        if(maps&&maps.status!=='PRESENT')
+          throw new CoreConflict('DELIVERY_CONFLICT','Protected guide map assessment');
+        const base=existing?{...before,record:{...record,revision:decision.revision}}:
+          editRecord(before,{expectedRevision:record.revision,mutationId,reset:[],patch:{
+            media:[...record.media,...group],...(record.container&&maps?{container:{...record.container,
+              guideMaps:{status:'PRESENT',mapIds:[...maps.mapIds,decision.mapId]}}}:{})}});
+        if(canonicalValue(state)!==canonicalValue({...base,artworkPurposes:decisions}))
+          throw new CoreConflict('DELIVERY_CONFLICT','Unexpected change alongside artwork');
+      }
       const prior=current.get(id)?.documentaryPhotos??[],roles=state.documentaryPhotos??[];
       if(!prior.length&&!roles.length)continue;
       if(prior.length>roles.length||prior.some((m,i)=>canonicalValue(roles[i])!==canonicalValue(m))||

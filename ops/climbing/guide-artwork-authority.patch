@@ -1,0 +1,55 @@
+--- a/authorize.py
++++ b/authorize.py
+@@ -501,4 +501,13 @@
++        value=packet['edits'][0]['value']
++        if 'artwork' in value or 'initialPurpose' in value:
++            check(len(packet['edits'])==1 and len(read(Path('plans.json'))['packets'])==1,
++                  'Use one artwork decision')
++            if 'artwork' in value:
++                check(value['views']==[] and not read(Path('assets.json')),'Stage no images for existing artwork')
++            else:
++                check(set(read(Path('assets.json')))=={v['crop'] for v in value['views']},
++                      'Bind only the staged images of the new artwork group')
+         if 'chapter' in packet['edits'][0]['value']:
+             verify_chapter(packet,packet['edits'][0]['value']['chapter'],owner['id'],owner['revision'])
+-        elif display or {'replacePage','sharePages','assembly'}.intersection(packet['edits'][0]['value']):
++        elif display or {'replacePage','sharePages','assembly','artwork'}.intersection(packet['edits'][0]['value']):
+             # Several chapters may share a title. The locked owner independently
+@@ -897,2 +906,2 @@
+-    check(original['plan']['subject']!='sourceMapSpread' or not {'webMap','mapPresentation'}.intersection(original['edits'][0]['value']),
++    check(original['plan']['subject']!='sourceMapSpread' or not {'webMap','mapPresentation','initialPurpose','artwork'}.intersection(original['edits'][0]['value']),
+           'Reconcile the archived map ticket and receipt before a fresh reviewed operation')
+@@ -1049,3 +1058,18 @@
+             done[-1]['mapViews']=views
++            if 'artwork' in e['value'] or 'initialPurpose' in e['value']:
++                snapshot,=[x['state'] for x in read(folder/'after.json') if x['state']['record']['id']==rid]
++                decision=projected[rid]['artwork']
++                check(digest(snapshot)==projected[rid]['after'] and decision==snapshot['artworkPurposes'][-1]
++                      and decision['finding']==e['finding'] and decision['original']==packet['original']
++                      and decision['revision']==a['revision']+1,'Artwork decision changed after publication')
++                if 'artwork' in e['value']:
++                    check(decision['references']==e['value']['artwork']['references'] and
++                          decision['purpose']==e['value']['artwork']['purpose'] and
++                          after[rid]==dict(before[rid],revision=a['revision']+1),'Original assignment changed')
++                else:
++                    check(decision['purpose']==e['value']['initialPurpose'] and
++                          all(m in after[rid]['media'] for m in before[rid]['media']) and
++                          before[rid]['sources']==after[rid]['sources'],'Cited artwork attachment changed')
++                done[-1].update(artwork=decision,previousArtwork=projected[rid]['previousArtwork'],after=projected[rid]['after'])
+             if 'mapPresentation' in e['value']:
+                 actual,=[x['state'] for x in read(folder/'after.json') if x['state']['record']['id']==rid]
+--- a/project.py
++++ b/project.py
+@@ -316,2 +316,2 @@
+-    if selection or not map_inspect and {'replacePage','sharePages','assembly','webMap','edition','mapPresentation'}.intersection(p['edits'][0]['value']):
++    if selection or not map_inspect and {'replacePage','sharePages','assembly','webMap','edition','mapPresentation','artwork','initialPurpose'}.intersection(p['edits'][0]['value']):
+         target=literal(ref['id'] if map_inspect else p['plan']['actions'][0]['recordId'])
+--- a/ops/project.mjs
++++ b/ops/project.mjs
+@@ -86,3 +86,6 @@
++      ...(p.plan.subject==='sourceMapSpread'&&(p.edits[i].value.artwork||p.edits[i].value.initialPurpose)?
++        {artwork:next.artworkPurposes.at(-1),previousArtwork:graph.get(a.recordId).artworkPurposes?.find(
++          d=>d.mapId===p.edits[i].value.mapId)??null}:{}),
+       ...(p.plan.subject==='sourceMapSpread'?{mapViews:next.record.media
+         .filter(m=>m.kind==='SOURCE_MAP'&&m.source.mapId===p.edits[i].value.mapId)
+         .map(m=>({assetId:m.assetId,hash:m.sha256,source:m.source}))}:{}),

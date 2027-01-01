@@ -931,6 +931,17 @@ test('signed map preference and supplied PAGE folio survive short lists and save
   }
   assert.equal(JSON.stringify(entry),snapshot)
   const separate=JSON.parse(snapshot)
+  const classified=JSON.parse(snapshot)
+  classified.details.artworkPurposes=references.map(({id,hash})=>({id,hash,mapId:'map',purpose:'ROUTE_DIAGRAM'}))
+  for(const list of [classified,{...classified,view:undefined}]){
+    const [main,unrelated,full]=placeMapViews(list)
+    assert.equal(main.artworkPurpose,'ROUTE_DIAGRAM')
+    assert.equal(main.catalogueCrop.artworkPurpose,'ROUTE_DIAGRAM')
+    assert.equal(unrelated.artworkPurpose,undefined)
+    assert.equal(full.artworkPurpose,'ROUTE_DIAGRAM')
+    assert.equal(full.mapDisplay.folio,24)
+    assert.equal(guideAlbum(list,[])[0].mapDisplay.preferred,true)
+  }
   separate.details.mapPresentations[0].display.rendition=null
   assert.deepEqual(placeMapViews(separate).map(m=>m.id),['figure','other','page','crop'])
   separate.details.mapPresentations[0].display.preferredFigure=null
@@ -987,4 +998,31 @@ test('segment layers stay on the exact exposure in compact, pitch and saved view
   assert.equal(linkedTopo({...pitch,kind:'ROUTE'},saved,choice),undefined)
   saved[1].segmentFrame.version='changed'
   assert.equal(linkedTopo(pitch,saved,choice),undefined)
+})
+
+test('artwork belongs to exact owner references, across saved views, failed crops and repeated bytes',()=>{
+  const ref=(id,mapId,sha256,role)=>({id,sha256,kind:'SOURCE_MAP',status:'READY',source:{role,mapId,page:1,printedPage:9}})
+  const page=ref('original','wall',raw,'PAGE'),figure=ref('drawing','wall',published,'FIGURE')
+  const other=ref('other','area',raw,'PAGE')
+  const media=[page,figure,other]
+  const artworkPurposes=[page,figure].map(m=>({id:m.id,mapId:'wall',hash:m.sha256,purpose:'ROUTE_DIAGRAM'}))
+  const place={id:'place',kind:'SECTOR',media,view:{media},details:{artworkPurposes}}
+  const roles=slides=>slides.map(m=>[m.id,m.artworkPurpose])
+  assert.deepEqual(roles(guideAlbum(place,[])),[['drawing','ROUTE_DIAGRAM'],['other',undefined]])
+  assert.deepEqual(roles(placeMapViews(JSON.parse(JSON.stringify(place)))),
+    [['drawing','ROUTE_DIAGRAM'],['other',undefined],['original','ROUTE_DIAGRAM']])
+  assert.deepEqual(roles(guideAlbum(place,[],new Set([published]))),[['original','ROUTE_DIAGRAM'],['other',undefined]])
+  assert.equal(guideAlbum({...place,details:{}},[])[0].artworkPurpose,undefined)
+  assert.equal(guideAlbum({...place,media:[{...figure,sha256:output}]},[])[0].artworkPurpose,undefined)
+  const stale=placeMapViews({...place,media:[page,{...figure,sha256:output},other]})
+  assert(stale.every(m=>!m.artworkPurpose))
+  // A classified standalone page prevents a legacy assembly taking its place.
+  place.details.artworkPurposes=artworkPurposes.slice(0,1)
+  const derived={...original,sha256:output}
+  place.details.guideVisuals=[{kind:'spread',maps:['wall','area'],sha:output,pages:[1,2],inputs:[raw]}]
+  assert.equal(guideAlbum({...place,media:[page,other,derived]},[])[0].id,'original')
+  const row={parentId:'place',kind:'BOULDER',description:'Guide map p. 9 · 1. X',name:'Boulder 1',id:'child'}
+  const single={...place,media:[page]}
+  assert.deepEqual(guideKey(single,guideAlbum(single,[])[0],[row]),[])
+  assert.deepEqual(depicted(place,figure),[])
 })

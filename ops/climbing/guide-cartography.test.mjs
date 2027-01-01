@@ -954,7 +954,7 @@ test('the owner persists, reconciles and reads back the precise decision and wal
         packets.push(make('walkingNetwork',[[uid(),{...fragment,sectorRevision:(await visible(sectorId)).revision,
           parking:null,segments:[{id:edge,revision:(await visible(edge)).revision}],
           journey:{...journey,start:'GAP',end:'DESTINATION'},destinations:[{id:rock,revision:(await visible(rock)).revision}]},0]]))
-        packets.push(make('sourceMapSpread',[[plain,firstMap(plain,2,2),2]],child))
+        packets.push(make('sourceMapSpread',[[plain,{...firstMap(plain,2,2),initialPurpose:'HISTORICAL'},2]],child))
         const witnessed=pageExample()
         await seedPageProof(db,url,witnessed)
         const extra=firstMap(plain,3,2)
@@ -979,6 +979,20 @@ test('the owner persists, reconciles and reads back the precise decision and wal
           repair.value.sectorRevision=3
           packets.push(make('sourceMapSpread',[[target,repair.value,3]],target,namespace))
         }else packets.push(repair.packet())
+        if(repair.isAssembly){
+          const assembled=repair.apply()
+          const refs=assembled.record.media.filter(m=>m.source.mapId===repair.value.mapId)
+            .map(({id,assetId,revision,sha256:hash,source})=>({id,assetId,revision,hash,source}))
+          const decision=artworkValue({...repair.value,areaRevision:assembled.record.revision},refs,'OVERVIEW')
+          packets.push(make('sourceMapSpread',[[repair.target,decision,assembled.record.revision]],repair.anchor,repair.namespace))
+        }
+        }
+        let previousFinding=null
+        for(const [revision,purpose] of [[4,'ROUTE_DIAGRAM'],[5,'ACCESS_DRAWING'],[6,'UNCLASSIFIED']]){
+          const artwork=artworkValue({...witnessed.value,sectorRevision:revision},[witnessed.value.documentPage],purpose,previousFinding)
+          const change=make('sourceMapSpread',[[witnessed.target,artwork,revision]],witnessed.target,witnessed.namespace)
+          packets.push(change)
+          previousFinding=change.edits[0].finding
         }
         const {fixtureTest}=await import('./guide-fixture-test.mjs')
         packets.push(await fixtureTest(db,store,url,region,area))
@@ -2193,4 +2207,108 @@ test('missing PAGE folio can stand alone on a legacy provider group',()=>{
     new Map([[namespace,documents],['mapRepair',[{head:1,revision:1,fields:[]}]]])).get(target)
   assert.deepEqual(next.record,{...before.record,revision:2})
   assert.deepEqual(next.mapPresentations[0].display,value.mapPresentation.display)
+})
+
+function artworkValue({areaId,areaRevision,sectorRevision},references,purpose='ROUTE_DIAGRAM',previous=null){
+  return {areaId,areaRevision,sectorRevision,mapId:references[0].source.mapId,views:[],
+    artwork:{purpose,previous,references}}
+}
+
+test('artwork on a signed PAGE and FIGURE is separate, reversible and valid only for the exact public group',()=>{
+  for(const id of [region,area,sectorId]){
+    const g=structuredClone(graph)
+    citeMap(g.get(id))
+    const initial=firstMap(area,1,1)
+    const old=revise(g,make('sourceMapSpread',[[id,initial]]),core,new Map([[sourceId,[]]])).get(id)
+    g.set(id,old)
+    const refs=old.record.media.map(({id,assetId,revision,sha256:hash,source})=>({id,assetId,revision,hash,source}))
+    const publication={ids:refs.map(m=>m.id),sourceId,guide:'Example',original:sha('guide')}
+    const apply=(purpose,previous=null)=>{
+      const head=g.get(id).record.revision
+      const value=artworkValue({areaId:area,areaRevision:g.get(area).record.revision,
+        sectorRevision:g.get(sectorId).record.revision},refs,purpose,previous)
+      const events=[{head,revision:2,fields:['media'],publication},...head>2?[{head,revision:head,fields:[]}]:[]]
+      return revise(g,make('sourceMapSpread',[[id,value,head]]),core,new Map([[sourceId,[]],['mapRepair',events]])).get(id)
+    }
+    const next=apply('ROUTE_DIAGRAM')
+    assert.deepEqual(next.record,{...old.record,revision:3})
+    assert.deepEqual(next.corrections,old.corrections)
+    assert.deepEqual(next.contributions,old.contributions)
+    assert(!old.artworkPurposes)
+    g.set(id,next)
+    const projected=viewer(g).item(id)
+    assert.deepEqual(projected.details.artworkPurposes,refs.map(({id,hash})=>({mapId:initial.mapId,id,hash,purpose:'ROUTE_DIAGRAM'})))
+    assert.throws(()=>apply('OVERVIEW'),/Refresh/)
+    const first=next.artworkPurposes[0].finding
+    assert.throws(()=>apply('ROUTE_DIAGRAM',first),/No artwork change/)
+    const changed=apply('ACCESS_DRAWING',first)
+    g.set(id,changed)
+    assert.equal(viewer(g).item(id).details.artworkPurposes[0].purpose,'ACCESS_DRAWING')
+    const reset=apply('UNCLASSIFIED',changed.artworkPurposes[0].finding)
+    g.set(id,reset)
+    assert.deepEqual(reset.record,{...old.record,revision:5})
+    assert.equal(viewer(g).item(id).details.artworkPurposes,undefined)
+    const stale=structuredClone(next)
+    stale.record.media[0].revision++
+    g.set(id,stale)
+    assert.equal(viewer(g).item(id).details.artworkPurposes,undefined)
+    const reordered=structuredClone(next)
+    reordered.record.media.reverse()
+    g.set(id,reordered)
+    assert.equal(viewer(g).item(id).details.artworkPurposes,undefined)
+    g.set(id,old)
+    publication.original=sha('wrong')
+    assert.throws(()=>apply('OVERVIEW'),/active map document/)
+  }
+})
+
+test('provider artwork requires exact references, active document, unheld subject and verified audit',()=>{
+  for(const mutate of [null,x=>x.value.artwork.references[0].hash=sha('changed'),
+    x=>x.value.artwork.references[0].source.page++,x=>x.value.artwork.references[0].assetId=uid(),
+    x=>x.value.artwork.purpose='TOPO',x=>x.value.artwork.previous=sha('unrelated'),
+    x=>x.value.sharePages=[],x=>x.value.views.push({}),x=>x.value.sectorRevision++,
+    x=>x.before.createdByHuman=true,x=>x.before.reviewHold={},x=>x.before.corrections.sources=[],
+    x=>x.before.providerMedia[0].media[0].revision++,x=>x.doc.active=false,
+    x=>x.events[0].fields=['media'],x=>x.events[0].head++,x=>x.events.pop()]){
+    const x=pageExample()
+    x.value=artworkValue(x.value,[x.value.documentPage])
+    x.events=[{revision:1,head:1,fields:[]}]
+    mutate?.(x)
+    const apply=()=>revise(x.g,make('sourceMapSpread',[[x.target,x.value]],x.target,x.namespace),core,
+      new Map([[x.namespace,x.documents],['mapRepair',x.events]])).get(x.target)
+    if(mutate)assert.throws(apply)
+    else assert.deepEqual(apply().record,{...x.before.record,revision:2})
+  }
+})
+
+test('first cited artwork qualifies the unchanged figure and full page in the same revision',()=>{
+  for(const id of [region,area,sectorId]){
+    const g=structuredClone(graph),state=citeMap(g.get(id))
+    const value={...firstMap(area,1,1),initialPurpose:'HISTORICAL'}
+    const events=[{head:1,revision:1,fields:[]}]
+    const apply=()=>revise(g,make('sourceMapSpread',[[id,value]]),core,
+      new Map([[sourceId,[]],['mapRepair',events]])).get(id)
+    const result=apply()
+    assert.deepEqual(result.record.sources,state.record.sources)
+    assert.deepEqual(result.record.media.map(m=>m.source),value.views.map(v=>v.source))
+    assert.deepEqual(result.contributions,state.contributions)
+    assert.equal(result.artworkPurposes[0].revision,2)
+    assert.deepEqual(result.artworkPurposes[0].references.map(m=>m.hash),value.views.map(v=>v.hash))
+    const index=viewer(new Map(g).set(id,result))
+    for(const entry of [index.item(id),index.exportPage({within:id}).items.find(s=>s.id===id)]){
+      assert.deepEqual(entry.details.artworkPurposes.map(a=>a.purpose),['HISTORICAL','HISTORICAL'])
+      assert(!JSON.stringify(entry.details).includes(result.artworkPurposes[0].finding))
+    }
+    value.adjoin=[uid()]
+    assert.throws(apply,/separate new cited/)
+    delete value.adjoin
+    value.initialPurpose='UNCLASSIFIED'
+    assert.throws(apply,/No artwork change/)
+    value.initialPurpose='ROUTE_DIAGRAM'
+    events[0].fields=['media']
+    assert.throws(apply,/Protected or unresolved/)
+    events[0].fields=[]
+    state.reviewHold={requestId:uid()}
+    assert.throws(apply,/hold/)
+  }
 })
