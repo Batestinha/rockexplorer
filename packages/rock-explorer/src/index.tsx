@@ -20,6 +20,7 @@ import { LeadResults } from './leads'
 import { explores } from './exploration'
 import { Drawer } from './Drawer'
 import { Detail } from './detail'
+import { TopoNavigationScope } from './gallery'
 import { ToolPanel } from './tool'
 import './explorer.css'
 
@@ -251,6 +252,7 @@ export default function Explorer({ tool, visible=true, ...ctx }: Context & { vis
       {tool && <MapCanvasContext.Provider value={drawing.canvas}>
         <ToolPanel ctx={ctx} tool={tool} compact={narrow} canvas={canvasTools.includes(tool.page)} />
       </MapCanvasContext.Provider>}
+      <TopoNavigationScope selected={selected} scope={JSON.stringify([ctx.access.user.id,ctx.access.actions,ctx.access.development])}>
       {selected && <Drawer key={selected} hidden={!!tool} mobile={narrow&&!list} resizable={!narrow&&!list} full={full} setFull={setFull} t={t}
         title={<>{item ? <Name entry={item} t={t} /> : t('Details','Detalhes')}
           {currentRock?.name && <span className="rx-reading-rock"> · {currentRock.name}</span>}</>}
@@ -293,6 +295,7 @@ export default function Explorer({ tool, visible=true, ...ctx }: Context & { vis
             } } : {})} />}
         </div>
       </Drawer>}
+      </TopoNavigationScope>
     </div>
     {dialog && active && <Filters ctx={ctx} close={() => openDialog(false)} />}
   </div>
