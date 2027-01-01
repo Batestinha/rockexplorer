@@ -106,6 +106,25 @@ assert.deepEqual(revise(graph,request([{...area,noticeCitation}],[areaId]),core,
   assert.throws(()=>check({...value,navigation:{status:'clear'}}),/citation-only/)
   for(const supporting of [[],[page,page],[{...page,url:'javascript:alert(1)'}],[{...page,observed:'2026-02-29'}]])
     assert.throws(()=>check({...value,noticeCitation:{...credit,supporting}}))
+  // The actual owner can be the AREA. An anchor revision advances
+  // independently and must never be substituted for the owner's revision.
+  {
+    const branch=structuredClone(input),parent=branch.get(areaId)
+    branch.get(sectorId).record.revision=7
+    parent.record.sources=structuredClone(refs)
+    parent.contributions[0].fields.sources=structuredClone(refs)
+    parent.contributions[0].key='rocksuite:'+sourceId+':'+areaId
+    const citation={...noticeCitation,supporting:[page]}
+    const attach=(sectorRevision,revision,anchor)=>revise(branch,
+      request([{sectorRevision,noticeBasis:'delivery',noticeCitation:citation}],[areaId],revision),
+      core,history(true).set('noticeDelivery',[{...origin,id:areaId,sector:anchor}]))
+    const updated=attach(7,2,sectorId)
+    assert.deepEqual([...updated.keys()],[areaId])
+    assert.deepEqual(updated.get(areaId),{...parent,record:{...parent.record,revision:3},noticeCitations:[citation]})
+    assert.throws(()=>attach(2,2,sectorId),/Stale access/)
+    assert.throws(()=>attach(7,7,sectorId),/Stale access/)
+    assert.throws(()=>attach(7,2,id),/sealed delivery/)
+  }
   const testDatabase=process.env.CLIMBING_TEST_DATABASE_URL??process.env.NOTICE_TEST_DATABASE_URL
   if(testDatabase){
     const url=new URL(testDatabase)
