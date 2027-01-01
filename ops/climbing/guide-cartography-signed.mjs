@@ -52,7 +52,7 @@ export async function signedCartography(db,store,url,packets){
           'SELECT * FROM climbing.approach_evidence_receipts WHERE proof_sha256=$1',[value.proofSha256])).rows[0]
       }
       if(v.anchor==='AREA'){
-        proof.arrivalDocuments=(await db.query(mapDocumentSQL,[p.sourceId])).rows
+        if(!v.witness.webCapture)proof.arrivalDocuments=(await db.query(mapDocumentSQL,[p.sourceId])).rows
         proof.arrivalInUse=(await db.query(arrivalUseSQL,[plan.actions.map(a=>a.recordId)])).rows[0].exists
       }
       if(v.edition)proof.mapEdition=(await db.query(mapEditionSQL,[p.sourceId,p.original])).rows
@@ -153,6 +153,14 @@ export async function signedCartography(db,store,url,packets){
         for(const target of projection.rows){
           const stored=after.find(s=>s.record.id===target.id)
           assert.equal(digest(stored),target.after)
+          if(v.witness.webCapture){
+            assert.deepEqual(target.arrival.witness,v.witness)
+            assert.equal(target.arrival.navigation,false)
+            const edit=p.edits[plan.actions.findIndex(a=>a.recordId===target.id)]
+            assert.deepEqual(stored.record.line,edit.value.line)
+            assert.equal(stored.record.sources[0].url,v.witness.webCapture.url)
+            assert.equal(stored.record.sources[0].subjectId,v.witness.webCapture.subjectId)
+          }
           if(v.previousAnchor){
             assert.deepEqual(stored.record.line,before.find(s=>s.record.id===target.id).record.line)
             assert.deepEqual(target.arrival.previousAnchor,v.previousAnchor)

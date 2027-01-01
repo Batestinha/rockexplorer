@@ -1,0 +1,65 @@
+--- a/authorize.py
++++ b/authorize.py
+@@ -339,2 +339,41 @@
++def walking_capture(packet,chart,witness):
++    original=packet['original']
++    policy=read(root/'library.json')
++    registered=policy['web']
++    if original not in registered:
++        check('webCapture' not in witness,'Walking capture is not a registered web document')
++        map_edition(original,packet['guide'])
++        return
++    check((root/'authorized').read_text().splitlines()==[original] and original not in policy['held'],
++          'Use one authorized walking page without a hold')
++    capture=witness.get('webCapture')
++    check(isinstance(capture,dict) and capture.get('document')==original and capture.get('subjectId')
++          and capture.get('url') and capture.get('citationUrl'),'Pin the walking page and exact cited web subject')
++    check(all(e['value'].get('witness')==witness and e['value'].get('kind')=='PATH_SEGMENT'
++              and e['value'].get('anchor')=='AREA' and e['value'].get('association')=='UNLINKED'
++              for e in packet['edits']),'One web witness for standalone AREA lines only')
++    # Reuse the pinned archive verifier. No live fetch and no title or domain lookup.
++    page=grade_capture(root,original,[dict(value=dict(legacy=dict(capture=capture['url']),
++        witnesses=capture.get('excerpts')))])
++    check(page==capture['url'] and sum(v['url']==page for v in registered.values())==1,
++          'Ambiguous walking page registration')
++    check(witness.get('id') and witness.get('revision'),'Pin the walking citation holder and revision')
++    state=chart.get(witness['id'],{}).get('state',{})
++    record=state.get('record',{})
++    check(record.get('id')==witness['id'] and record.get('revision')==witness.get('revision'),
++          'Missing or stale walking citation holder')
++    def matches(s):
++        return s.get('sourceId')==packet['sourceId'] and s.get('subjectId')==capture['subjectId']
++    refs=[s for s in record['sources'] if matches(s)]
++    check(len(refs)==1 and refs[0].get('kind')=='web' and refs[0].get('url')==capture['citationUrl']
++          and (refs[0].get('title') if refs[0].get('guide') is None else refs[0]['guide'])==packet['guide'],
++          'Wrong or ambiguous walking citation')
++    active=[c for c in state['contributions'] if not c['withdrawn'] and any(map(matches,c['fields'].get('sources',[])))]
++    check(len(active)==1 and not active[0].get('markedReview') and not active[0].get('unverified')
++          and ('assertedFields' not in active[0] or 'sources' in active[0]['assertedFields'])
++          and active[0]['claimIds'] and [s for s in active[0]['fields']['sources'] if matches(s)]==refs,
++          'Missing or conflicting active web walking contribution')
++
++
+ def preflight(packet,chart,history=None):
+     if packet['plan']['subject']=='fixtureRetirement':
+@@ -384,7 +423,8 @@
+         witness=packet['edits'][0]['value']['witness']
+         if 'chapter' in witness:
++            check('webCapture' not in witness,'Choose either a chapter or a web walking witness')
+             verify_chapter(packet,witness['chapter'],witness['id'],witness['revision'])
+         else:
+-            map_edition(chapter,packet['guide'])
++            walking_capture(packet,chart,witness)
+     if any(e.get('field')=='independentAccess' for e in packet['edits']):
+         policy=read(root/'library.json')
+--- a/project.py
++++ b/project.py
+@@ -371,6 +371,7 @@
+         used=Path('ops/guide-revision.mjs').read_text().split('export const arrivalUseSQL=`',1)[1].split('`',1)[0]
+         history['arrivalInUse']=query("SELECT to_json(("+used.replace('$1','ARRAY['+','.join(ids)+']')+"))")
+-        history['arrivalDocuments']=query("SELECT coalesce(json_agg(g),'[]') FROM ("+sql.replace('$1',literal(packets[0]['sourceId']))+") g")
+         witness=packets[0]['edits'][0]['value']['witness']
++        if 'webCapture' not in witness:
++            history['arrivalDocuments']=query("SELECT coalesce(json_agg(g),'[]') FROM ("+sql.replace('$1',literal(packets[0]['sourceId']))+") g")
+         if 'chapter' in witness:
+             audit=Path('ops/guide-revision.mjs').read_text().split('export const mapChapterSQL=`',1)[1].split('`',1)[0]
