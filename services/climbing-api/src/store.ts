@@ -441,6 +441,9 @@ export class ClimbingStore{
     if(cached&&cached.sequence!==sequence&&cached.settled&&Date.now()-cached.builtAt<ClimbingStore.SERVICE_STALENESS_MS&&
       !(await this.pool.query(`SELECT EXISTS(SELECT 1 FROM climbing.changes WHERE sequence>$1::bigint AND sequence<=$2::bigint
         AND (actor NOT LIKE 'service:%' OR actor='service:rockdb-community' OR state ? 'routeHistory'
+          OR (actor='service:rockingest' AND operation='EDIT' AND EXISTS(
+            SELECT FROM climbing.mutations m WHERE m.actor=changes.actor AND m.mutation_id=changes.mutation_id
+            AND m.request#>>'{p,plan,subject}'='segmentTopo'))
           OR state#>'{record,spatial,evidenceIds}' ?| ARRAY['rockingest:cartography:v1','rockingest:walk:v1','rockingest:parking:v1'])) human`,[cached.sequence,sequence])).rows[0].human)
       return cached.value;
     // The background is already reading this audience's newer snapshot: check again with it instead of building another.
@@ -512,7 +515,7 @@ export class ClimbingStore{
       // actual editor history, including explicit markers from the immutable
       // pre-cutover exports. A scalar lookup uses the export's unique identity
       // instead of scanning unrelated retained fact payloads for each snapshot.
-      const rows=(await client.query(`SELECT state->'record' record,state->'regionalParking' regional_parking,state->'mapPresentations' map_presentations,state->'administrative' administrative,state->'noticeCitations' notice_citations,state->'routeHistory' route_history,state->'documentaryPhotos' documentary_photos, ${reviewStateSql(includeArchived)} review_state,updated_at,
+      const rows=(await client.query(`SELECT state->'record' record,state ?| ARRAY['reviewHold','pendingUpdate','pendingCompletion','pendingCorrections','routeHistory'] segment_blocked,state->'regionalParking' regional_parking,state->'mapPresentations' map_presentations,state->'administrative' administrative,state->'noticeCitations' notice_citations,state->'routeHistory' route_history,state->'documentaryPhotos' documentary_photos, ${reviewStateSql(includeArchived)} review_state,updated_at,
         coalesce((state->>'createdByHuman')::boolean,false) created_by_human,
         jsonb_path_query_array(state,'$.contributions[*].fields.sources[*]')||jsonb_path_query_array(state,'$.priorEditions[*].fields.sources[*]') source_references,
         (EXISTS(SELECT 1 FROM climbing.changes c JOIN climbing.changes previous
@@ -547,7 +550,7 @@ export class ClimbingStore{
         return new Map<string,string>();
       }):new Map<string,string>();
       const revision=canonicalHash({sequence,originalPhotos:[...originals],visibilities:[...visibilities].sort(),includeArchived,
-        panels:'signed-gallery-v6',projection:'source-attribution-v1',access:'getting-there-v1',browse:'owner-geometry-v2',administrative:'scoped-v1',names:recordViewNameProjection()});
+        panels:'signed-gallery-v7',projection:'source-attribution-v1',access:'getting-there-v1',browse:'owner-geometry-v2',administrative:'scoped-v1',names:recordViewNameProjection()});
       // The service's immutable AMEND and its matching owner change are the
       // receipt. Never promote provider or client-supplied presentation JSON.
       const holders=projected.filter(r=>['BOULDER','CLIFF'].includes(r.kind)&&
@@ -617,6 +620,35 @@ export class ClimbingStore{
             ordered:row.ordered}:d]);
         }
       }
+      // The newest signed decision shadows earlier versions even on drift.
+      // Keep the journal scoped to the cliffs in this authorized snapshot.
+      const segments=new Map<string,import('../../../dist/climbing/segment-topo.js').SegmentDecision[]>();
+      const cliffs=projected.filter(r=>r.kind==='CLIFF').map(r=>r.id);
+      if(cliffs.length){
+        const blocked=new Set(rows.filter(r=>r.segment_blocked).map(r=>r.record.id));
+        const decisions=await client.query(`SELECT DISTINCT ON (c.record_id,f->>'source') c.record_id,f->>'source' photo,
+ c.mutation_id version,m.request#>>'{p,original}' original,m.request#>>'{p,sourceId}' source_id,
+ m.request#>>'{p,plan,sectorId}' sector_id,m.request#>>'{p,guide}' guide,
+ m.request#>'{p,edits,0,value,sources}' sources,m.request#>>'{p,edits,0,value,capture}' capture,f frame
+ FROM climbing.changes c JOIN climbing.mutations m USING(actor,mutation_id)
+ CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN m.request#>>'{p,plan,subject}'='segmentTopo'
+ THEN m.request#>'{p,edits,0,value,frames}' END) f
+ WHERE c.record_id=ANY($1::text[]) AND c.operation='EDIT' AND c.actor='service:rockingest'
+ AND m.request#>>'{grant,id}'=c.decision_id AND m.request#>>'{grant,manifest}'=m.request_sha256
+ AND m.request#>>'{grant,kind}'='SERVICE' AND m.request#>>'{grant,operation}'='AMEND'
+ AND m.request#>>'{p,contract}'='rockingest.guide-revision.v1'
+ AND m.request#>>'{p,request}'=c.mutation_id::text AND m.request#>>'{p,plan,actions,0,recordId}'=c.record_id
+ AND m.request#>>'{p,edits,0,field}'='segmentTopo'
+ ORDER BY c.record_id,f->>'source',c.revision DESC`,[cliffs]);
+        for(const row of decisions.rows){
+          const {frame,version,original,guide,capture,sources,record_id:id,sector_id:sectorId,source_id:sourceId}=row;
+          const decision:import('../../../dist/climbing/segment-topo.js').SegmentDecision={
+            frame,version,original,guide,capture,sources,sectorId,sourceId};
+          if(blocked.has(id)||blocked.has(sectorId)||decision.frame.routes.some(r=>blocked.has(r.id))||
+            decision.frame.segments.some(s=>s.bindings.some(b=>b.pitch&&blocked.has(b.pitch.id))))continue;
+          segments.set(id,[...segments.get(id)??[],decision]);
+        }
+      }
       // A frame is never proof of a trace. Resolve only exact, committed
       // owner mutations. UUID lookups keep older views independent of log age.
       const ownerTraces=new Map<string,unknown[]>();
@@ -638,7 +670,7 @@ export class ClimbingStore{
             ownerTraces.set(id,[...ownerTraces.get(id)??[],{...trace,backgroundId:receipt.assetId}]);
         }
       }
-      return new ClimbingExplorerIndex(projected.map((record,i)=>({record,regionalParking:rows[i]!.regional_parking??undefined,mapPresentations:rows[i]!.map_presentations??undefined,noticeCitations:rows[i]!.notice_citations??undefined,administrative:rows[i]!.administrative??undefined,documentaryPhotos:rows[i]!.documentary_photos??undefined,routeHistory:rows[i]!.route_history??undefined,topoPanels:panels.get(record.id)??[],ownerTraces:ownerTraces.get(record.id)??[],updatedAt:new Date(rows[i]!.updated_at).toISOString(),
+      return new ClimbingExplorerIndex(projected.map((record,i)=>({record,regionalParking:rows[i]!.regional_parking??undefined,mapPresentations:rows[i]!.map_presentations??undefined,noticeCitations:rows[i]!.notice_citations??undefined,administrative:rows[i]!.administrative??undefined,documentaryPhotos:rows[i]!.documentary_photos??undefined,routeHistory:rows[i]!.route_history??undefined,segments:segments.get(record.id)??[],topoPanels:panels.get(record.id)??[],ownerTraces:ownerTraces.get(record.id)??[],updatedAt:new Date(rows[i]!.updated_at).toISOString(),
         createdByHuman:rows[i]!.created_by_human,humanEdited:rows[i]!.human_edited,
         // Withdrawal stops a claim from supplying facts; it does not erase a
         // retained record's guidebook origin or the editor's contribution.

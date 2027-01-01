@@ -93,3 +93,47 @@ The latest authenticated direct guideGallery amendment per holder and sheet sele
 On the owner detail, check details.guideLayers for direct, selection.holderId, sheetId and basis, and the ordered members with their signed pinned and current head revisions. Compare frames[0].clean and original and the lines against the reviewed decision. A legacy drawing can supply the source link even if it is ineligible as a public photograph. Its presence in the gallery is unnecessary. The reader needs both exact catalogue frame assets. An unavailable pair leaves other eligible views available.
 
 Only an uninterrupted history of signed service description or location-hint changes may continue a direct member binding, with all other facts preserved. The check is bounded to 32 changes per member. Other drift requires fresh inspection. Refresh saved details and media for offline review. In the browser, compare Digital topo and Original on the holder and each linked climb. Use the focused picture's frame for visible bounds. The underlying image can extend beyond that frame for a cropped sheet.
+
+## Marked segments at a shared stance
+
+Use `segmentTopo` for explicitly reviewed annotations on existing public CATALOG route photographs from one authorized web capture. It can act on a deferred drawing without running the trace worker. It neither approves that drawing nor changes the climb, its printedLabel, ascent history or any photo. The signed decision covers only the declared routes on each exposure. Other members keep their ordinary legend.
+
+### Inspect one exposure
+
+Use `rock record` for current public records, `rock gallery SOURCE GALLERY ENTRY image` (or `original`) for the exact archived variant and `rock photo ROUTE_UUID SHA256` for the public copy. Compare bytes, orientation and dimensions. Each route must cite the same captured URL, guide and source through an active contribution and carry the exact marked asset. A separate table or photograph may be evidence without being drawn.
+
+Send this shape to `rock preview` only. Use a fresh inspection UUID for each read.
+
+```json
+{"packets":[{"original":"<page JSON digest>","guide":"<guide>","sourceId":"<source UUID>","sectorId":"<sector UUID>","inspectTopo":{"id":"<cliff UUID>","revision":1,"inspectionId":"<fresh UUID>","segmentPhoto":{"gallery":1,"entry":2,"variant":"image"}}}],"staged":[]}
+```
+
+Check projection.target, photo and committed. Null means no signed segment head on this holder and exposure. A prior decision includes version, frame and sources. It records the last commit even if later drift prevents display. This read does not authorize an edit.
+
+### Review and publish
+
+Use one normal rockingest.guide-revision.v1 AMEND with fresh request and scope UUIDs, the current importer SHA-256, page digest as original, guide, sourceId and no staged assets. Plan subject and edit field are both `segmentTopo`. Supply job, comparison and sectorId. Use a single correct action on the current cliff UUID and revision. As above, finding is the canonical hash of [assessment,value] on both edit and action. Review is the canonical plan hash. Assessment identifies your visual review.
+
+Structural notation for the edit value follows. Supply actual values for every variable.
+
+```js
+ref = {id,revision,subjectId}
+source = {gallery,entry,variant,sha256}
+reading = {source:source.sha256,mark,grade,uncertainty}
+binding = {routeId,pitch:null}
+segment = {id,side,optional,mark,uncertainty,bindings:[binding],readings:[reading],
+           points:[{x,y},{x,y}],placement:{x,y,point:0}}
+connection = {entry:entrySegmentId,exit:exitSegmentId,uncertainty}
+frame = {previous,source:source.sha256,assetId,mediaRevision,size:[width,height],
+         routes:[ref],stance:{id,x,y},segments:[segment],connections:[connection]}
+value = {capture,sources:[source],sectorRevision,frames:[frame]}
+```
+
+* Set capture to the exact web URL. Copy the one-based gallery and entry and explicit variant from each indexed observation. Use 1–16 distinct digests. Supply 1–8 frames in the same transaction. Use the existing photo assetId and media revision, the displayed pixel dimensions and the inspected previous version UUID or null. Each frame supersedes only that exposure. Carry forward every segment to retain.
+* Supply the routes being reviewed with each current revision and source subjectId. Membership alone implies no segment. Give the stance and each segment their own stable UUIDs. Repeat a literal mark whenever it is printed again. Use ENTRY into the stance or EXIT from it and a boolean optional. Draw ordered points in full-photo fractions from the top left. Include the stance coordinate as the exact last entry point or first exit point. Place the badge explicitly with the optional zero-based leader point and via bends described above.
+* Bind each line explicitly. Use a routeId from routes and either null for pitch or the exact existing pitch ref with its own revision and source subjectId. The pitch must cite its route and appear in that route's pitchIds. No pitch row is required. Multiple bindings can identify shared ink. For an unresolved association use an empty bindings array and supply uncertainty. Uncertainty is text or null, independently for each segment, reading and connection.
+* Readings preserve each cited source digest, verbatim mark and grade (each nullable), including disagreements. Use an empty array when there are none. Connections reference segment UUIDs on this frame. An empty array asserts no connections. Neither the stance, a matching mark nor a grade creates a connection. Use public-facing text only.
+
+Review projection.rows[0].segmentTopo and segmentFrames against the photos and the separate witnesses. Check each segment UUID, literal badge, optionality, readings, uncertainty, bindings and connections. Resolve stale or protected references before a new decision. Publish the exact reviewed body once using the authenticated tool. On uncertainty consult `rock receipt DELIVERY`. Compare segmentVersion and segmentTopo in the verified result with the request and a fresh inspection for each exposure. Correct by a new signed amendment at current heads.
+
+The shared viewer draws over the original pixels. Original hides the annotations. A size mismatch withholds the overlay. Compare details.segmentFrames with the rendered segmentVersion and segments from the exact media action. Use `{"media":"<photo digest>","segment":"<segment UUID>"}` to focus one row even when marks repeat. Check the selected pitch, compact guide, enlargement and each exposure in both versions. Save a fresh copy for disconnected verification. A stored decision, a visible mark and a successful browser action are separate observations.

@@ -953,3 +953,38 @@ test('signed map preference and supplied PAGE folio survive short lists and save
     assert(!placeMapViews(i).some(m=>m.mapDisplay))
   }
 })
+
+test('segment layers stay on the exact exposure in compact, pitch and saved views',()=>{
+  const media=[raw,output].map(sha256=>({...original,id:'guide-photo:'+sha256,assetId:sha256,sha256}))
+  const segmentFrames=media.map(({id:origin,sha256:source,assetId})=>({
+    origin,source,assetId,version:'signed-'+source,size:[800,600],routes:['route'],
+    segments:[{id:'one',mark:'K',bindings:[{routeId:'route',id:'pitch'}]},
+      {id:'two',mark:'K',bindings:[]},{id:'three',mark:'K.2',bindings:[]}]
+  }))
+  const wall={id:'wall',kind:'CLIFF',parentId:'s',details:{segmentFrames},media}
+  const pitch={...wall,id:'pitch',kind:'PITCH',parentId:'wall'}
+  const sector={id:'s',kind:'SECTOR',details:{},media:[]}
+  for(const list of [photos(wall),photos(pitch),guideAlbum(sector,[wall]),photos(JSON.parse(JSON.stringify(pitch)))]){
+    assert.equal(list.length,2)
+    for(const slide of list){
+      assert.equal(slide.segmentFrame.version,'signed-'+slide.sha256)
+      assert.deepEqual(slide.segmentFrame.segments.map(s=>s.mark),['K','K','K.2'])
+      assert.equal(pairedOriginal(slide).sha256,slide.sha256)
+      assert.equal(pairedOriginal(slide).segmentFrame,undefined)
+      assert(markedView(pitch,slide))
+      assert(!markedView({...pitch,id:'else'},slide))
+    }
+  }
+  const other={...wall,id:'other-wall',media:[media[0]],details:{segmentFrames:[{...segmentFrames[0],version:'other-head'}]}}
+  assert.deepEqual(guideAlbum(sector,[wall,other]).map(m=>m.segmentFrame.version),['signed-'+raw,'signed-'+output,'other-head'])
+  assert.equal(photos({...pitch,media:[{...media[0],assetId:'changed'}]})[0].segmentFrame,undefined)
+  const choice={key:topoKey(guideAlbum(sector,[wall])[1]),target:'pitch',segment:'one',original:output}
+  const saved=photos(JSON.parse(JSON.stringify(pitch)))
+  assert.deepEqual(linkedTopo(pitch,saved,choice),{index:1,original:output})
+  for(const delta of [{segment:'two'},{segment:undefined},{original:raw}]){
+    assert.equal(linkedTopo(pitch,saved,{...choice,...delta}),undefined)
+  }
+  assert.equal(linkedTopo({...pitch,kind:'ROUTE'},saved,choice),undefined)
+  saved[1].segmentFrame.version='changed'
+  assert.equal(linkedTopo(pitch,saved,choice),undefined)
+})

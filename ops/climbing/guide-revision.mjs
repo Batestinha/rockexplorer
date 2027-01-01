@@ -3180,6 +3180,80 @@ function webSourceMember(state,member,assessment,subjects){
     (!claim.assertedFields||claim.assertedFields.includes('printedLabel')),reason('Printed mark differs from route or contribution'))
 }
 
+// Compare only signed, committed decisions for this holder. Each exposure
+// has its own predecessor even when several were reviewed together.
+export const segmentHeadsSQL=`SELECT DISTINCT ON (f->>'source') f->>'source' photo,
+ c.mutation_id version,m.request#>>'{p,original}' original,m.request#>>'{p,sourceId}' source_id,
+ m.request#>>'{p,plan,sectorId}' sector_id,m.request#>>'{p,guide}' guide,
+ m.request#>'{p,edits,0,value,sources}' sources,m.request#>>'{p,edits,0,value,capture}' capture,f frame
+ FROM climbing.changes c JOIN climbing.mutations m USING(actor,mutation_id)
+ CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN m.request#>>'{p,plan,subject}'='segmentTopo'
+ THEN m.request#>'{p,edits,0,value,frames}' END) f
+ WHERE c.record_id=$1 AND c.operation='EDIT' AND c.actor='service:rockingest'
+ AND m.request#>>'{grant,id}'=c.decision_id AND m.request#>>'{grant,manifest}'=m.request_sha256
+ AND m.request#>>'{grant,kind}'='SERVICE' AND m.request#>>'{grant,operation}'='AMEND'
+ AND m.request#>>'{p,contract}'='rockingest.guide-revision.v1'
+ AND m.request#>>'{p,request}'=c.mutation_id::text AND m.request#>>'{p,plan,actions,0,recordId}'=c.record_id
+ AND m.request#>>'{p,edits,0,field}'='segmentTopo'
+ ORDER BY f->>'source',c.revision DESC`
+
+export function segmentReview(graph,p,core,histories){
+  const [a]=p.plan.actions,[e]=p.edits
+  assert(p.operation==='AMEND'&&p.plan.actions.length===1&&p.edits.length===1&&a.decision==='correct',
+    'One segment review per cliff')
+  const {assessment,value}=e
+  assert.deepEqual(e,{assessment,value,field:'segmentTopo',finding:a.finding})
+  assert(hex(assessment)&&digestValue([assessment,value])===a.finding,'Unsigned segment review')
+  const {sectorRevision,capture,sources,frames}=core.SegmentTopo.parse(value)
+  const {sectorId}=p.plan,{recordId:holder}=a
+  const records=new Map(),history=histories.get('segments')
+  assert(Array.isArray(history),'Missing current exposure history')
+  function subject(id,pin){
+    const state=graph.get(id),r=available(state)
+    assert(!state.createdByHuman&&!state.routeHistory&&!state.beforeArchiveStage,'Protected segment subject '+id)
+    if(pin){
+      const citation=s=>s.kind==='web'&&s.url===capture&&s.guide===p.guide&&s.sourceId===p.sourceId&&s.subjectId===pin.subjectId
+      assert(!state.corrections?.sources&&!Object.hasOwn(state.corrections??{},'printedLabel')&&
+        state.contributions?.some(c=>!c.withdrawn&&!c.unverified&&!c.markedReview&&c.fields.sources?.some(citation)),
+        'Protected mark or missing active contribution '+id)
+    }
+    records.set(id,r)
+    return r
+  }
+  assert(subject(holder).revision===a.revision&&subject(sectorId).revision===sectorRevision,'Stale cliff or sector')
+  // Check the whole transaction scope for restricted copies, irrespective of frame order.
+  for(const frame of frames){
+    for(const ref of frame.routes)subject(ref.id,ref)
+    for(const s of frame.segments)for(const b of s.bindings)if(b.pitch)subject(b.pitch.id,b.pitch)
+  }
+  const layers=[]
+  for(const frame of frames){
+    const prior=history.find(row=>row.photo===frame.source)
+    assert((prior?.version??null)===frame.previous&&(!prior||prior.original===p.original&&prior.source_id===p.sourceId&&
+      prior.guide===p.guide&&prior.sector_id===sectorId&&prior.capture===capture),
+      'Stale or conflicting exposure. Inspect the current segment decision')
+    // Dropping a binding must not evade a hold or correction on its prior target.
+    if(prior){
+      for(const pin of prior.frame.routes)subject(pin.id,pin)
+      for(const line of prior.frame.segments)for(const {pitch} of line.bindings)if(pitch)subject(pitch.id,pitch)
+    }
+    const {layer,photo}=core.projectSegments(records,holder,{frame,capture,sources,version:p.request,
+      guide:p.guide,sourceId:p.sourceId,original:p.original,sectorId})
+    for(const id of records.keys()){
+      const state=graph.get(id)
+      const protectedIds=new Set(state.suppressedMediaIds)
+      assert(![photo.id,photo.assetId,frame.source].some(k=>protectedIds.has(k)),'Suppressed exposure')
+      for(const m of [...state.record.media,...(state.corrections?.media??[]),...(state.providerMedia??[]).flatMap(v=>v.media)]){
+        if(m.id===photo.id||m.assetId===photo.assetId||m.sha256===frame.source)
+          assert(!protectedIds.has(m.id)&&(!m.visibility||m.visibility==='PUBLIC')&&m.status==='READY'&&
+            m.sha256===frame.source&&!m.documentaryPhoto,'Restricted or conflicting exposure')
+      }
+    }
+    layers.push(layer)
+  }
+  return layers
+}
+
 function webGallery(graph,p,core,histories){
   const {actions,sectorId}=p.plan
   const {field,value}=p.edits[0],mixed=field==='webSourcePanel',panel=mixed||field==='webPanel'
@@ -6222,6 +6296,12 @@ export function revise(graph,p,core,histories=new Map()){
     if(p.edits.some(e=>Object.hasOwn(e.value,'independentArea')))return independentGeography(graph,p,core,histories)
     return geographyAmendment(graph,p,core,histories)
   }
+  if(p.plan.subject==='segmentTopo'){
+    segmentReview(graph,p,core,histories)
+    const id=p.plan.actions[0].recordId,state=graph.get(id)
+    return new Map([[id,{...state,record:{...state.record,revision:state.record.revision+1}}]])
+  }
+  assert(!p.edits.some(e=>e.field==='segmentTopo'),'Dedicated segmentTopo subject required')
   if(p.plan.subject==='webGallery')return webGallery(graph,p,core,histories)
   if(p.plan.subject==='routeHistory')return historicalRoutes(graph,p,core,histories)
   if(p.plan.subject==='topoRevision')return topoRevision(graph,p,core,histories)
@@ -6720,9 +6800,16 @@ async function run(){
       assert(grant.permission===declinePermission&&ids.length===1&&evidence.get(ids[0]),'Missing dedicated overlay authority or unique origin')
       evidence.get(ids[0]).scope=await declineScope()
     }
-    const model=p.plan.subject==='topoRevision'?await import('../dist/climbing/published-media.js'):core
+    const segments=p.plan.subject==='segmentTopo'
+    if(segments)histories.set('segments',(await query(segmentHeadsSQL,[ids[0]])).rows)
+    const model=segments?await import('../dist/climbing/segment-topo.js'):p.plan.subject==='topoRevision'?await import('../dist/climbing/published-media.js'):core
     await checkAdministrative(p,core)
     const changes=revise(graph,p,model,evidence)
+    if(segments){
+      const [stored]=(await query('SELECT state FROM climbing.records WHERE id=$1',[ids[0]])).rows
+      assert.equal(stored.state.record.revision,p.plan.actions[0].revision)
+      changes.set(ids[0],{...stored.state,record:{...stored.state.record,revision:stored.state.record.revision+1}})
+    }
     const accepted=[]
     const protectedIds=new Set()
     if(reviewing)for(const [id,next] of changes){
@@ -6792,7 +6879,7 @@ async function run(){
     // additional grouping, adoption or dependent write in the same transaction.
     const aliasOnly=adopted.size===1
     await store.persistGraph(client,{id:actor,decisionId:grant.id},p.request,graph,changes,adopted,reviewing?'ACCEPT_REVIEW':'EDIT',p.request,
-      decline||p.plan.subject==='climbPlate'||independent||spatial||p.plan.subject==='administrative'||(p.plan.subject==='sourceMapSpread'&&!!p.edits[0].value.mapPresentation)||
+      decline||p.plan.subject==='climbPlate'||independent||segments||spatial||p.plan.subject==='administrative'||(p.plan.subject==='sourceMapSpread'&&!!p.edits[0].value.mapPresentation)||
       (tree&&!aliasOnly)||formation||fixture)
     if(proofs.length){
       const {ApproachEvidenceLedger}=await import('../services/climbing-api/dist/approach-ledger.js')

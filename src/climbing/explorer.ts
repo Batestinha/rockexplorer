@@ -1,4 +1,5 @@
 import {canonicalValue} from './canonical-value.js';
+import {projectSegments,type SegmentDecision} from './segment-topo.js';
 import {activeNoticeCitations,noticeCatalogue,type NoticeCitation} from './notice-citation.js';
 import {facetMatcher, facets, qualityOrder, validChoice, type Facet} from './explorer-filters.js';
 import {includePath,treeLevel} from './explorer-tree.js';
@@ -102,7 +103,7 @@ export const ClimbingExplorerExportPageSchema=z.object({schemaVersion:z.literal(
 export const ClimbingExplorerResolutionSchema=z.object({revision:z.string(),items:z.array(z.object({
   id:RecordIdSchema,record:ClimbingExplorerItemSchema.nullable()}).strict()).max(40)}).strict();
 import type {RecordState} from './record-state.js';
-export type ClimbingExplorerEntry={regionalParking?:RecordState['regionalParking'];mapPresentations?:RecordState['mapPresentations'];noticeCitations?:NoticeCitation[]|undefined;administrative?:RecordState['administrative'];documentaryPhotos?:ClimbingRecord['media']|undefined;routeHistory?:RecordState['routeHistory'];topoPanels?:unknown[];ownerTraces?:unknown[];record:ClimbingRecord;updatedAt:string;createdByHuman?:boolean;humanEdited?:boolean;sourceReferences?:ClimbingRecord['sources']};
+export type ClimbingExplorerEntry={regionalParking?:RecordState['regionalParking'];mapPresentations?:RecordState['mapPresentations'];noticeCitations?:NoticeCitation[]|undefined;administrative?:RecordState['administrative'];documentaryPhotos?:ClimbingRecord['media']|undefined;routeHistory?:RecordState['routeHistory'];segments?:SegmentDecision[];topoPanels?:unknown[];ownerTraces?:unknown[];record:ClimbingRecord;updatedAt:string;createdByHuman?:boolean;humanEdited?:boolean;sourceReferences?:ClimbingRecord['sources']};
 export class ClimbingExplorerBoundError extends Error{}
 
 /** Saved application projections carried producer-local references. New owner
@@ -178,7 +179,7 @@ function listDetails(details:Record<string,unknown>){
   const listed={...details};for(const key of PAGE_ONLY_DETAILS)delete listed[key];
   // Sector galleries consume formation summaries. Avoid repeating full
   // drawing geometry on every sibling in the climb list.
-  if(listed.climb)delete listed.ownerTraces;
+  if(listed.climb){delete listed.ownerTraces;delete listed.segmentFrames;}
   return listed;
 }
 export class ClimbingExplorerIndex{
@@ -197,6 +198,7 @@ export class ClimbingExplorerIndex{
   private counts:ReadonlyMap<string,RecordViewV2['counts']>|undefined;
   private duplicates:ReadonlyMap<string,RecordViewV2['possibleDuplicates']>|undefined;
   private readonly facilities=new Map<string,NonNullable<RecordState['regionalParking']>[]>();
+  private readonly segmentFrames=new Map<string,ReturnType<typeof projectSegments>[]>();
   private readonly arrivals=new Set<string>();
   private accessByPlace:ReadonlyMap<string,ClimbingRecord[]>|undefined;
   constructor(entries:readonly ClimbingExplorerEntry[],private readonly aliases:ReadonlyMap<string,string>,readonly revision:string,private readonly originalPhotos?:ReadonlyMap<string,string>){
@@ -217,6 +219,14 @@ export class ClimbingExplorerIndex{
     this.entries=new Map(entries.map(entry=>[entry.record.id,entry]));
     if(this.entries.size!==entries.length)throw Error('Duplicate explorer identity');
     this.records=new Map(entries.map(({record})=>[record.id,record]));
+    for(const entry of entries)for(const d of entry.segments??[]){
+      try{
+        const result=projectSegments(this.records,entry.record.id,d);
+        for(const id of result.subjects)this.segmentFrames.set(id,[...this.segmentFrames.get(id)??[],result]);
+      }catch{
+        // A missing, restricted or changed dependency leaves just the original.
+      }
+    }
     if(originalPhotos?.size)publicationIndex(this.records,originalPhotos);
     for(const {record} of entries){
       ClimbingRecordSchema.parse(record);
@@ -467,6 +477,11 @@ export class ClimbingExplorerIndex{
     const journey=r.kind==='APPROACH'?walkingState(r,this.records):null;
     const derived=approachDerived(r,!journey?.reviewed&&geometry?.type==='LineString'?lineMetres(geometry.coordinates):null),distance=derived.distanceMetres;
     const resolvedMedia=mediaForRecord(r,this.records);
+    const segmentFrames=(this.segmentFrames.get(id)??[]).flatMap(({photo,layer})=>{
+      // Inherit only a public original explicitly bound to this exact pitch.
+      if(r.kind==='PITCH'&&!resolvedMedia.some(m=>m.id===photo.id))resolvedMedia.push(photo);
+      return resolvedMedia.some(m=>m.id===photo.id&&m.assetId===photo.assetId&&m.sha256===layer.source)?[layer]:[];
+    });
     const uploads=resolvedMedia.filter(m=>m.kind==='PHOTO'&&m.provider==='ROCKDEV'&&!m.documentaryPhoto);
     const originalPhotoTopos=resolvedMedia.flatMap(m=>m.provider==='ROCKDEV'&&m.publication?.preparationEvidenceId===null&&
       !m.preparation?[{documentId:m.id,photoId:m.publication.viewId,revisionId:m.publication.revisionId,
@@ -591,7 +606,7 @@ export class ClimbingExplorerIndex{
       ...(noticeCitations.length?{noticeCitations}:{}),
       ...(r.information?{information:r.information}:{}),
       ...(r.climb?{climb:{...r.climb,processing:remainingClimbProcessing(r,resolvedMedia,traces.length>0)},nameKnown:Boolean(r.name)}:{}),
-      ...(layers.length?{guideLayers:layers}:{}),...(traces.length?{ownerTraces:traces}:{}),
+      ...(segmentFrames.length?{segmentFrames}:{}),...(layers.length?{guideLayers:layers}:{}),...(traces.length?{ownerTraces:traces}:{}),
       ...(uploads.length&&this.originalPhotos?{uploadedPhotos:uploads.flatMap(m=>
         m.sha256&&this.originalPhotos!.get(m.id)===m.sha256?[{id:m.id,sha256:m.sha256}]:[])}:{}),
       ...(originalPhotoTopos.length?{originalPhotoTopos}:{}),
