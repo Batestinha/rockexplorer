@@ -510,6 +510,27 @@ function locationNote(item:Item){
   return {text:hint.description,role:bound?role:undefined,guide:attribution?.guide??attribution?.title,origin}
 }
 
+export function FacilityReferences({ctx,item}:Pick<Scoped,'ctx'|'item'>){
+  const {t}=ctx
+  const refs=item.details.facilityReferences
+  if(!refs?.length)return null
+  return <section className="rx-there">
+    <h3>{reference(t)}<small> · {t('Shared parking','Estacionamento partilhado')}</small></h3>
+    {refs.map(ref=>{
+      const link=relatedDetail(ctx,ref)
+      return <div key={ref.id} className="rx-access rx-group rx-parking">
+        <Row entry={ref} ctx={ctx} disabled={link.disabled} note={link.note} onChoose={link.open} />
+        <p>{t('Facility reference','Referência ao estacionamento')} · {ref.guide}</p>
+        <p><strong>{t('Visiting status unknown · Rockingest','Condições de visita desconhecidas · Rockingest')}</strong><br/>{ref.visiting.text}</p>
+        <p>{t('This association gives no walking directions or access permission.',
+          'Esta associação não indica um percurso nem autorização de acesso.')}</p>
+        <details><summary>{t('Historical record','Registo histórico')}{ref.history.guide&&' · '+ref.history.guide}</summary>
+          <p>{ref.history.text}</p></details>
+      </div>
+    })}
+  </section>
+}
+
 export function SourceLocation({ctx:{t},item}:Pick<Scoped,'ctx'|'item'>){
   const note=locationNote(item)
   if(!note||note.role==='VERIFIED_NAVIGATION')return null

@@ -1,0 +1,149 @@
+--- a/authorize.py
++++ b/authorize.py
+@@ -94,7 +94,13 @@
+                   'One independent access decision without media')
+             proof=rows[0]['access']
+-            check(proof['seal']==p['edits'][0]['value']['seal']==digest(proof['scope'])
+-                  and proof['scope']['origin']['original']==p['original']
+-                  and proof['scope']['origin']['source']==p['sourceId'],'Independent access binding drift')
++            check(proof['seal']==p['edits'][0]['value']['seal']==digest(proof['scope']),
++                  'Independent access seal drift')
++            if p['edits'][0]['value'].get('regionalParking'):
++                regional=proof['regionalParking']
++                check(regional['original']==p['original'] and regional['sourceId']==p['sourceId']
++                      and regional['origin']==proof['scope']['origin'],'Regional parking binding drift')
++            else:
++                check(proof['scope']['origin']['original']==p['original']
++                      and proof['scope']['origin']['source']==p['sourceId'],'Independent access binding drift')
+             check(proof['scope'].get('passageSource')==p['edits'][0]['value'].get('passageSource'),
+                   'Historical passage scope changed')
+@@ -392,4 +398,19 @@
+         originals={chapter}
+         binding=packet['edits'][0]['value'].get('passageSource')
++        regional=packet['edits'][0]['value'].get('regionalParking')
++        if regional:
++            check(not binding,'Separate regional parking and passage evidence')
++            history=regional['history']
++            if 'original' in history:
++                key=history['original']
++                originals.add(key)
++                matches=[d for d in policy['documents'] if d['id']==key]
++                check(len(matches)==1 and matches[0].get('authorized',True) is True and key not in policy['web']
++                      and key not in policy.get('held',[]) and history['guide'] and history['guide'] in
++                      [(matches[0].get('edition') or {}).get(k) for k in ('file','title')],
++                      'Use the authenticated historical parking edition')
++            for key in originals:
++                with Path(read(root/'source-paths.json')[key]).open('rb') as f:
++                    check(hashlib.file_digest(f,'sha256').hexdigest()==key,'Changed parking original')
+         if binding:
+             key=binding['original']
+@@ -838,5 +854,19 @@
+         owner=chart[packet['plan']['actions'][0]['recordId']]['state']['record']
+         sectors=[sid]+[ref['sectorId'] for ref in parking]
+-        check(owner['kind']=='PARKING' and sorted(sectors)==sorted(owner['sectorIds'])
++        required=set(owner['sectorIds'])
++        regional=packet['edits'][0]['value'].get('regionalParking')
++        if regional:
++            target=regional['targetId']
++            region=regional['regionId']
++            required.update([target,region])
++            for k in [*owner['sectorIds'],target]:
++                item=chart[k]['state']['record']
++                area=k if item['kind']=='AREA' else item['parentId']
++                parent=chart[area]['state']['record']
++                check(parent['kind']=='AREA' and parent['parentId']==region,'Parking ancestry changed')
++                required.add(area)
++            check(sid in owner['sectorIds'] and owner['parentId'] in (None,region)
++                  and chart[region]['state']['record']['kind']=='REGION','Parking owner changed')
++        check(owner['kind']=='PARKING' and sorted(sectors)==sorted(required)
+               and members==[dict(id=k,revision=chart[k]['state']['record']['revision']) for k in sectors],
+               'Shared parking membership changed before signing')
+@@ -1009,9 +1044,16 @@
+                 v=e['value']
+-                check(before[rid]['sectorIds']==after[rid]['sectorIds']
+-                      and before[rid]['spatial']['point']==after[rid]['spatial']['point']
+-                      and after[rid]['spatial']==projected[rid]['access']['spatial']
+-                      and after[rid]['spatial']['evidenceIds'][-1]=='access:'+v['status'],
+-                      'Shared parking readback drift')
+-                done[-1]['independentAccess'].update(members=v['members'],status=v['status'],
+-                    sourceId=packet['sourceId'],subjectId=v['subjectId'],assessment=e['assessment'])
++                if v.get('regionalParking'):
++                    decision=projected[rid]['access']['regionalParking']
++                    check(new[rid]['regionalParking']==decision and after[rid]==dict(before[rid],
++                          parentId=decision['regionId'],revision=a['revision']+1),'Regional parking readback drift')
++                    done[-1]['independentAccess'].update(regionalParking=decision,members=v['members'],
++                        retained=after[rid]['sectorIds'],navigation=False)
++                else:
++                    check(before[rid]['sectorIds']==after[rid]['sectorIds']
++                          and before[rid]['spatial']['point']==after[rid]['spatial']['point']
++                          and after[rid]['spatial']==projected[rid]['access']['spatial']
++                          and after[rid]['spatial']['evidenceIds'][-1]=='access:'+v['status'],
++                          'Shared parking readback drift')
++                    done[-1]['independentAccess'].update(members=v['members'],status=v['status'],
++                        sourceId=packet['sourceId'],subjectId=v['subjectId'],assessment=e['assessment'])
+         if packet['plan']['subject']=='walkingNetwork':
+--- a/project.py
++++ b/project.py
+@@ -71,4 +71,18 @@
+     source=Path('ops/guide-revision.mjs').read_text()
+     return source.split('export const '+name+'=`',1)[1].split('`',1)[0]
++
++def regional_scope(target,sector,revision,facility):
++    from authorize import digest
++    sql=spatial_template('regionalParkingSQL')
++    for i,k in enumerate([target,sector,facility],1):
++        check(literal(k)=="'"+k+"'","Use canonical parking references")
++        sql=sql.replace('$'+str(i),literal(k))
++    rows=query("SELECT coalesce(json_agg(e.scope),'[]') FROM ("+sql+") e")
++    check(len(rows)==1 and rows[0]['revision']==revision,'Refresh the lot, retained anchor and facility target')
++    scope,=rows
++    check(scope['origin'],'Missing manual backfill, original links or continuous parking audit')
++    check(not scope['inUse'] and not scope['aliased'],'Parking in use or identity changed')
++    check(all(d['status']=='UNCHANGED' for d in scope['dependencies']),'Protected parking dependency')
++    return dict(scope=scope,seal=digest(scope))
+
+ def access_scope(target,sector,revision,original,child=None):
+@@ -137,5 +151,13 @@
+         check(event.pop('head')==target['revision'],'Changed protection history')
+         target['protectionEvents'].append(event)
+-    if any('accessSectorId' in v for v in p['inspect']):
++    if any('facilityTargetId' in v for v in p['inspect']):
++        check(len(rows)==len(p['inspect'])==1 and not read(Path('assets.json')),'One regional parking inspection')
++        v,=p['inspect']
++        check(set(v)=={'id','revision','accessSectorId','facilityTargetId','inspectionId'}
++              and type(v['revision']) is int and literal(v['inspectionId'])=="'"+v['inspectionId']+"'",
++              'Use exact parking references and a fresh inspection UUID')
++        rows[0].update(inspectionId=v['inspectionId'],regionalParking=regional_scope(
++            v['id'],v['accessSectorId'],v['revision'],v['facilityTargetId']))
++    elif any('accessSectorId' in v for v in p['inspect']):
+         check(len(rows)==1 and not read(Path('assets.json')),'One independent access inspection')
+         v,=p['inspect']
+@@ -429,10 +451,16 @@
+         value=p['edits'][0]['value']
+         binding=value.get('passageSource')
+-        target=binding['areaId'] if binding else a['recordId']
+-        revision=value['areaRevision'] if value.get('repairSource') else a['revision']
+-        scope=access_scope(target,p['plan']['sectorId'],revision,p['original'],
+-                           binding['sectorId'] if binding else None)['scope']
+-        check('passageRefusal' not in scope,scope.get('passageRefusal'))
+-        check(scope.get('passageSource')==binding,'Reinspect the exact historical child and chapter')
++        if regional:=value.get('regionalParking'):
++            check(not binding,'Separate regional parking and passage evidence')
++            scope=regional_scope(a['recordId'],p['plan']['sectorId'],a['revision'],regional['targetId'])['scope']
++            sql=spatial_template('mapDocumentSQL').replace('$1',literal(p['sourceId']))
++            history['arrivalDocuments']=query("SELECT coalesce(json_agg(g),'[]') FROM ("+sql+") g")
++        else:
++            target=binding['areaId'] if binding else a['recordId']
++            revision=value['areaRevision'] if value.get('repairSource') else a['revision']
++            scope=access_scope(target,p['plan']['sectorId'],revision,p['original'],
++                               binding['sectorId'] if binding else None)['scope']
++            check('passageRefusal' not in scope,scope.get('passageRefusal'))
++            check(scope.get('passageSource')==binding,'Reinspect the exact historical child and chapter')
+         history['accessScope']=scope
+     if packets[0]['edits'][0]['field']=='locationHint':
+--- a/ops/project.mjs
++++ b/ops/project.mjs
+@@ -108,2 +108,3 @@
+       ...(p.plan.subject==='placeAccess'?{access:{kind:next.record.kind,description:next.record.description,
++        ...(p.edits[i].value.regionalParking?{regionalParking:next.regionalParking,navigation:false}:{}),
+         ...(p.edits[i].field==='independentAccess'?{name:next.record.name,sectorIds:next.record.sectorIds,

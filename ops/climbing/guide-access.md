@@ -78,6 +78,46 @@ Run guide-access-check.mjs beside the staged importer with CHECK_NOTICE_PROJECTO
 
 Older signed factual advisories have a fixed, ordered observation list. Explorer shows the exact dated notice links and identifies additional catalogue observations separately. Only the complete generated format on a matching owner and advisory is eligible for compact presentation. This does not assign an issuer to a host. Other text stays verbatim.
 
+## Regional parking from a manual import
+
+Use this form for a single existing, unparented manual PARKING with retained sector links and a documented facility association to an additional exact AREA or SECTOR. The only change to its public record besides revision is filling the empty parent with the common root REGION. The owner stores the resident reading separately. It preserves the manual name, text, provenance, capacity, point, uncertainty, source fields and ordered sector links. A subsequent correction of this reading keeps that same region and facility target. No route, sector membership, opening status or permission follows from a reference.
+
+Read the lot, all sectors, both branches and the region with `rock record`. Choose a retained anchor sector. Use `rock preview` with the authorized PDF digest, the actual lot revision, an exact proposed target and a new inspection UUID.
+
+```json
+{"packets":[{"original":"<PDF SHA256>","inspect":[{"id":"<lot>","revision":1,"accessSectorId":"<anchor>","facilityTargetId":"<target>","inspectionId":"<fresh UUID>"}]}]}
+```
+
+Check `projection.status[0].regionalParking`. Its scope gives origin (immutable manual import digest and revision), previous reading, parent, links, anchor, target and dependencies. Review every dependency, including any outside the grant set. The migration must match the imported point and links and have a continuous audit. A draft, hold, confirmation on the lot, unknown intervening edit, redirect, missing evidence or current walk or route use blocks adoption. Never substitute a different identity. Reinspect with a new UUID if a revision changes.
+
+Use the AMEND envelope above, with packet.original, guide and sourceId matching an active PDF citation on the target or, for a sector, its parent area. Check the citation with the map source inspection in guide-map-document.md. Set plan.subject to `placeAccess`, plan.sectorId to the retained anchor, and use one `correct` action with the existing lot UUID and revision. Set edit.field to `independentAccess`. The two JSON objects below are plan.context and edit.value for the shape with two retained sectors in one area and an additional AREA. Replace placeholders and revisions. The primary request and scope cover the first member. For **every** other member use a fresh request and scope in the same order. The v1 sectorId slot names the exact member even for an AREA or REGION.
+
+```json
+{"parkingScopes":[
+  {"sectorId":"<second sector>","request":"<fresh UUID>","scope":"<fresh UUID>"},
+  {"sectorId":"<retained area>","request":"<fresh UUID>","scope":"<fresh UUID>"},
+  {"sectorId":"<target area>","request":"<fresh UUID>","scope":"<fresh UUID>"},
+  {"sectorId":"<region>","request":"<fresh UUID>","scope":"<fresh UUID>"}
+]}
+```
+
+```json
+{"seal":"<regionalParking.seal>","sectorRevision":1,
+ "members":[{"id":"<anchor>","revision":1},{"id":"<second sector>","revision":1},
+   {"id":"<retained area>","revision":1},{"id":"<target area>","revision":1},{"id":"<region>","revision":1}],
+ "regionalParking":{"regionId":"<region>","targetId":"<target area>","witnessId":"<target area>",
+   "identity":"<same-facility assessment SHA256>",
+   "history":{"text":"<historical observation>","assessment":"<historical assessment SHA256>",
+     "original":"<historical PDF SHA256>","guide":"<registered historical edition>"},
+   "visiting":{"status":"UNKNOWN","text":"<current uncertainty>","assessment":"<visiting assessment SHA256>"}}}
+```
+
+Use exactly the distinct dependencies with member true, anchor first, up to 32. For a SECTOR target include both it and its area, set targetId to that sector and witnessId to the actual citation holder. Set sectorRevision to the anchor revision. Each text is 1–4000 trimmed characters. The manual import remains separately identified. When relying on that history alone omit history.original and history.guide together. If supplied they bind an additional authorized PDF, independently rehashed and checked for holds. Visiting is a separate resident assessment of uncertainty. Keep distinct hashes and private supporting material. Only publishable wording belongs in the text fields.
+
+Bind the entire value with finding and the whole plan with review as above. Submit one packet, no assets. Inspect `projection.rows[0].access` including regionalParking, members, sectorIds, spatial, scope, seal and navigation false. Only the resident decides whether to `rock publish` the identical preview. Verify `records[0].independentAccess` including regionalParking, retained, members, navigation, seal and after. On interruption check the exact ticket and `rock receipt DELIVERY_SHA256` before any further action. Never replay an uncertain write.
+
+Reread the lot and every dependency, then repeat inspection with a fresh UUID for scope.previous. Compare both ends of the reference in RockDB and RockDev, the original sectors, an unrelated sibling, the map and a fresh disconnected save. The reference card has no route action. Prior downloads can predate the change. A changed point, membership, ancestry or unavailable witness requires investigation.
+
 ## Physical access
 
 You can also target a current public BOULDER or CLIFF immediately under the anchor sector. Use one or two distinct actions in that sector per transaction. Use separate transactions across sectors. Use the same signed placeAccess envelope and correct decision. Supply the actual before revision for each formation. Bind the exact authorized file by original digest, unique edition file or title, sourceId, guide and the formation source subjectId. The target must still carry this active source.

@@ -102,7 +102,7 @@ export const ClimbingExplorerExportPageSchema=z.object({schemaVersion:z.literal(
 export const ClimbingExplorerResolutionSchema=z.object({revision:z.string(),items:z.array(z.object({
   id:RecordIdSchema,record:ClimbingExplorerItemSchema.nullable()}).strict()).max(40)}).strict();
 import type {RecordState} from './record-state.js';
-export type ClimbingExplorerEntry={mapPresentations?:RecordState['mapPresentations'];noticeCitations?:NoticeCitation[]|undefined;administrative?:RecordState['administrative'];documentaryPhotos?:ClimbingRecord['media']|undefined;routeHistory?:RecordState['routeHistory'];topoPanels?:unknown[];ownerTraces?:unknown[];record:ClimbingRecord;updatedAt:string;createdByHuman?:boolean;humanEdited?:boolean;sourceReferences?:ClimbingRecord['sources']};
+export type ClimbingExplorerEntry={regionalParking?:RecordState['regionalParking'];mapPresentations?:RecordState['mapPresentations'];noticeCitations?:NoticeCitation[]|undefined;administrative?:RecordState['administrative'];documentaryPhotos?:ClimbingRecord['media']|undefined;routeHistory?:RecordState['routeHistory'];topoPanels?:unknown[];ownerTraces?:unknown[];record:ClimbingRecord;updatedAt:string;createdByHuman?:boolean;humanEdited?:boolean;sourceReferences?:ClimbingRecord['sources']};
 export class ClimbingExplorerBoundError extends Error{}
 
 /** Saved application projections carried producer-local references. New owner
@@ -117,6 +117,7 @@ export function explorerRelated(item:{id:string;parentId:string|null;kind:string
   if(climb?.rockId===owner.id||climb?.routeId===owner.id)return true;
   if(!['PARKING','APPROACH'].includes(item.kind))return false;
   if(item.provenance.owner==='ROCKEXPLORER'){
+    if(item.kind==='PARKING'&&item.details.facilityTarget===owner.id)return true;
     const ids=item.kind==='PARKING'?item.details.places:item.details.sectors;
     return Array.isArray(ids)&&ids.includes(owner.id);
   }
@@ -171,7 +172,7 @@ type AccessRule=NonNullable<NonNullable<ClimbingRecord['information']>['accessRu
 export type AccessNotice={placeId:string;placeKind:string;placeName:string;text:string;unverified?:true;
   rule?:AccessRule;citation?:NoticeCitation;guide?:string};
 /** Details only a record's own page shows; list and map pages leave them out. */
-const PAGE_ONLY_DETAILS=['accessPlaces','accessNotices','childFacts','guideLayers','historicalRoutes'] as const;
+const PAGE_ONLY_DETAILS=['facilityReferences','accessPlaces','accessNotices','childFacts','guideLayers','historicalRoutes'] as const;
 const nodeOf=({id,kind,name}:ClimbingExplorerItem)=>({id,kind,name});
 function listDetails(details:Record<string,unknown>){
   const listed={...details};for(const key of PAGE_ONLY_DETAILS)delete listed[key];
@@ -195,6 +196,7 @@ export class ClimbingExplorerIndex{
   private mixes:ReadonlyMap<string,DisciplineMix>|undefined;
   private counts:ReadonlyMap<string,RecordViewV2['counts']>|undefined;
   private duplicates:ReadonlyMap<string,RecordViewV2['possibleDuplicates']>|undefined;
+  private readonly facilities=new Map<string,NonNullable<RecordState['regionalParking']>[]>();
   private readonly arrivals=new Set<string>();
   private accessByPlace:ReadonlyMap<string,ClimbingRecord[]>|undefined;
   constructor(entries:readonly ClimbingExplorerEntry[],private readonly aliases:ReadonlyMap<string,string>,readonly revision:string,private readonly originalPhotos?:ReadonlyMap<string,string>){
@@ -227,6 +229,23 @@ export class ClimbingExplorerIndex{
         const children=this.children.get(record.parentId)??[];children.push(record.id);this.children.set(record.parentId,children);}
       for(const host of [record.climb?.rockId,record.climb?.routeId])if(host&&host!==record.parentId){
         const children=this.children.get(host)??[];if(!children.includes(record.id))children.push(record.id);this.children.set(host,children);}
+    }
+    // An exact facility reference is not a sector link. In particular it
+    // must not enter walk resolution, route ranking or inherited directions.
+    for(const {record:r,regionalParking:f} of entries){
+      if(!f||r.kind!=='PARKING'||f.recordId!==r.id||f.revision>r.revision||r.parentId!==f.regionId)continue;
+      if(f.basis!==sha256Hex(canonicalValue([r.spatial,r.sectorIds])))continue;
+      const target=this.records.get(f.targetId);
+      if(!target||target.kind!==f.kind||!target.parentId)continue;
+      const area=target.kind==='AREA'?target:this.records.get(target.parentId);
+      if(area?.kind!=='AREA'||area.parentId!==f.regionId||![area.id,target.id].includes(f.witnessId))continue;
+      const witness=this.records.get(f.witnessId);
+      if(!witness?.sources.some(x=>x.sourceId===f.sourceId&&x.guide===f.guide))continue;
+      if([r,area,target,this.records.get(f.regionId)].some(x=>!x||x.obsolete||this.resolve(x.id)!==x.id||
+          x.stage==='ARCHIVED'||x.stage==='BUSTED'||x.review&&x.review!=='ACCEPTED'))continue;
+      for(const id of [r.id,target.id]){
+        const list=this.facilities.get(id)??[];list.push(f);this.facilities.set(id,list);
+      }
     }
     // Membership is explicit. Never infer it from a coincident endpoint.
     for(const {record:r} of entries)if(r.parentId&&this.records.get(r.parentId)?.kind==='AREA'&&
@@ -623,6 +642,15 @@ export class ClimbingExplorerIndex{
       const status=r.spatial.evidenceIds.find(k=>k.startsWith('access:'))?.slice(7)??'UNKNOWN';
       if(status!=='OPEN')accessNotices.push({placeId:r.id,placeKind:r.kind,placeName:r.name,text:'Access · '+status});
     }
+    const references=this.facilities.get(r.id);
+    if(references){
+      if(r.kind==='PARKING')details.facilityTarget=references[0]!.targetId;
+      details.facilityReferences=references.map(f=>{
+        const linked=this.records.get(r.kind==='PARKING'?f.targetId:f.recordId)!;
+        return {id:linked.id,kind:linked.kind,name:pathLabel(linked).name,guide:f.guide,
+          history:{text:f.history.text,guide:f.history.guide},visiting:{status:f.visiting.status,text:f.visiting.text}};
+      });
+    }
     if(accessPlaces.length)details.accessPlaces=accessPlaces;
     if(accessNotices.length)details.accessNotices=accessNotices;
     if(['REGION','AREA','SECTOR','CLIFF','BOULDER'].includes(r.kind)){const facts=this.childFacts(r);if(Object.keys(facts).length)details.childFacts=facts;}
@@ -685,9 +713,9 @@ export class ClimbingExplorerIndex{
       if(q.hideEmptyBoulders&&['BOULDER'].includes(item.kind)&&!item.hasProblems)return [];
       // Access lives beside its sector; it is still within the sector it serves.
       if(within&&!item.path.some(p=>p.id===within)){const r=this.records.get(id)!;
-        if(!(r.kind==='PARKING'&&r.sectorIds.includes(within))&&!(r.kind==='APPROACH'&&r.sectorId===within))return [];}
+        if(!(r.kind==='PARKING'&&(r.sectorIds.includes(within)||item.details.facilityTarget===within))&&!(r.kind==='APPROACH'&&r.sectorId===within))return [];}
       if(related){const r=this.records.get(id)!;
-        if(item.parentId!==related&&r.climb?.rockId!==related&&r.climb?.routeId!==related&&!this.records.get(related)?.route?.pitchIds.includes(r.id)&&!(r.kind==='PARKING'&&r.sectorIds.includes(related))&&!(r.kind==='APPROACH'&&r.sectorId===related))return [];}
+        if(item.parentId!==related&&r.climb?.rockId!==related&&r.climb?.routeId!==related&&!this.records.get(related)?.route?.pitchIds.includes(r.id)&&!(r.kind==='PARKING'&&(r.sectorIds.includes(related)||item.details.facilityTarget===related))&&!(r.kind==='APPROACH'&&r.sectorId===related))return [];}
       if(q.bounds&&!explorerIntersects(item,q.bounds.split(',').map(Number) as [number,number,number,number]))return [];
       return [item];
     });
@@ -741,6 +769,10 @@ export class ClimbingExplorerIndex{
       for(const item of page.items)for(const p of item.path)selected.add(p.id);
       if(offset+page.items.length>=page.total)break;
     }
+    // Bind facility downloads to the selected scope, not an ancestor
+    // pulled in just for breadcrumbs on a sibling download.
+    if(root)for(const ref of this.facilities.get(root.id)??[])
+      selected.add(root.kind==='PARKING'?ref.targetId:ref.recordId);
     // Routes carry their ordered pitches, shared pitch owners, and start/descent
     // paths as one offline unit. Only references in this authorized graph enter.
     // Retain linked history for saved guides without recommending it in active lists.

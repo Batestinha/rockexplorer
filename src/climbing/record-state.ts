@@ -93,6 +93,19 @@ export const AdministrativeDecisionSchema=z.object({
     members.some(m=>!m.region&&members.some(n=>m!==n&&n.country===m.country)))
     ctx.addIssue({code:'custom',message:'Expected distinct administrative branches consistent with status'});
 });
+// Owner-only evidence. Neither editor patches nor source contributions can
+// manufacture a facility association by adding a field to a climbing record.
+const facilityHash=z.string().regex(/^[a-f0-9]{64}$/u);
+const facilityText=z.string().min(1).max(4000);
+const regionalParkingSchema=z.object({
+  recordId:z.string().uuid(),revision:RevisionSchema,request:z.string().uuid(),
+  regionId:z.string().uuid(),targetId:z.string().uuid(),kind:z.enum(['AREA','SECTOR']),
+  witnessId:z.string().uuid(),identity:facilityHash,assessment:facilityHash,basis:facilityHash,
+  sourceId:z.string().uuid(),documentId:z.string().uuid(),guide:facilityText,original:facilityHash,
+  origin:z.object({revision:RevisionSchema,digest:facilityHash}).strict(),
+  history:z.object({text:facilityText,assessment:facilityHash,guide:facilityText.optional(),original:facilityHash.optional()}).strict(),
+  visiting:z.object({text:facilityText,assessment:facilityHash,status:z.literal('UNKNOWN')}).strict(),
+}).strict();
 // These are display annotations, never substitute media or provider corrections.
 const MapPresentationSchema=z.object({
   recordId:RecordIdSchema,revision:RevisionSchema,mapId:RecordIdSchema,
@@ -108,6 +121,7 @@ const MapPresentationSchema=z.object({
   }).strict()
 }).strict();
 export type RecordState={mapPresentations?:z.infer<typeof MapPresentationSchema>[]|undefined;
+ regionalParking?:z.infer<typeof regionalParkingSchema>|undefined;
  administrative?:z.infer<typeof AdministrativeDecisionSchema>|undefined;documentaryPhotos?:ClimbingRecord['media']|undefined;routeHistory?:z.infer<typeof RouteHistorySchema>|undefined;record:ClimbingRecord;createdByHuman:boolean;generatedByOwner?:boolean|undefined;derivedAccessId?:string|undefined;
  noticeCitations?:NoticeCitation[]|undefined;
  hierarchyBasis?:string|undefined;
@@ -131,6 +145,7 @@ export type RecordState={mapPresentations?:z.infer<typeof MapPresentationSchema>
  /** People's confirmations of unverified shown values (Rockdev CONFIRM), each bound to the value it confirmed. */
  confirmations?:Confirmation[]|undefined};
 export const RecordStateSchema:z.ZodType<RecordState,z.ZodTypeDef,unknown>=z.preprocess(publicRecordState,z.object({
+  regionalParking:regionalParkingSchema.optional(),
   noticeCitations:z.array(NoticeCitationSchema).max(64).optional(),
   administrative:AdministrativeDecisionSchema.optional(),
   mapPresentations:z.array(MapPresentationSchema).min(1).max(4096).optional(),
@@ -158,6 +173,9 @@ export const RecordStateSchema:z.ZodType<RecordState,z.ZodTypeDef,unknown>=z.pre
   producerMarks:z.array(ProducerMarkSchema).max(4096).optional(),
   confirmations:z.array(ConfirmationSchema).max(100).optional(),
 }).strict().superRefine((state,ctx)=>{
+  if(state.regionalParking&&(state.record.kind!=='PARKING'||state.regionalParking.recordId!==state.record.id||
+    state.regionalParking.revision>state.record.revision))
+    ctx.addIssue({code:'custom',message:'Wrong parking identity or revision'});
   if(state.noticeCitations&&(state.noticeCitations.some(c=>c.recordId!==state.record.id)||
     new Set(state.noticeCitations.map(c=>c.ruleId)).size!==state.noticeCitations.length))
     ctx.addIssue({code:'custom',message:'Wrong owner or duplicate access citation'});
