@@ -219,14 +219,17 @@ export function PlaceMaps({ctx,item}:{ctx:Context;item:Item}) {
         {group.members.map(m=>{
           const i=views.indexOf(m)
           const role=m===group.figure?figureName(m):t('Full page','Página inteira')
-          const pages=m.source?.joinedPages??[m.source?.page]
           return <Button key={m.id} size="small" aria-pressed={i===index} title={context(m,i)}
             data-view={i+1} data-reference={m.id} data-asset={m.assetId} data-role={m.source?.role}
-            onClick={()=>select(i)}>{role} · PDF {pages.join('–')}</Button>
+            onClick={()=>select(i)}>{role} · {mapPagination(m,t)}</Button>
         })}
       </div>}
       {views.length>1 ? <label className="rx-ink-select rx-map-select">{t('Map view','Vista do mapa')}
-        <select value={index} onChange={e=>select(Number(e.target.value))}>
+        <select value={index} onChange={e=>select(Number(e.target.value))}
+          onKeyDown={e=>{
+            // Cancel the open picker first. The next Escape dismisses the map.
+            if(e.key==='Escape'&&CSS.supports('selector(:open)')&&e.currentTarget.matches(':open'))e.stopPropagation()
+          }}>
           {views.map((view,i)=><option key={view.id} value={i}>{i+1} / {views.length} · {context(view,i)}</option>)}
         </select>
         <span className="rx-map-caption" aria-hidden="true">{index+1} / {views.length} · {context(image,index)}</span>
