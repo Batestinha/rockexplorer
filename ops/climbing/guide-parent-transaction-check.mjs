@@ -11,6 +11,7 @@ import * as core from '../dist/climbing/record-state.js'
 const access=process.argv[2]==='access'
 const doc=process.argv[2]==='documentary'
 const panel=process.argv[2]==='panel'
+const ancestry=process.argv[2]==='ancestry'
 const {graph,id,p,grant,created,seed,changes}=panel?await import('./guide-panel-check.mjs'):doc?await import('./guide-documentary-check.mjs'):access
   ? await import('./guide-access-check.mjs')
   : await import('./guide-parent-check.mjs')
@@ -32,6 +33,13 @@ try{
   await query('UPDATE climbing.contract_activation SET active=true WHERE version=2')
   // A holder references the sibling whose parent is that holder. Commit the fixture as one graph.
   if(panel)await query('BEGIN')
+  if(ancestry){
+    const child=[...graph.values()].find(s=>s.record.kind==='PROBLEM')
+    graph.set(child.record.id,core.newSourceRecord(child.record.id,child.contributions[0]))
+    const area=graph.get(p.plan.context.area.id),target=randomUUID()
+    graph.set(target,core.newSourceRecord(target,{...area.contributions[0],key:'guide_index:'+target,
+      fields:{...area.contributions[0].fields,name:'Other area'}}))
+  }
   for(const [key,state] of graph){
     await query('INSERT INTO climbing.records(id,revision,state) VALUES($1,$2,$3)',[key,state.record.revision,state])
     if(doc&&key===id){await seed(query,actor);continue}
@@ -101,4 +109,18 @@ try{
   assert.equal((await query('SELECT 1 FROM climbing.changes WHERE record_id=$1',[id])).length,doc?3:access||panel?2:1)
   assert.equal((await query('SELECT 1 FROM climbing.aliases')).length,0)
   console.log('PASS locked',p.plan.subject,'rehearsal, late rollback, isolated signed commit, untouched dependencies, no aliases and receipt')
+  if(ancestry){
+    const {checkAncestry}=await import('./guide-parent-ancestry-check.mjs')
+    await checkAncestry(query,p,async packet=>{
+      const before=await snapshot()
+      writeFileSync('/review/revision.json',core.canonicalValue(packet))
+      Object.assign(exact,{request:packet.request,scope:packet.scope,manifest:hash(packet),id:randomUUID()})
+      const preview=await run('rehearse-machine')
+      assert.deepEqual(await snapshot(),before)
+      await assert.rejects(run('publish-machine','0'.repeat(64)))
+      assert.deepEqual(await snapshot(),before)
+      await run('publish-machine',preview.after)
+      assert.deepEqual((await run('lookup')).actions,packet.plan.actions)
+    })
+  }
 }finally{server?.close();await db.end()}

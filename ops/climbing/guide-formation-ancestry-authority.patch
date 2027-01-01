@@ -1,0 +1,45 @@
+--- a/authorize.py
++++ b/authorize.py
+@@ -225,8 +225,10 @@
+-    if packet['plan']['subject']=='physicalParent' and len(matches)>1:
+-        # A shared title cannot bind a chapter. Require positive authorization
+-        # and a pinned original signed listing for every current witness.
+-        check(doc.get('authorized') is True,'Unapproved formation file')
+-        from ops.formation_index import verify
+-        verify(packet,query,read(root/'formation-packets.json'))
+-        return
++    if packet['plan']['subject'] in ('physicalParent','hierarchy'):
++        from ops.formation_index import corrected, verify
++        copied=corrected(packet,chart)
++        shared=packet['plan']['subject']=='physicalParent' and len(matches)>1
++        if shared or copied:
++            check(doc.get('authorized') is True,'Unapproved formation file')
++            # Shared titles require all witnesses. Otherwise prove each copied
++            # ancestry without changing the existing unique-title path.
++            return verify(packet,query,read(root/'formation-packets.json'),None if shared else copied)
+     if enabled==[chapter]:return
+@@ -321,2 +323,2 @@
+-def preflight(packet,chart):
++def preflight(packet,chart,history=None):
+     if packet['plan']['subject']=='fixtureRetirement':
+@@ -382,4 +384,10 @@
+         check(chapter not in read(root/'library.json')['web'],'Use an authenticated PDF')
+-    if packet['plan']['subject'] in ('physicalParent','documentaryPhoto') or physicalAccess:
+-        exact_access_document(packet,read(root/'library.json'),(root/'authorized').read_text().splitlines(),physicalAccess,chart)
++    inherited=False
++    if packet['plan']['subject']=='hierarchy':
++        from ops.formation_index import corrected
++        inherited=bool(corrected(packet,chart))
++    if inherited or packet['plan']['subject'] in ('physicalParent','documentaryPhoto') or physicalAccess:
++        audit=exact_access_document(packet,read(root/'library.json'),(root/'authorized').read_text().splitlines(),physicalAccess,chart)
++        if history is not None and audit and packet['plan']['subject'] in ('physicalParent','hierarchy'):
++            history['formation']=audit
+     if any(e.get('field')=='ropedFacts' and 'legacy' in e['value'] for e in packet['edits']):
+--- a/project.py
++++ b/project.py
+@@ -411,4 +411,4 @@
+     chart={v['state']['record']['id']:v for v in snapshot(packet,planned=planned)}
+-    position_proofs=preflight(packet,chart)
++    position_proofs=preflight(packet,chart,history)
+     if packet['plan']['subject']=='placeTree' and position_proofs:
+         history['retiredPositions']=position_proofs
