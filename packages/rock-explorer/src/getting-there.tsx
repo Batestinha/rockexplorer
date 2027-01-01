@@ -192,14 +192,17 @@ export function useAccessScope(ctx:Context,item:Item){
   const sector=item.kind==='SECTOR'?item:sid&&publicPlace(sectorRead.data,sid,'SECTOR')?sectorRead.data:undefined
   const aid=chain.filter(p=>p.kind==='AREA').at(-1)?.id??sector?.parentId??undefined
   const areaRead=useRead<Item>(ctx,url(aid))
-  const area=aid && publicPlace(areaRead.data,aid,'AREA') && (sector ? sector.parentId===aid : !sid && item.parentId===aid)
+  // A direct parent can supply its own notices even when a linked sector
+  // is outside the saved scope. Indirect ancestry still needs the sector.
+  const area=aid && publicPlace(areaRead.data,aid,'AREA') && (item.parentId===aid || sector?.parentId===aid)
     ? areaRead.data : undefined
   const places=[item]
   if(rock)places.push(rock)
   if(sector&&sector!==item)places.push(sector)
   if(area)places.push(area)
   const loading=rockRead.loading||sectorRead.loading||areaRead.loading
-  const complete=!loading && (!ref||!!rock) && (!sid||!!sector) && (!aid||!!area)
+  const sectorMatchesArea=!sector||!aid||sector.parentId===aid
+  const complete=!loading && (!ref||!!rock) && (!sid||!!sector) && (!aid||!!area) && sectorMatchesArea
   const failed=[rockRead,sectorRead,areaRead].filter(read=>read.failed)
   const decision=accessDecision(places,complete)
   const journey=item.details.journey
