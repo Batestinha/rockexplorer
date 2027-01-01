@@ -3943,8 +3943,13 @@ function rockWithdrawal(state,p,value,context){
     retiredPosition(context.graph,p,state,withdraw.retired,context.histories,context.reads)
     return {withdraw}
   }
-  assert(!r.verification?.unverified?.some(x=>['spatial','sources','parentId'].includes(x.field)),
-    'Unresolved rock placement or source')
+  // A correction masks the resolver's conflict on that field. Check the
+  // current record before either projection can replace the observation.
+  for(const field of ['spatial','sources','parentId']){
+    assert(!r.sourceResolution?.unresolved.includes(field)&&
+      !r.verification?.unverified?.some(x=>x.field===field),
+      'Unresolved rock '+field+' on '+r.id+' at revision '+r.revision)
+  }
   if(withdraw.sectorPage){
     assert(p.plan.subject==='cartography'&&context?.histories,'Sector PAGE withdrawal requires a separate cartography correction')
     retainedRock(state,p,withdraw,context.graph,context.histories)
@@ -4295,7 +4300,9 @@ export function projectTree(graph,p,core,histories=new Map()){
   // A move or rename also changes browse paths for records whose own
   // fields stay the same. Bind their preimages without emitting no-op edits.
   const roots=new Set(actions.flatMap(({recordId},i)=>{
-    const {mode,kind}=p.edits[i].value
+    const {mode,kind,geometry}=p.edits[i].value
+    // Withdrawal changes map discovery even when membership stays put.
+    if(geometry?.withdraw)return [recordId]
     return placeKinds.includes(kind)&&['move','merge','rename','alias','archive'].includes(mode)?[recordId]:[]
   }))
   const {reads,accessScopes}=treeDependencies(roots,active,links,graph,changes,refs,sectorId,newSector,first)
@@ -4326,17 +4333,25 @@ function treeDependencies(roots,active,links,graph,changes,refs,sectorId,newSect
   const watch=id=>{
     if(changes.has(id))return
     const state=graph.get(id)
-    assert(state&&!state.reviewHold,'Missing or held hierarchy dependency '+id)
+    assert(state&&!state.reviewHold,'Missing or held hierarchy dependency'+
+      (state?.record.visibility==='PUBLIC'?' '+id:''))
     reads.add(id)
   }
   // The scoped preview includes the descendants of each direct decision
   // and all containers and walks. Do not bind unrelated sibling branches.
   const children=new Map()
+  const affected=new Set(roots),sectors=new Set()
   for(const r of active){
     if(!children.has(r.parentId))children.set(r.parentId,[])
     children.get(r.parentId).push(r.id)
+    // Sector-owned climbs can still name a rock. Also seal the exact walk
+    // and legs for arrivals and partial approaches toward a withdrawn rock.
+    if(roots.has(r.climb?.rockId))affected.add(r.id)
+    if(r.kind==='APPROACH'&&(r.rockIds?.some(id=>roots.has(id))||
+        r.spatial.evidenceIds.some(k=>k.startsWith('toward:')&&roots.has(k.split(':')[1])))){
+      for(const id of [r.id,r.parkingId,...r.segmentIds])if(id)watch(id)
+    }
   }
-  const affected=new Set(roots),sectors=new Set()
   for(const id of affected){
     watch(id)
     const r=graph.get(id).record
