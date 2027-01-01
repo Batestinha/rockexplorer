@@ -9,6 +9,7 @@ import { useDisplayPositions } from './DisplayPositions'
 import { referenceTrace } from '@topomare/rockexplorer/map/walk-display'
 import { isObsolete } from '@topomare/rockexplorer/map/obsolete-presentation'
 import { traceCaption } from './walk-key'
+import { clearGapRings } from './gap-frame'
 import { WaitingPlaces } from './WaitingPlaces'
 import { browsePath } from './visibility'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -57,6 +58,16 @@ function fit(map: LibreMap, items: Item[]) {
   if (area) map.fitBounds(area, { padding: Math.min(46, map.getContainer().clientHeight / 4), maxZoom: 16, duration: 0 })
 }
 const empty: Item[] = []
+
+function fitSelection(map: LibreMap, item: Item) {
+  const gaps = item.kind === 'APPROACH' && referenceTrace(item.details.journey)
+  if (!gaps || !(gaps.start || gaps.end)) return fit(map, [item])
+  // The key and detail drawer can change the canvas in the selection commit.
+  map.resize()
+  fit(map, [item])
+  const bounds = extent([item])
+  if (bounds) clearGapRings(map, bounds)
+}
 
 export default function ExplorerMap({ ctx, browseArea, onVisibility, query, selected, active, choose, highlight, locateRevision, focus, onMap, pointConsumer, exploring = null }: MapProps) {
   const { t, navigate } = ctx
@@ -191,7 +202,7 @@ export default function ExplorerMap({ ctx, browseArea, onVisibility, query, sele
   useSelectedPath(active ? map : undefined, selected)
   const walk = selected?.kind === 'APPROACH' || (selected?.kind === 'PATH_SEGMENT' && selected.geometry?.type === 'LineString')
     ? selected : undefined
-  useEffect(() => { if (map && active && walk) fit(map, [walk]) }, [map, active, walk?.id, focus])
+  useEffect(() => { if (map && active && walk) fitSelection(map, walk) }, [map, active, walk?.id, focus])
   useEffect(() => {
     if (!map || !active) return
     if (!relief) {
@@ -312,7 +323,7 @@ export default function ExplorerMap({ ctx, browseArea, onVisibility, query, sele
         augmentStyle={augmentStyle} relief={relief} contextActions={contextActions} pointConsumer={consume}
         toolbarExtension={<>
           <Button icon={<Focus size={18}/>} aria-label={t('Fit results','Enquadrar resultados')}
-            disabled={!map || !extent(selected ? [selected] : frameItems)} onClick={() => map && fit(map, selected ? [selected] : frameItems)} />
+            disabled={!map || !extent(selected ? [selected] : frameItems)} onClick={() => map && (selected ? fitSelection(map, selected) : fit(map, frameItems))} />
           {relief && <Button icon={<Compass size={18}/>} aria-label={t('Reset orientation','Repor orientação')}
             onClick={() => map?.jumpTo({ pitch: 45, bearing: 0 })} />}
         </>}
