@@ -1,0 +1,42 @@
+--- a/authorize.py
++++ b/authorize.py
+@@ -455,3 +455,18 @@
+                                      for m in c['media'])),'changed child')
++    if packet['plan']['subject']=='placeTree':
++        pairs={a['recordId']:w['retired'] for a,e in zip(packet['plan']['actions'],packet['edits'],strict=True)
++               if (w:=e['value'].get('geometry',{}).get('withdraw')) and 'retired' in w}
++        if pairs:
++            from ops.formation_index import retired_positions
++            policy=read(root/'library.json')
++            docs=[d for d in policy['documents'] if d['id']==chapter]
++            check(len(read(Path('plans.json'))['packets'])==1 and not read(Path('assets.json'))
++                  and (root/'authorized').read_text().splitlines()==[chapter]
++                  and chapter not in policy['web'] and chapter not in policy.get('held',[])
++                  and len(docs)==1 and docs[0].get('authorized') is True
++                  and packet['guide'] in [(docs[0].get('edition') or {}).get(k) for k in ('file','title')],
++                  'Use one authorized, unheld index PDF without assets')
++            sql=Path('ops/guide-revision.mjs').read_text().split('export const retiredPositionSQL=`',1)[1].split('`',1)[0]
++            return retired_positions(packet,pairs,query,read(root/'formation-packets.json'),sql)
+-
++
+ def query(sql):
+@@ -781,2 +796,10 @@
+             done[-1]['alias']=e['value']['alias']
++        if packet['plan']['subject']=='placeTree' and (w:=e['value'].get('geometry',{}).get('withdraw')) and 'retired' in w:
++            spatial=after[rid]['spatial']
++            check(before[rid]['spatial']==w['previous'] and after[rid]==dict(before[rid],
++                  revision=a['revision']+1,spatial=spatial) and spatial==dict(point=None,footprint=None,
++                  horizontalUncertaintyMetres=None,precision='UNKNOWN',evidenceIds=['rockingest:cartography:v1',
++                  'basis:unknown',e['assessment'],packet['original']]),'Retired position readback drift')
++            done[-1]['retiredPosition']=dict(binding=w['retired'],previous=digest(w['previous']),
++                stored=digest(spatial),record=digest(after[rid]),seal=packet['plan']['context']['seal'])
+         if packet['plan']['subject']=='fixtureRetirement':
+--- a/project.py
++++ b/project.py
+@@ -411,3 +411,5 @@
+     chart={v['state']['record']['id']:v for v in snapshot(packet,planned=planned)}
+-    preflight(packet,chart)
++    position_proofs=preflight(packet,chart)
++    if packet['plan']['subject']=='placeTree' and position_proofs:
++        history['retiredPositions']=position_proofs
+     if packet['plan']['subject']=='fixtureRetirement':

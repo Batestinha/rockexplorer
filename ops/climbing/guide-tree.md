@@ -136,3 +136,5 @@ Copy the seal into context, recompute review and preview again. Publish only the
 For an existing BOULDER or CLIFF in the anchor sector, a locate or move decision may use the explicit withdrawal geometry in guide-cartography.md. Put withdraw inside geometry. Use the same signed preview, dependency seal and exact revision checks as for any other tree change. Keep geometry absent when only changing ancestry.
 
 One transaction can include multiple affected formations originating in the anchor sector. A second grant covers a move destination. It does not delegate changes to formations already in that other sector. When origins differ, use a separate signed request for each origin, refresh the tree and revisions between requests, and verify shared ancestors and affected approaches again. A parent viewport never establishes a ground position.
+
+When the provider has retired the formation source, see **Withdraw a retained position after a provider retires its source** in guide-cartography.md. This variant binds an unchanged child listing, original, shared photo and provider receipt. Use only locate actions in the same branch and seal the entire projection.

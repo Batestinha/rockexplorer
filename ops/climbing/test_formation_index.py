@@ -280,3 +280,48 @@ class FormationIndex(unittest.TestCase):
         for steps in ([], self.steps[::-1], self.steps[:1] + self.steps[2:] * 2):
             with patch.dict(self.row, changes=steps), self.assertRaises(ValueError):
                 self.check_amendment()
+
+    def test_retired_position_needs_original_inventory_even_without_page(self):
+        holder = str(uuid4())
+        child = dict(id=self.child, revision=4, subjectId=self.source_ref['subjectId'], evidence=self.evidence)
+        binding = dict(child=child, revision=8, receipt=index.sha(b'retirement'))
+        proof = dict(holder=holder, child=self.child, child_head=4, retired=8, receipt=binding['receipt'],
+                     continuous=True, child_verified=True, creation=self.row['mutation'],
+                     decision=self.row['decision'], claim=self.claim)
+        self.pin.update(format='book-inventory-v1', bookPages={})
+        self.folder.rename(self.folder.parent/'proof')
+        draft_path = self.folder.parent/'proof/draft.json'
+        draft = json.loads(draft_path.read_bytes())
+        del draft['reader'], draft['climbs'][0]['page']
+        draft_path.write_bytes(index.canonical(draft))
+        self.pin['manifest'] = index.sha(draft_path.read_bytes())
+
+        def resolve(rows=None, **changes):
+            def query(sql):
+                self.assertIn("ARRAY['" + holder + "']", sql)
+                self.assertIn("ARRAY['" + self.child + "']", sql)
+                return [proof] if rows is None else rows
+            return index.retired_positions(dict(self.packet, **changes), {holder: binding}, query,
+                                           self.pins, 'SELECT $1,$2')
+
+        self.assertEqual(resolve(), [proof])
+        with self.assertRaises(ValueError):
+            self.verify()  # No page attestation for the independent formation-creation path.
+        for change in (dict(original='0'*64), dict(sourceId=str(uuid4())), dict(guide='Different'),
+                       dict(plan=dict(sectorId=str(uuid4())))):
+            with self.assertRaises(ValueError):
+                resolve(**change)
+        for changes in (dict(continuous=False), dict(child_verified=False), dict(decision=str(uuid4())),
+                        dict(receipt='0'*64), dict(child_head=3), dict(retired=7),
+                        dict(creation=str(uuid4())), dict(claim=dict(self.claim, withdrawn=True))):
+            with self.assertRaises(ValueError):
+                resolve([dict(proof, **changes)])
+        for rows in ([], [proof, proof]):
+            with self.assertRaises(ValueError):
+                resolve(rows)
+        for changes in (dict(subjectId=str(uuid4())), dict(evidence='1'*64)):
+            with patch.dict(child, changes), self.assertRaises(ValueError):
+                resolve()
+        draft_path.write_bytes(b'{}')
+        with self.assertRaisesRegex(ValueError, 'Changed retained'):
+            resolve()
