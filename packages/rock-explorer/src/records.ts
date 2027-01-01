@@ -73,7 +73,14 @@ export type OriginalFrame = {raster:string;title:string}
 export type GuidePlacement=PointOnPhoto & {point?:number;via?:PointOnPhoto[]}
 export type GuideLine={climbId:string; label:string; originalSha256?:string; points:PointOnPhoto[];members?:string[];gaps?:number[];placement?:GuidePlacement}
 type PointOnPhoto={x:number;y:number}
+export interface MapPresentation {
+  recordId:string; revision:number; mapId:string; finding:string
+  references:Array<{id:string;assetId:string;revision:number;hash:string;source:NonNullable<Media['source']>}>
+  display:{preferredFigure:string|null;folios:Array<{pageId:string;printedPage:number}>
+    rendition:{assetId:string;hash:string;pageId:string;crop:number[]}|null}
+}
 type Facts = {
+  mapPresentations?: MapPresentation[]
   arrivalEvidence?: boolean
   administrativeScopes?: import('@topomare/rockexplorer/climbing/explorer-administration').AdministrativeScope[]
   administrative?: { version:1; status:'ASSIGNED'|'MIXED'|'UNKNOWN'; recordId:string; revision:number;
@@ -190,7 +197,7 @@ export interface Item extends Entry {
     record?: { id?: string; kind?: string; revision?: number; stage?: string; line?: Shape | null
       information?: Facts['information']; sources?:Array<{sourceId:string;subjectId?:string;guide?:string;title?:string}>; visibility?:string; review?:string; printedLabel?: string; spatial?: { precision?: string; point?: Shape; footprint?: Shape } }
     children: Entry[]
-    media?: Array<{ id: string; sha256?: string; problemIds?: string[]; documentaryPhoto?: unknown
+    media?: Array<{ id: string; revision?: number; sha256?: string; problemIds?: string[]; documentaryPhoto?: unknown
       assetId?: string; kind?: string; status?: string; source?: Media['source']
       versionId?: string | null }>
     access: Entry[]

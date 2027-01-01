@@ -970,7 +970,15 @@ test('the owner persists, reconciles and reads back the precise decision and wal
           await db.query("INSERT INTO climbing.changes(record_id,revision,state,operation,actor,mutation_id,decision_id) VALUES($1,1,$2,'CREATE','service:rockingest',$3,$4)",[key,seed,uid(),uid()])
         }
         if(repair.prior)await seedSignedSpread(db,repair)
-        packets.push(repair.packet())
+        if(repair===witnessed){
+          const {target,anchor,namespace,before}=repair
+          const show=displayValue(anchor,1,1,before.record.media)
+          const edit=make('sourceMapSpread',[[target,show]],target,namespace)
+          const undo={...show,sectorRevision:2,mapPresentation:{...show.mapPresentation,display:null,previous:edit.edits[0].finding}}
+          packets.push(edit,make('sourceMapSpread',[[target,undo,2]],target,namespace))
+          repair.value.sectorRevision=3
+          packets.push(make('sourceMapSpread',[[target,repair.value,3]],target,namespace))
+        }else packets.push(repair.packet())
         }
         const {fixtureTest}=await import('./guide-fixture-test.mjs')
         packets.push(await fixtureTest(db,store,url,region,area))
@@ -2105,3 +2113,84 @@ async function chapterPackets(db,parent){
   for(const v of map.views)Object.assign(v.source,{sourceId:atlas,sourceDocumentId:document})
   return [make('walkingNetwork',[[uid(),park,0]],place,index),make('sourceMapSpread',[[place,map]],child,atlas)]
 }
+
+function displayValue(areaId,areaRevision,sectorRevision,media){
+  const references=media.map(m=>({id:m.id??m.assetId,assetId:m.assetId,revision:m.revision??1,
+    hash:m.hash??m.sha256,source:structuredClone(m.source)}))
+  const pageId=references.find(m=>m.source.role==='PAGE').id
+  const preferredFigure=references.find(m=>m.source.role==='FIGURE')?.id??null
+  const rendition=preferredFigure?{pageId,assetId:uid(),hash:sha(uid()),crop:[0,.52,1,.48]}:null
+  return {areaId,areaRevision,sectorRevision,mapId:references[0].source.mapId,views:[],
+    mapPresentation:{references,previous:null,display:{preferredFigure,rendition,folios:[{pageId,printedPage:83}]}}}
+}
+
+test('map presentation binds the signed figure and provider page separately without rewriting either',()=>{
+  function fixture(){
+    const {before,target,anchor,g,namespace,documents}=pageExample()
+    const page=before.record.media[0]
+    const id=uid()
+    const figure={...structuredClone(page),id,assetId:id,revision:1,sha256:sha(uid()),attribution:'Figure credit',
+      source:{...page.source,role:'FIGURE',printedPage:83,crop:[0,.51,1,.49]}}
+    before.record.media=[figure,page]
+    before.corrections.media=structuredClone(before.record.media)
+    before.record.revision=2
+    const events=[{head:2,revision:2,fields:['media'],automated:true,retained:[page.id],
+      introduced:{ids:[id],original:sha('guide')}}]
+    const value=displayValue(anchor,1,2,before.record.media)
+    const apply=()=>revise(g,make('sourceMapSpread',[[target,value,value.sectorRevision]],target,namespace),
+      core,new Map([[namespace,documents],['mapRepair',events]])).get(target)
+    return {g,target,before,value,events,apply,documents,display:value.mapPresentation.display}
+  }
+  const {before,apply,value,g,target,events}=fixture()
+  const next=apply()
+  assert.deepEqual(next.record,{...before.record,revision:3})
+  assert.deepEqual(next.providerMedia,before.providerMedia)
+  assert.deepEqual(next.corrections,before.corrections)
+  g.set(target,next)
+  const read=()=>viewer(g).item(target).details.mapPresentations
+  const [shown]=read()
+  assert.deepEqual(shown.display,value.mapPresentation.display)
+  assert.equal(shown.original,undefined)
+  assert.equal(shown.assessment,undefined)
+  const saved=viewer(g).exportPage({within:target}).items.find(i=>i.id===target)
+  assert.deepEqual(saved.details.mapPresentations,[shown])
+  const stale=structuredClone(next)
+  stale.record.media[0].source.crop[1]=.42
+  g.set(target,stale)
+  assert.equal(read(),undefined)
+  g.set(target,next)
+  events[0].head=3
+  events.push({revision:3,head:3,fields:[]})
+  value.sectorRevision=3
+  value.mapPresentation.display=null
+  assert.throws(apply,/previous finding/)
+  value.mapPresentation.previous=shown.finding
+  const last=apply()
+  assert(!last.mapPresentations)
+  assert.deepEqual(last.record,{...before.record,revision:4})
+  for(const change of [
+    x=>x.before.pendingCorrections={},x=>x.before.reviewHold={requestId:uid()},x=>x.before.createdByHuman=true,
+    x=>x.before.corrections.presentation={},x=>x.events[0].automated=false,x=>x.events[0].introduced.original=sha('wrong'),
+    x=>x.before.providerMedia[0].media[0].sha256=sha('changed'),x=>x.documents[0].active=false,
+    x=>x.value.mapPresentation.references.pop(),x=>x.value.mapPresentation.references[0].hash=sha('changed'),
+    x=>x.value.mapPresentation.references[1].source.sourceDocumentId=uid(),x=>x.value.sectorRevision++,
+    x=>x.display.preferredFigure=uid(),x=>x.display.rendition.pageId=uid(),x=>x.display.rendition.crop[1]=.9,
+    x=>x.display.rendition.hash=x.before.record.media[0].sha256,x=>x.display.folios[0].printedPage++,
+    x=>x.display.folios[0].pageId=x.display.preferredFigure,x=>x.display.folios.push(x.display.folios[0]),
+    x=>x.value.adjoin=[],x=>x.value.views=[{}],x=>x.display.extra=1,x=>x.value.mapPresentation.display=null]){
+    const x=fixture()
+    change(x)
+    const saved=structuredClone(x.before)
+    assert.throws(x.apply,undefined,String(change))
+    assert.deepEqual(x.before,saved)
+  }
+})
+
+test('missing PAGE folio can stand alone on a legacy provider group',()=>{
+  const {g,target,anchor,namespace,before,documents}=pageExample()
+  const value=displayValue(anchor,1,1,before.record.media)
+  const next=revise(g,make('sourceMapSpread',[[target,value]],target,namespace),core,
+    new Map([[namespace,documents],['mapRepair',[{head:1,revision:1,fields:[]}]]])).get(target)
+  assert.deepEqual(next.record,{...before.record,revision:2})
+  assert.deepEqual(next.mapPresentations[0].display,value.mapPresentation.display)
+})

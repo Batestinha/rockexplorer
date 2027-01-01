@@ -512,7 +512,7 @@ export class ClimbingStore{
       // actual editor history, including explicit markers from the immutable
       // pre-cutover exports. A scalar lookup uses the export's unique identity
       // instead of scanning unrelated retained fact payloads for each snapshot.
-      const rows=(await client.query(`SELECT state->'record' record,state->'administrative' administrative,state->'noticeCitations' notice_citations,state->'routeHistory' route_history,state->'documentaryPhotos' documentary_photos, ${reviewStateSql(includeArchived)} review_state,updated_at,
+      const rows=(await client.query(`SELECT state->'record' record,state->'mapPresentations' map_presentations,state->'administrative' administrative,state->'noticeCitations' notice_citations,state->'routeHistory' route_history,state->'documentaryPhotos' documentary_photos, ${reviewStateSql(includeArchived)} review_state,updated_at,
         coalesce((state->>'createdByHuman')::boolean,false) created_by_human,
         jsonb_path_query_array(state,'$.contributions[*].fields.sources[*]')||jsonb_path_query_array(state,'$.priorEditions[*].fields.sources[*]') source_references,
         (EXISTS(SELECT 1 FROM climbing.changes c JOIN climbing.changes previous
@@ -638,7 +638,7 @@ export class ClimbingStore{
             ownerTraces.set(id,[...ownerTraces.get(id)??[],{...trace,backgroundId:receipt.assetId}]);
         }
       }
-      return new ClimbingExplorerIndex(projected.map((record,i)=>({record,noticeCitations:rows[i]!.notice_citations??undefined,administrative:rows[i]!.administrative??undefined,documentaryPhotos:rows[i]!.documentary_photos??undefined,routeHistory:rows[i]!.route_history??undefined,topoPanels:panels.get(record.id)??[],ownerTraces:ownerTraces.get(record.id)??[],updatedAt:new Date(rows[i]!.updated_at).toISOString(),
+      return new ClimbingExplorerIndex(projected.map((record,i)=>({record,mapPresentations:rows[i]!.map_presentations??undefined,noticeCitations:rows[i]!.notice_citations??undefined,administrative:rows[i]!.administrative??undefined,documentaryPhotos:rows[i]!.documentary_photos??undefined,routeHistory:rows[i]!.route_history??undefined,topoPanels:panels.get(record.id)??[],ownerTraces:ownerTraces.get(record.id)??[],updatedAt:new Date(rows[i]!.updated_at).toISOString(),
         createdByHuman:rows[i]!.created_by_human,humanEdited:rows[i]!.human_edited,
         // Withdrawal stops a claim from supplying facts; it does not erase a
         // retained record's guidebook origin or the editor's contribution.
@@ -1303,6 +1303,10 @@ export class ClimbingStore{
     const outlinesDirty=outlinesMayChange(current,changed);
     for(const [id,state] of detachBrokenExtensions(new Map([...current,...changed]),current))changed.set(id,state);
     for(const [id,state] of changed){
+      const priorPresentation=current.get(id)?.mapPresentations;
+      if((priorPresentation||state.mapPresentations)&&canonicalValue(priorPresentation)!==canonicalValue(state.mapPresentations)&&
+        (actor.id!=='service:rockingest'||operation!=='EDIT'||!geometry||!RecordStateSchema.safeParse(state).success))
+        throw new CoreConflict('DELIVERY_CONFLICT','Preserve signed map presentation');
       const prior=current.get(id)?.documentaryPhotos??[],roles=state.documentaryPhotos??[];
       if(!prior.length&&!roles.length)continue;
       if(prior.length>roles.length||prior.some((m,i)=>canonicalValue(roles[i])!==canonicalValue(m))||

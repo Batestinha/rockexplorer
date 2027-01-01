@@ -93,7 +93,22 @@ export const AdministrativeDecisionSchema=z.object({
     members.some(m=>!m.region&&members.some(n=>m!==n&&n.country===m.country)))
     ctx.addIssue({code:'custom',message:'Expected distinct administrative branches consistent with status'});
 });
-export type RecordState={administrative?:z.infer<typeof AdministrativeDecisionSchema>|undefined;documentaryPhotos?:ClimbingRecord['media']|undefined;routeHistory?:z.infer<typeof RouteHistorySchema>|undefined;record:ClimbingRecord;createdByHuman:boolean;generatedByOwner?:boolean|undefined;derivedAccessId?:string|undefined;
+// These are display annotations, never substitute media or provider corrections.
+const MapPresentationSchema=z.object({
+  recordId:RecordIdSchema,revision:RevisionSchema,mapId:RecordIdSchema,
+  original:digest,assessment:digest,finding:digest,
+  references:z.array(z.object({id:RecordIdSchema,assetId:RecordIdSchema,revision:RevisionSchema,hash:digest,
+    source:MediaReferenceSchema.shape.source.unwrap().refine(s=>s.role!=='WEB')}).strict()).min(1).max(64),
+  display:z.object({
+    preferredFigure:RecordIdSchema.nullable(),
+    folios:z.array(z.object({pageId:RecordIdSchema,printedPage:z.number().int().safe().positive()}).strict()).max(64),
+    rendition:z.object({assetId:z.string().uuid(),hash:digest,pageId:RecordIdSchema,
+      crop:z.tuple([z.number(),z.number(),z.number(),z.number()]).refine(([x,y,w,h])=>
+        x>=0&&y>=0&&w>0&&h>0&&x+w<=1+1e-9&&y+h<=1+1e-9)}).strict().nullable()
+  }).strict()
+}).strict();
+export type RecordState={mapPresentations?:z.infer<typeof MapPresentationSchema>[]|undefined;
+ administrative?:z.infer<typeof AdministrativeDecisionSchema>|undefined;documentaryPhotos?:ClimbingRecord['media']|undefined;routeHistory?:z.infer<typeof RouteHistorySchema>|undefined;record:ClimbingRecord;createdByHuman:boolean;generatedByOwner?:boolean|undefined;derivedAccessId?:string|undefined;
  noticeCitations?:NoticeCitation[]|undefined;
  hierarchyBasis?:string|undefined;
  ratingAuthority?:RatingAuthority|undefined;startingGrade?:StatedGrade|null|undefined;
@@ -118,6 +133,7 @@ export type RecordState={administrative?:z.infer<typeof AdministrativeDecisionSc
 export const RecordStateSchema:z.ZodType<RecordState,z.ZodTypeDef,unknown>=z.preprocess(publicRecordState,z.object({
   noticeCitations:z.array(NoticeCitationSchema).max(64).optional(),
   administrative:AdministrativeDecisionSchema.optional(),
+  mapPresentations:z.array(MapPresentationSchema).min(1).max(4096).optional(),
   documentaryPhotos:z.array(MediaReferenceSchema).min(1).max(4096).optional(),
   routeHistory:RouteHistorySchema.optional(),
   record:ClimbingRecordSchema,createdByHuman:z.boolean(),
@@ -145,6 +161,12 @@ export const RecordStateSchema:z.ZodType<RecordState,z.ZodTypeDef,unknown>=z.pre
   if(state.noticeCitations&&(state.noticeCitations.some(c=>c.recordId!==state.record.id)||
     new Set(state.noticeCitations.map(c=>c.ruleId)).size!==state.noticeCitations.length))
     ctx.addIssue({code:'custom',message:'Wrong owner or duplicate access citation'});
+  const maps=state.mapPresentations;
+  if(maps&&(!['REGION','AREA','SECTOR'].includes(state.record.kind)||
+     maps.filter(m=>m.display.preferredFigure).length>1||new Set(maps.map(m=>m.mapId)).size!==maps.length||
+     maps.some(m=>m.recordId!==state.record.id||m.revision>state.record.revision||
+       m.references.some(ref=>ref.source.mapId!==m.mapId))))
+    ctx.addIssue({code:'custom',message:'Wrong owner, duplicate group or competing preferred map'});
   if(state.administrative&&(!['REGION','AREA','SECTOR'].includes(state.record.kind)||
     state.record.id!==state.administrative.recordId||state.administrative.revision>state.record.revision))
     ctx.addIssue({code:'custom',message:'Wrong administrative subject or revision'});
