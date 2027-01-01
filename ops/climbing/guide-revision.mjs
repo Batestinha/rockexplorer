@@ -2180,37 +2180,72 @@ WHERE e.total=e.head AND e.revision>1 AND e.actor='service:rockexplorer:guide-ph
     AND m.request->'before' ? e.record_id)
   OR (m.request->>'operation'='REVIEW_GUIDE_PLACEMENT_AND_MEDIA'
     AND e.decision_id='guide-photos:'||m.request_sha256
-    AND m.request ?& ARRAY['changes','manifest','after']))`
+    AND m.request ?& ARRAY['changes','manifest','after']))
+UNION ALL
+-- Diagnostic evidence only. Compare the public climb on both sides of
+-- the correction, including removed keys. Never classify a window edge.
+SELECT e.record_id,e.revision,e.head::integer,
+ CASE WHEN e.actor ~ '^(user:)?[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
+      THEN 'treeUserDelta' ELSE 'treeUnknownDelta' END,NULL,NULL,
+ ARRAY(SELECT key FROM unnest(ARRAY['areaId','regionId','sectorId','routeId','rockId',
+        'ownership','omissions','processing','drawings','locationHint','schemaVersion']) key
+       WHERE e.state#>'{record,climb}'->key IS DISTINCT FROM e.previous#>'{record,climb}'->key
+       ORDER BY key)
+FROM events e
+WHERE e.total=e.head AND e.revision>1 AND e.state#>'{corrections,climb}' IS NOT NULL
+ AND e.state#>'{corrections,climb}' IS DISTINCT FROM e.previous#>'{corrections,climb}'`
+
+// A rejection never produces a projection or a seal. Only the offline,
+// unsealed preview can collect more than the first failing dependency.
+class TreeBlock extends Error {
+  constructor(r,fields,reason,code,details={}){
+    const changed=Object.keys(fields).sort().flatMap(k=>k!=='climb'?[k]:
+      ['areaId','regionId','sectorId','omissions'].filter(key=>!isDeepStrictEqual(r.climb[key],fields.climb[key]))
+        .map(key=>'climb.'+key))
+    const id=uuid(r.id)?r.id:null
+    super('Tree '+r.kind+' '+(id??'dependency')+' r'+r.revision+' '+changed.join(',')+'. '+reason)
+    this.row={id,kind:r.kind,revision:r.revision,changed,code,...details}
+  }
+}
 
 function treeProtection(state,fields,histories,graph,core){
   const {record:r}=state,c=r.climb
   const events=histories.get(r.id)??[]
-  const reason=msg=>'Tree '+r.kind+' '+r.id+' r'+r.revision+' climb. '+msg
-  if(fields.climb){
-    assert(!state.confirmations?.some(x=>x.field==='climb'),reason('Human confirmation'))
-    if(state.corrections.climb){
-      const history=events.filter(e=>e.field==='climb')
-      assert(history.length&&history.every(e=>e.head===r.revision),reason('Human or unresolved correction. Missing current history'))
-      const unresolved=history.filter(e=>e.machine!==true)
-      if(unresolved.length){
-        const same=(a,b)=>core.canonicalValue(a)===core.canonicalValue(b)
-        const witnesses=unresolved.map(e=>{
-          const proof=events.find(x=>x.field==='treePhoto'&&x.revision===e.revision&&x.head===r.revision)
-          assert(proof&&proof.snapshot.record.id===r.id&&proof.snapshot.record.revision===Number(e.revision)&&
-            hex(proof.digest)&&sha(core.canonicalValue(proof.snapshot))===proof.digest,
-            reason('Human or unresolved correction at r'+e.revision+'. No matching verified photo receipt'))
-          return {revision:Number(e.revision),fields:proof.changed}
-        }).sort((a,b)=>a.revision-b.revision)
-        const oldSector=graph.get(c.sectorId)?.record,oldArea=graph.get(c.areaId)?.record
-        assert(oldSector?.kind==='SECTOR'&&oldSector.parentId===c.areaId&&oldArea?.kind==='AREA'&&
+  const block=(reason,code,details)=>{throw new TreeBlock(r,fields,reason,code,details)}
+  if(state.createdByHuman)block('Human-owned place or dependency','HUMAN_OWNED')
+  if(fields.stage==='ARCHIVED'&&state.confirmations?.length)block('Confirmed place','CONFIRMED')
+  // The only exception to the shared protection check is the existing
+  // verified photo path. A user delta can only explain a refusal.
+  if(fields.climb&&state.corrections.climb&&!state.confirmations?.some(x=>x.field==='climb')){
+    const history=events.filter(e=>e.field==='climb')
+    const unresolved=history.filter(e=>e.machine!==true)
+    if(unresolved.length&&history.every(e=>e.head===r.revision)){
+      const same=(a,b)=>core.canonicalValue(a)===core.canonicalValue(b)
+      const deltas=new Map(events.filter(e=>['treeUserDelta','treeUnknownDelta'].includes(e.field)&&
+        e.head===r.revision).map(e=>[e.revision,e]))
+      const user=e=>deltas.get(e.revision)?.field==='treeUserDelta'
+      unresolved.sort((a,b)=>Number(user(b))-Number(user(a))||Number(a.revision)-Number(b.revision))
+      const witnesses=unresolved.map(e=>{
+        const proof=events.find(x=>x.field==='treePhoto'&&x.revision===e.revision&&x.head===r.revision)
+        if(!(proof&&proof.snapshot.record.id===r.id&&proof.snapshot.record.revision===Number(e.revision)&&
+            hex(proof.digest)&&sha(core.canonicalValue(proof.snapshot))===proof.digest)){
+          const delta=deltas.get(e.revision)
+          block((user(e)?'Human climb correction':'Human or unresolved climb correction')+' at r'+Number(e.revision)+
+            '. No matching verified photo receipt',user(e)?'HUMAN_CORRECTION':'MACHINE_PROOF_UNAVAILABLE',
+            {field:'climb',eventRevision:Number(e.revision),...(delta?{keys:delta.changed}:{})})
+        }
+        return {revision:Number(e.revision),fields:proof.changed}
+      }).sort((a,b)=>a.revision-b.revision)
+      const oldSector=graph.get(c.sectorId)?.record,oldArea=graph.get(c.areaId)?.record
+      if(!(oldSector?.kind==='SECTOR'&&oldSector.parentId===c.areaId&&oldArea?.kind==='AREA'&&
           oldArea.parentId===c.regionId&&same(c,state.corrections.climb)&&
-          Object.keys(fields).length===1&&same({...c,areaId:fields.climb.areaId,regionId:fields.climb.regionId},fields.climb),
-          reason('Photo correction protects physical ownership. Only copied areaId and regionId may follow a move'))
-        return witnesses
-      }
+          Object.keys(fields).length===1&&same({...c,areaId:fields.climb.areaId,regionId:fields.climb.regionId},fields.climb)))
+        block('Photo correction protects physical ownership. Only copied areaId and regionId may follow a move',
+          'PHOTO_SCOPE',{field:'climb'})
+      return witnesses
     }
   }
-  protect(state,Object.keys(fields),histories)
+  protect(state,Object.keys(fields).sort(),histories,fields)
 }
 
 // Only consult correction history for the selected branches. Walking
@@ -2483,16 +2518,30 @@ export function projectTree(graph,p,core,histories=new Map()){
     if(owners.size===1&&[...owners][0]&&!patches.get(id)?.parentId)
       patch(id,{parentId:[...owners][0]})
   }
-  const photoHistory=new Map()
+  const photoHistory=new Map(),blocked=[]
+  let total=0
+  for(const id of [...patches.keys()].sort()){
+    const state=graph.get(id)
+    available(state)
+    try{
+      const receipts=treeProtection(state,patches.get(id),histories,graph,core)
+      if(receipts)photoHistory.set(id,receipts)
+    }catch(error){
+      if(seal!==null||!(error instanceof TreeBlock))throw error
+      total++
+      if(blocked.length<128)blocked.push(error)
+    }
+  }
+  if(total){
+    const error=new Error(blocked[0].message+' Blocked dependencies: '+total+'. Inspect the preview receipt.')
+    error.treeConstraints={review:p.review,total,rows:blocked.map(e=>e.row)}
+    throw error
+  }
   for(const [id,fields] of patches){
-    const state=graph.get(id),r=available(state)
-    assert(!state.createdByHuman,'Human-owned place or dependency '+id)
-    const receipts=treeProtection(state,fields,histories,graph,core)
-    if(receipts)photoHistory.set(id,receipts)
+    const state=graph.get(id),r=state.record
     const record={...r,...fields,revision:r.revision+1}
     const corrections={...state.corrections,...fields}
     if(fields.parentId){delete record.parentOmission;delete corrections.parentOmission}
-    if(fields.stage==='ARCHIVED')assert(!state.confirmations?.length,'Confirmed place '+id)
     const next=core.RecordStateSchema.parse({...state,record,corrections,
       ...(fields.stage==='ARCHIVED'?{beforeArchiveStage:r.stage}:{})})
     changes.set(id,next)
@@ -2612,13 +2661,24 @@ function treeDependencies(roots,active,links,graph,changes,refs,sectorId,newSect
   return {reads,accessScopes}
 }
 
-function protect(state,fields,histories){
+function protect(state,fields,histories,treePatch){
   const r=state.record
+  const block=(reason,code,details)=>{
+    if(treePatch)throw new TreeBlock(r,treePatch,reason,code,details)
+    assert.fail(reason)
+  }
   for(const field of fields){
-    assert(!state.confirmations?.some(c=>c.field===field),'Human confirmation')
+    const confirmed=state.confirmations?.filter(c=>c.field===field)
+    if(confirmed?.length){
+      const keys=['locationHint','rockId'].filter(key=>field==='climb'&&confirmed.some(x=>x.key===key))
+      block('Human confirmation','CONFIRMED',{field,keys})
+    }
     if(!Object.hasOwn(state.corrections,field))continue
     const history=histories.get(r.id)?.filter(x=>x.field===field)
-    assert(history?.length&&history.every(x=>x.head===r.revision&&x.machine===true),'Human or unresolved '+field+' correction')
+    const reason='Human or unresolved '+field+' correction'
+    if(!history?.length||history.some(x=>x.head!==r.revision))
+      block(reason+'. Missing current history','HISTORY_UNAVAILABLE',{field})
+    if(history.some(x=>x.machine!==true))block(reason,'MACHINE_PROOF_UNAVAILABLE',{field})
   }
 }
 
