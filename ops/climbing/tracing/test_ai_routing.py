@@ -1,0 +1,27 @@
+import unittest
+from unittest.mock import patch, Mock
+import ai_routing as a
+
+
+class Routing(unittest.TestCase):
+    def setUp(self):
+        self.native = Mock(return_value={'local':True})
+        self.rpc = self.enterContext(patch.object(a,'rpc'))
+        self.enterContext(patch.object(a,'enabled',return_value=True))
+    def run_route(self):
+        return a.visual('verify',{'prompt':'task','images':[]},self.native,lambda:None)
+    def test_shadow_invokes_once(self):
+        self.rpc.return_value={'shadow':True}
+        self.assertEqual(self.run_route(),{'local':True})
+        self.native.assert_called_once()
+    def test_failover(self):
+        self.rpc.side_effect=[{'account':'a','native':True,'lease':'x'}, {}, {'answer':{'ok':True}}]
+        self.native.side_effect=RuntimeError('model unavailable: quota')
+        self.assertEqual(self.run_route(),{'ok':True})
+        self.assertEqual(self.rpc.call_args_list[1].kwargs['status'],'limit')
+        self.assertEqual(self.rpc.call_args.kwargs['exclude'],['a'])
+    def test_no_bypass_when_unavailable(self):
+        self.rpc.return_value={'wait':True}
+        with self.assertRaises(a.Unavailable):
+            self.run_route()
+        self.native.assert_not_called()

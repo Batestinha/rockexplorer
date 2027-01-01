@@ -16,6 +16,7 @@ import subprocess
 import time
 import uuid
 
+import ai_routing
 import casebook
 import recovery
 from admission import allowed
@@ -137,11 +138,19 @@ def ensure_runtimes(*,busy=False):
 
 
 def cooling_down():
+    if ai_routing.enabled():
+        return False
     resume=STATE/'resume.json'
     return resume.exists() and json.loads(resume.read_bytes())['after']>time.time()
 
 
 def invoke(role,**data):
+    if role=='vision':
+        task=data.pop('task','draw')
+        try:
+            return ai_routing.visual(task,data,lambda:run_adapter(role,data),check)
+        except ai_routing.Unavailable as exc:
+            raise Pause(str(exc)) from None
     if role=='artwork':
         with artwork_lock:
             return run_adapter(role,data)
@@ -160,6 +169,10 @@ def run_adapter(role,data):
     result=subprocess.run(command,input=encode(data).encode(),capture_output=True)
     if result.returncode:
         reason=result.stderr.decode(errors='replace')[-680:]
+        if role=='vision' and ai_routing.enabled():
+            if 'model unavailable' in reason:
+                raise RuntimeError(reason.splitlines()[-1])
+            raise RuntimeError('visual inference failed')
         if role=='vision' and 'model unavailable' in reason:
             with cooldown_lock:
                 write(STATE/'resume.json',dict(after=time.time()+1800,reason=reason.splitlines()[-1]))
@@ -677,7 +690,7 @@ def review(db,job,source,root):
                  "Choose another decoder with JSON {\"decoder\":\"pillow\",\"reason\":\"...\"} or use opencv. "
                  "If neither can help, use decoder defer and name the evidence needed. "
                  +encode(dict(decoder=decoder,error=str(err)[-320:],prior=job['reason'][-320:])))
-        advice=invoke('vision',prompt=content,images=[source_args['image']])
+        advice=invoke('vision',task='recover',prompt=content,images=[source_args['image']])
         write(root/'decode-advice.json',advice)
         if not isinstance(advice.get('reason'),str) or not advice['reason'].strip():
             raise
@@ -819,7 +832,7 @@ def review(db,job,source,root):
     history=repair_context(root,n)
     content=prompt(source,size,seeds,plan,issue,history)+'\n'+casebook.instructions(n,supervisor,used,context)
     del source_args
-    answer=invoke('vision',prompt=content,images=images)
+    answer=invoke('vision',task='recover' if supervisor else 'draw',prompt=content,images=images)
     roundno=n+1
     entry=dict(answer=answer,input=digest([content,[sha(base64.b64decode(i)) for i in images]]),
                role='supervisor' if supervisor else 'reviewer',context=context)
@@ -1002,7 +1015,7 @@ Return just JSON {"equivalent":[1,2],"reason":"visual evidence for each extra im
     prior=json.loads(path.read_bytes()) if path.exists() else {}
     if prior.get('input')==evidence and prior.get('attempts',1)>=2:
         content+='\nIndependent escalation after conflicting assessments. Return only equivalences supported by the images themselves.'
-    answer=invoke('vision',prompt=content,images=images)
+    answer=invoke('vision',task='investigate',prompt=content,images=images)
     indices=answer.get('equivalent')
     if not isinstance(answer.get('reason'),str) or not answer['reason'].strip() or not isinstance(indices,list) or not all(
             type(i) is int and 1<=i<=len(comparisons) for i in indices):

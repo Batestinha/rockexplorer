@@ -319,7 +319,8 @@ def decide(db,row,source,root):
     if phase=='recovery':
         instructions+='\nReview why whole-photo closure stalled. Change strategy, consider a shared software fix.'
         case['backlog']=ledger.status(db)
-    answer=w.invoke('vision',prompt=instructions+'\n'+encode(case),images=images)
+    task={'audit':'verify','inventory':'inventory','recovery':'recover','challenge':'recover'}.get(phase,'investigate')
+    answer=w.invoke('vision',task=task,prompt=instructions+'\n'+encode(case),images=images)
     # The unmodified response is durable before any interpretation. Even a
     # malformed reference is useful to the next independent investigator.
     evidence=dict(input=w.digest(case),images=[w.sha(base64.b64decode(i)) for i in images])
