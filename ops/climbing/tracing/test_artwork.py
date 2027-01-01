@@ -109,3 +109,14 @@ class Inspection(unittest.TestCase):
             self.assertLess(max(clean.getpixel((1536,1536))),150)
         for key in ('cleanView','overlay','solid'):
             self.assertLessEqual(max(decoded(result[key]).shape),2048)
+
+
+class EdgeRepair(unittest.TestCase):
+    def test_local_operator(self):
+        image=np.zeros((80,80,3),np.uint8)
+        image[20:40,20:40]=255
+        mask=dict(points=[[19,19],[41,19],[41,41],[19,41]],width=0)
+        clean,_=prepare(image,dict(erase=[mask],restoration=dict(method='ns',radius=2)))
+        self.assertLess(int(decoded(clean).max()),5)
+        with self.assertRaises(ValueError):
+            prepare(image,dict(erase=[mask],restoration=dict(radius=10)))

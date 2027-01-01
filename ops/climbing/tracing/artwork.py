@@ -38,13 +38,18 @@ def headroom():
         return 768*1024**2
 
 
-def restore(image,stencil):
+def restore(image,stencil,settings=None):
+    settings=settings or {}
+    method={'telea':cv.INPAINT_TELEA,'ns':cv.INPAINT_NS}.get(settings.get('method','telea'))
+    radius=settings.get('radius',3)
+    if method is None or type(radius) is not int or not 1<=radius<=9:
+        raise ValueError('choose telea or ns and an integer radius from 1 to 9')
     # Bound OpenCV's distance fields and work queue. Read overlapping
     # tiles from the immutable original, committing only the inner region.
     h,w=stencil.shape
     side=max(256,min(1536,math.isqrt(max(0,headroom())//128)))
     if max(h,w)<=side:
-        return cv.inpaint(image,stencil,3,cv.INPAINT_TELEA)
+        return cv.inpaint(image,stencil,radius,method)
     base=image.copy()
     for y in range(0,h,side):
         for x in range(0,w,side):
@@ -57,7 +62,7 @@ def restore(image,stencil):
             box=np.s_[top:y+rows+pad,left:x+cols+pad]
             if np.all(stencil[box]):
                 raise ValueError('mask covers entire tile, use localized cleanup')
-            patch=cv.inpaint(image[box],stencil[box],3,cv.INPAINT_TELEA)
+            patch=cv.inpaint(image[box],stencil[box],radius,method)
             base[y:y+rows,x:x+cols]=patch[y-top:y-top+rows,x-left:x-left+cols]
     return base
 
@@ -118,7 +123,7 @@ def prepare(image, plan):
         stencil[box] |= region
     if not np.any(stencil) or np.all(stencil):
         raise ValueError('empty mask or missing background')
-    base = restore(image,stencil)
+    base = restore(image,stencil,plan.get('restoration'))
     for x,y,r,b,dx,dy,texture,feather,region in clones:
         if not r or not b:
             continue

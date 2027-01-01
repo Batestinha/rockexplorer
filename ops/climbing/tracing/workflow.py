@@ -17,6 +17,7 @@ import time
 import uuid
 
 import casebook
+import recovery
 from admission import allowed
 from prompts import prompt
 
@@ -183,6 +184,7 @@ def connect(file):
         retry_after integer default 0);
       CREATE TABLE IF NOT EXISTS event(key text,stage text,reason text,at integer);
     """)
+    recovery.setup(db)
     # Import historical refusals without resetting their timer, count, stage
     # or reason. Never infer readiness from the age of an old refusal.
     with db:
@@ -399,6 +401,7 @@ def inspect_waits(db,through):
 
 def handoff(db,stalled=()):
     report=casebook.report(db,stalled)
+    recovery.decorate(db,report)
     report_path=STATE/'handoff.json'
     if not report_path.exists() or report_path.read_bytes()!=encode(report).encode():
         write(report_path,report)
@@ -529,7 +532,14 @@ def revise(plan,answer):
     if not plan:
         raise ValueError('expected a visible prior drawing for revise')
     result=dict(plan,reason=answer['reason'],decision='draw')
-    for field in ('lines','erase'):
+    if 'lineEdits' in answer:
+        if 'lines' in answer:
+            raise ValueError('supply lineEdits or lines')
+        edits={row['climbId']:row for row in answer['lineEdits']}
+        if len(edits)!=len(answer['lineEdits']) or not edits.keys()<={l.get('climbId') for l in plan['lines']}:
+            raise ValueError('edit distinct existing climbs by ID')
+        result['lines']=[edits.get(l.get('climbId'),l) for l in plan['lines']]
+    for field in ('lines','erase','restoration'):
         if field in answer:
             result[field]=answer[field]
     edits=answer.get('maskEdits',[])
@@ -545,7 +555,7 @@ def revise(plan,answer):
                 raise ValueError('expected an existing zero-based mask index')
             masks[index]=edit['mask']
         result['erase']=masks
-    if all(result[field]==plan[field] for field in ('lines','erase')):
+    if all(result.get(field)==plan.get(field) for field in ('lines','erase','restoration')):
         raise ValueError('expected a change when revising a drawing')
     return result
 
@@ -568,6 +578,10 @@ def review(db,job,source,root):
     del raw
     state=root/'review.json'
     memo=json.loads(state.read_bytes()) if state.exists() else {}
+    brief=recovery.brief(db,key)
+    if brief and job['stage']=='reinspect':
+        memo={k:v for k,v in memo.items() if k not in ('supervisor','extension','inspect','consult')}
+        memo.update(pairedTools=True,recoveryTools=True)
     n=memo.get('round',0)
     plan=memo.get('plan') or deferred_plan(root,memo)
     issue=memo.get('issue')
@@ -612,6 +626,11 @@ def review(db,job,source,root):
     size=[info['width'],info['height']]
     images=[info.get('overview') or source_args['image']]
     context=dict(relatedCount=len(related),extraImages=[],toolResults=[],decoder=decoder)
+    if brief:
+        context['assignment']=brief
+        previous=casebook.decision(root,n).get('answer',{})
+        if previous.get('decision')=='partial':
+            context['supportedDraft']=previous
     if paired:
         context['newEvidence']='Matched original and clean native crops are now available. If still insufficient, defer with specifics.'
         context['previousNeed']=memo.get('next')
@@ -768,6 +787,21 @@ def review(db,job,source,root):
     entry['proposal']=save['plan']
     write(root/f'decision-{roundno}.json',entry)
     attempt.unlink()
+    exhausted=turns>=casebook.SUPERVISOR_TURNS+extension.get('turns',0)
+    if exhausted and decision not in ('defer','partial') and db.execute('select 1 from recovery_clock').fetchone():
+        # A fresh supervisor sees the actual last rendering before choosing a
+        # direction. Repeating the same inputs needs new independent evidence.
+        mark=digest([casebook.fingerprint(save.get('plan')),save.get('inspect'),brief])
+        prior=memo.get('checkpoints',[])
+        if mark not in prior:
+            save.update(supervisor=0,consult='Review the checkpoint independently. Continue a productive new tactic, approve a faithful rendering, or specify missing evidence.',
+                        checkpoints=prior+[mark])
+            save.pop('extension',None)
+            write(state,save)
+            advance(db,key,'review',reason)
+            return True
+    if memo.get('checkpoints'):
+        save['checkpoints']=memo['checkpoints']
     if decision in ('defer','partial') or turns>=casebook.SUPERVISOR_TURNS+extension.get('turns',0):
         next_step=answer.get('next') or 'Obtain independent source evidence before another visual attempt.'
         save.update(issue=reason,next=next_step)
@@ -975,6 +1009,9 @@ def publish(db,job,source,root):
                 {page['id'] for page in result.get('pages',[])}!=expected):
             raise ValueError('wrong public trace')
         write(path/'verified.json',result)
+        trace=packet['edition']['trace']
+        if 'lines' in trace:
+            recovery.receipt(db,record['key'],trace)
         advance(db,record['key'],'verified')
 
 
@@ -994,8 +1031,13 @@ def select_job(db,stages,excluded=(),photo=None,early=False):
     if excluded:
         query+=' and photo not in ('+','.join('?' for _ in excluded)+')'
         params.extend(excluded)
-    return db.execute(query+"""
-        order by stage='committed' desc, key in (select key from priority) desc,
+    preference=''
+    if stages==VISUAL:
+        slot=db.execute('select slot from recovery_clock').fetchone()
+        if slot:
+            preference='(photo in (select photo from baseline)) '+('asc' if slot[0]%4==3 else 'desc')+','
+    return db.execute(query+f"""
+        order by stage='committed' desc, key in (select key from priority) desc, {preference}
           case stage when 'ready' then 1 when 'approved' then 2
           when 'review' then 3 when 'recovery' then 3 when 'waiting-owner' then 4 else 5 end,
           attempts, photo in (select sha from comparison_queue) desc, updated, key limit 1""",params).fetchone()
@@ -1143,11 +1185,17 @@ def drain(db,stop):
         while not stop.is_set():
             ensure_runtimes(busy=bool(active))
             if time.monotonic()>=next_scan:
+                if db is not None:
+                    recovery.begin(db)
                 stalled=[key for key,at in started.items() if time.monotonic()-at>=1800]
                 if stalled:
                     scan(db,stalled)
                 else:
                     scan(db)
+                if db is not None:
+                    recovery.schedule(db,STATE,RESIDENT/'control/trace-replies.json',started)
+                    recovery.assess(db)
+                    handoff(db,stalled)
                 next_scan=time.monotonic()+120
                 changed=False
             blocked=False
@@ -1181,6 +1229,9 @@ def drain(db,stop):
                     if not visual:
                         job=publication_group(db,job,claimed)
                         claimed.update(p['photo'] for p in dict(job).get('companions',()))
+                    if visual:
+                        with db:
+                            db.execute('update recovery_clock set slot=slot+1')
                     claimed.add(job['photo'])
                     print('start','visual' if visual else 'publication',job['key'],job['stage'],*(p['key'] for p in dict(job).get('companions',())),flush=True)
                     started[job['key']]=time.monotonic()
@@ -1261,7 +1312,10 @@ def main():
     if args.status:
         db=sqlite3.connect(f'file:{STATE}/queue.sqlite?mode=ro',uri=True)
         try:
-            print(encode(summary(db)))
+            result=summary(db)
+            if db.execute("select 1 from sqlite_master where name='recovery_clock'").fetchone():
+                result['backlog']=recovery.progress(db)
+            print(encode(result))
         finally:
             db.close()
         return

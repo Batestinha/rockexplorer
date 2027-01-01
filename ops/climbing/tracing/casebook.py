@@ -12,7 +12,7 @@ RETRY_LIMIT=3
 def fingerprint(plan):
     if not plan:
         return None
-    content=json.dumps([plan.get('lines'),plan.get('erase')],sort_keys=True,separators=(',',':'))
+    content=json.dumps([plan.get('lines'),plan.get('erase'),plan.get('restoration')],sort_keys=True,separators=(',',':'))
     return hashlib.sha256(content.encode()).hexdigest()
 
 
@@ -112,7 +112,7 @@ to one inspect, draw, revise or restore action, including on the last turn. Proc
 This is available once. Use it for concrete progress, never to repeat a failed strategy.
 Do not defer solely to request operations you can perform now."""
         else:
-            role+="\nFollow the recovery plan in context. No further extension. On the last turn approve or document the remaining gap."
+            role+="\nFollow the recovery plan in context. At a checkpoint a fresh reviewer can continue a new tactic. Identify exactly what remains."
     return role+"""
 You can use these tools through your JSON response. No shell, external services or publication tools.
 * {"decision":"inspect","reason":"...","views":[{"box":[left,top,width,height],"zoom":3,"rotate":0,"pixels":[[x,y]]}]} requests up to three native regions. Set "source":"both" inside a view to compare matching original and clean crops, or "source":"clean" for the current cleanup alone. Default is original. Clean crops require a visible current drawing. Use native coordinates, clockwise 0/90/180/270 and zoom up to 16. Optional pixels return exact original RGB. Add histogram:true inside a view to obtain the 16-bin RGB channel counts for that native rectangle. Large images are overviews. Use native crops to check detail.
