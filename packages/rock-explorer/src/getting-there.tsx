@@ -64,7 +64,9 @@ function GapNotice({record, t, journey}: {record: AccessRecord | undefined; t: T
   if (!info) return null
   const coverage = info.unknown && !info.startGap && !info.endGap ? t('Coverage unknown','Cobertura desconhecida') :
     gapLabel(t, info.startGap, info.endGap)
-  return <small className="rx-connection-limits">{[coverage, passageLabel(t, info.status),
+  return <small className="rx-connection-limits">{[
+    info.trailhead && t('Starts at a trailhead','Partida no início do trilho'),
+    coverage, passageLabel(t, info.status),
     (journey?.blocked || info.status === 'WITHHELD') && t('Directions withheld','Indicações omitidas'),
     info.uncertainty != null && t('Position uncertainty','Incerteza da posição')+' ±'+info.uncertainty+' m'
   ].filter(Boolean).join(' · ')}</small>
@@ -180,6 +182,9 @@ function useDestination(ctx:Context,id?:string,area?:Item){
     sector,verified}
 }
 
+const noParkingLink=(t:Translate)=>t('No car park linked to this approach','Sem estacionamento associado a esta aproximação')
+const missingParking=(t:Translate)=>t('Linked parking details unavailable','Dados do estacionamento associado indisponíveis')
+
 function Section({ ctx, section, scope }: { ctx: Context; section: AccessSection; scope:Scoped['scope'] }) {
   const { t } = ctx
   const placeLink=section.place && relatedDetail(ctx,section.place)
@@ -202,9 +207,18 @@ function Section({ ctx, section, scope }: { ctx: Context; section: AccessSection
         {!!walks.length && <Walks ctx={ctx} walks={walks} blocked={blocked||recordBlocked(parking)} />}
       </div>
     })}
-    {!!section.unknown.length && <div className="rx-group rx-parking">
-      <p className="rx-unknown">{t('Approaches without a linked car park','Aproximações sem estacionamento associado')}</p>
-      <Walks ctx={ctx} walks={section.unknown} blocked={blocked} />
+    {!!section.unlinked.length && <div className="rx-group rx-parking">
+      <p className="rx-unknown">
+        {!section.parkings.length && !section.unavailable.length && (section.place ?? scope.places[0])?.kind==='SECTOR' &&
+          <>{t('No parking listed for this sector','Sem estacionamento indicado para este setor')}<br/></>}
+        {section.unlinked.length===1 ? noParkingLink(t) :
+          t('Approaches without a linked car park','Aproximações sem estacionamento associado')}
+      </p>
+      <Walks ctx={ctx} walks={section.unlinked} blocked={blocked} />
+    </div>}
+    {!!section.unavailable.length && <div className="rx-group rx-parking">
+      <p className="rx-unknown">{missingParking(t)}</p>
+      <Walks ctx={ctx} walks={section.unavailable} blocked={blocked} />
     </div>}
   </div>
 }
@@ -640,9 +654,9 @@ export function ApproachFacts({ ctx, item, scope }: Scoped) {
       {!scope.blocked && mode === 'written' && <small>{t('No mapped path or turn-by-turn directions.','Sem trilho no mapa nem indicações passo a passo.')}</small>}
       {!scope.blocked && description && <p className="rx-description">{description}{marked(item,'description') && <Mark t={t} />}</p>}
       {!scope.blocked && notes.map((note, i) => <p key={i}>{note}{marked(item, 'description') && <Mark t={t} />}</p>)}
-      {(parking || sector) && <ul className="rx-group">
+      {(parking || sector || record?.kind==='APPROACH') && <ul className="rx-group">
         <li>{parking ? <End ctx={ctx} title={t('Parking','Estacionamento')} entry={parking} />
-          : <p className="rx-unknown">{t('Approaches without a linked car park','Aproximações sem estacionamento associado')}</p>}</li>
+          : <p className="rx-unknown">{record?.parkingId ? missingParking(t) : noParkingLink(t)}</p>}</li>
         {sector && <li><End ctx={ctx} title={t('Sector','Setor')} entry={sector} /></li>}
       </ul>}
     </section>
