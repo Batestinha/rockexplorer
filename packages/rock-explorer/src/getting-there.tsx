@@ -8,6 +8,8 @@ import type { Context } from '@rock/contract'
 import { accessText, passageTarget, projectPassages, separateDescription } from '@topomare/rockexplorer/climbing/access-text'
 import { sha256Hex } from '@topomare/rockexplorer/climbing/unverified'
 import { approachDerived } from '@topomare/rockexplorer/climbing/approach-display'
+import { sectionStatus, walkEvidence } from './walk-evidence'
+import { WalkSections } from './walk-sections'
 import { shownPreferred } from '@topomare/rockexplorer/climbing/access-presentation'
 import { accessSections, approachMode, type ApproachMode, credibleSeconds, orderWalks, readableLegs, shownMetres, type AccessRecord, type AccessSection, type Leg, type Place, type Walk } from './access'
 import { useRead, ancestors, label, marked, type Item, type Observation, type Translate } from './records'
@@ -31,6 +33,12 @@ function passageLabel(t: Translate, status?: string) {
 // Older saved guides and the live owner both carry a generated status line.
 // Translate only that exact projection. Never rewrite a rule or guide prose.
 function journeyNotice(item: Item, text: string, t: Translate) {
+  if (item.kind === 'PATH_SEGMENT' || item.kind === 'PARKING') {
+    const evidence = walkEvidence(item.view?.record as AccessRecord | undefined)
+    const status = evidence?.status ?? 'UNKNOWN'
+    if (evidence && ['UNKNOWN','CLOSED','WITHHELD'].includes(status) && text === 'Access · ' + status)
+      return sectionStatus(t, status)
+  }
   const j = item.details.journey
   if (item.kind !== 'APPROACH' || !j?.reviewed) return text
   const prefix = [j.scope, j.start + ' → ' + j.end, j.status].join(' · ')
@@ -590,7 +598,12 @@ export const approachKeys = ['APPROACH_DISTANCE', 'APPROACH_STEEPNESS', 'APPROAC
 export function ApproachFacts({ ctx, item, scope }: Scoped) {
   const { t } = ctx
   const record = item.view?.record as unknown as AccessRecord | undefined
-  const summary = record && measure(record, item)
+  const measured = record && measure(record, item)
+  // The owner's single UNVERIFIED leg withholds turns for the whole trace.
+  // It says nothing about how the published geometry was obtained.
+  const journey = item.details.journey
+  const referenceOnly = (journey?.reviewed && !journey.navigation) || (record && fragment(record))
+  const summary = referenceOnly && measured?.mode === 'partial' ? { ...measured, mode: 'unverified' as const } : measured
   const route = item.view?.walks?.[item.id]
   const mode = summary?.mode ?? (fragment(record,item.details.journey) ? 'fragment' : item.description?.trim() ? 'written' : 'unmapped')
   const mapped = mode === 'mapped'
@@ -619,6 +632,7 @@ export function ApproachFacts({ ctx, item, scope }: Scoped) {
       <GapNotice record={record} journey={item.details.journey} t={t}/>
       {record && !!fragment(record)?.targets.length && <ul>{fragment(record)!.targets.slice(0,32).map(id=>
         <IntendedRock key={id} ctx={ctx} sector={record.sectorId} id={id}/>)}</ul>}
+      {record && <WalkSections key={item.id} ctx={ctx} item={item} record={record} />}
       {mode === 'partial' && route?.legs.some(l => l.instruction === 'UNVERIFIED') &&
         <small>{t('Part of this path could not be verified.','Não foi possível confirmar parte deste trilho.')}</small>}
       {!scope.blocked && mode === 'written' && <small>{t('No mapped path or turn-by-turn directions.','Sem trilho no mapa nem indicações passo a passo.')}</small>}
