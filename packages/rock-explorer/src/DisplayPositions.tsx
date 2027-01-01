@@ -160,11 +160,16 @@ export function useDisplayPositions({items,selectedId,choose,ctx,map,active,scop
           :many?ref.current.t('{n} places','{n} locais').replace('{n}',String(places.length)):place!.name)+
           ' · '+ref.current.t('Position unknown','Posição desconhecida')
         el.setAttribute('aria-label',el.title)
+        // Report only the visible button's target. A group has no single owner.
+        if(!many)el.dataset.unlocatedId=place!.id
+        const splitZoom=()=>!alone&&map.getZoom()<limit-.01?group.splitZoom:null
+        el.dataset.unlocatedAction=splitZoom()!==null?'zoom':many?'chooser':'select'
         el.onclick=e=>{
           e.stopPropagation()
           // Coincident records stay at the anchor and open in a chooser.
-          if(!alone&&group.splitZoom!==null&&map.getZoom()<limit-.01)
-            map.easeTo({center:group.point,zoom:Math.min(limit,Math.max(group.splitZoom,map.getZoom()+1))})
+          const split=splitZoom()
+          if(split!==null)
+            map.easeTo({center:group.point,zoom:Math.min(limit,Math.max(split,map.getZoom()+1))})
           else if(many)choose(places.map(p=>({kind:'place',id:p.id,name:p.name,target:p.kind,mix:positions.looks.get(p.id)?.disciplineMix})))
           else ref.current.navigate('explore',{selected:place!.id,search:null})
         }

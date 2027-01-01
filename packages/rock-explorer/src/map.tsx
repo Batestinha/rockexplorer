@@ -1,4 +1,5 @@
 import { hitAreaPaths, useAreaPaths, useSelectedPath } from './selected-path'
+import { observeBoundaries } from './rendered-boundaries'
 import {useBrowsePage,useLocationScope} from './LocationScope'
 import {GeographicPins,useGeographicMap} from './geographic-map'
 import {useSearchAreas,type Visibility} from './geographic-index'
@@ -131,6 +132,10 @@ export default function ExplorerMap({ ctx, browseArea, onVisibility, query, sele
   // A geometry-only search can omit the entire match. Keep the authorized
   // physical host of the selected climb in the map layer even in that case.
   const selectedId=ctx.params.get('selected')
+  useEffect(() => {
+    if (active && map && catalog && manifest.data && !('offlinePack' in manifest.data))
+      return observeBoundaries(map, selected?.id === selectedId ? selected : undefined)
+  }, [active, map, catalog, manifest.data, selected, selectedId])
   const matches = useMemo(() => {
     if (!global || !selectedId || !selected || selected.id===selectedId ||
         !['BOULDER','CLIFF'].includes(selected.kind)) return items as ExplorerItemV1[]
