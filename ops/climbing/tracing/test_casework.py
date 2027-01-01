@@ -365,3 +365,21 @@ c.DBOS.destroy()
                 for n in (0,1):
                     self.assertEqual((w.STATE/key/f'rockdb{n}.png').read_bytes(),key.encode())
         self.assertEqual(len(sent),1)
+
+    def test_corrected_delivery_keeps_initial_time_and_can_be_repaired_again(self):
+        root=w.STATE/self.key
+        root.mkdir()
+        version=str(uuid.uuid4())
+        trace=dict(lines=[dict(climbId='one')],version=version)
+        w.write(root/'verified.json',dict(version=version))
+        w.write(root/'edition.json',dict(trace=trace))
+        with self.db:
+            self.db.execute('insert into coverage values(?,?,?,?)',(self.key,'one','legacy',123))
+        with patch.object(w,'invoke',return_value=dict(version='stale',pages=[])):
+            with self.assertRaises(ValueError):
+                a.archive(self.db,self.key,root)
+        self.assertTrue((root/'verified.json').is_file())
+        with patch.object(w,'invoke',return_value=dict(version=version,pages=[dict(id='parent'),dict(id='one')])):
+            a.archive(self.db,self.key,root)
+        self.assertEqual(tuple(self.db.execute('select version,at from coverage').fetchone()),(version,123))
+        self.assertTrue((root/('published-'+version)/'verified.json').is_file())

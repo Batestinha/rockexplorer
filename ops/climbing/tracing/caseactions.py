@@ -100,7 +100,18 @@ def archive(db,key,root):
         return
     version=str(uuid.UUID(proof['version']))
     if not db.execute('select 1 from coverage where key=? and version=?',(key,version)).fetchone():
-        raise ValueError('missing coverage receipt')
+        # Legacy insert-or-ignore retained the first version after a correction.
+        # Re-read the owner before rebinding the coverage index. A draft, an
+        # orphan commit or a stale public edition cannot authorize rotation.
+        packet=read(root/'edition.json',{})
+        trace=packet.get('trace',{})
+        if trace.get('version')!=version or not trace.get('lines'):
+            raise ValueError('missing coverage receipt')
+        source=json.loads(db.execute('select source from job where key=?',(key,)).fetchone()[0])
+        if w.digest(source)!=key:
+            raise ValueError('binding changed')
+        verify_owner(source,packet)
+        w.recovery.receipt(db,key,trace)
     folder=root/('published-'+version)
     folder.mkdir(exist_ok=True)
     names='approved paired comparison preview rehearsal edition commit verified'.split()
