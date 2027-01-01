@@ -36,6 +36,16 @@ describe('getting there',()=>{
     expect(row.details).not.toHaveProperty('accessNotices');expect(row.details).not.toHaveProperty('accessPlaces');
     expect(index.snapshot({within:'north'}).items.find(i=>i.id==='north')!.details).toHaveProperty('accessNotices');
   });
+  it('keeps parking associations without downloading every associated sector',()=>{
+    const parking=index.snapshot({within:'shared'}).items;
+    expect(parking.map(row=>row.id)).toEqual(['area','region','shared']);
+    expect(parking.find(row=>row.id==='shared')!.details.accessPlaces).toEqual([
+      {id:'south',kind:'SECTOR',name:'south'},{id:'outside',kind:'SECTOR',name:'outside'}]);
+    const sector=index.snapshot({within:'south'}).items.map(row=>row.id);
+    expect(sector).toContain('shared');
+    expect(sector).toContain('south');
+    expect(sector).not.toContain('outside');
+  });
 });
 
 it('projects typed practices independently of permission, scope and navigation in detail and offline',()=>{

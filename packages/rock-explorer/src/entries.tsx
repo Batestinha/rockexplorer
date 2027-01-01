@@ -54,8 +54,8 @@ export function Crumbs({ item, ctx }: { item: Item; ctx: Context }) {
   </nav>
 }
 
-export function Row({ entry, ctx, onChoose, active = false, nested, note, pitch }: {
-  entry: Item | Entry; ctx: Context; onChoose: () => void; active?: boolean; nested?: boolean; note?: string | undefined; pitch?:PitchLink | undefined
+export function Row({ entry, ctx, onChoose, active = false, nested, note, pitch, disabled }: {
+  entry: Item | Entry; ctx: Context; onChoose: () => void; active?: boolean; nested?: boolean; note?: string | undefined; pitch?:PitchLink | undefined; disabled?: boolean
 }) {
   const { t } = ctx
   const item = 'details' in entry ? entry : null
@@ -65,7 +65,7 @@ export function Row({ entry, ctx, onChoose, active = false, nested, note, pitch 
   const quality = qualityOf(item?.details)
   const title=pitch && pitch.pitch.name===entry.name ? pitch.pitch : entry
   const fallback = entry.printedLabel || icon('row')
-  return <button type="button" className="rx-row" aria-current={active || undefined} onClick={onChoose}>
+  return <button type="button" className="rx-row" aria-current={active || undefined} disabled={disabled} onClick={onChoose}>
     <span className="rx-icon">
       {item ? <Cover key={item.id} item={item} fallback={fallback} /> : fallback}
     </span>
@@ -86,7 +86,7 @@ export function Row({ entry, ctx, onChoose, active = false, nested, note, pitch 
       </small>
     </span>
     {difficulty && <strong className="rx-grade">{item?.details.gradeDerived && <small>{t('From pitches','Dos largos')} </small>}{difficulty}{marked(entry,'grade') && <Mark t={t} />}</strong>}
-    <ChevronRight className="rx-next" aria-hidden size={16} />
+    {!disabled && <ChevronRight className="rx-next" aria-hidden size={16} />}
   </button>
 }
 
