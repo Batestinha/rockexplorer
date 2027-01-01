@@ -657,9 +657,154 @@ export function omitRefresh(changes,p){
   for(const [i,e] of p.edits.entries())if(e.value.mode==='refresh')changes.delete(p.plan.actions[i].recordId)
 }
 
+// Private evidence shared with formation_index.py. Match a dependent climb
+// to the actual parent edit in the same committed transaction. No caller
+// supplies the history, the parent transition or the old decision.
+export const formationHistorySQL=`SELECT r.id,r.revision::integer,c.mutation_id mutation,c.decision_id decision,
+ c.state#>'{contributions,0}' claim,
+ json_build_object('sector',json_build_object('id',s.id,'revision',s.revision),
+ 'area',json_build_object('id',a.id,'revision',a.revision),
+ 'region',json_build_object('id',b.id,'revision',b.revision)) ancestry,
+ (SELECT coalesce(json_agg(json_build_object(
+   'revision',h.revision,'actor',h.actor,'operation',h.operation,'state',h.state,
+   'decision',h.decision_id,'mutation',h.mutation_id,
+   'machineStage',m.request->>'operation'='GUIDE_STAGE'
+      AND m.request->>'mutation'=h.mutation_id::text AND m.request->>'planHash' ~ '^[0-9a-f]{64}$'
+      AND h.decision_id='guide-stage:'||(m.request->>'planHash'),
+   'reparent',h.actor='service:rockingest' AND h.revision>1 AND EXISTS (
+     SELECT FROM climbing.changes parent
+     JOIN climbing.changes old ON old.record_id=parent.record_id AND old.revision=parent.revision-1
+     WHERE parent.actor=h.actor AND parent.mutation_id=h.mutation_id AND parent.decision_id=h.decision_id
+       AND parent.operation='EDIT' AND parent.record_id IN (s.id,prev.state#>>'{record,climb,areaId}')
+       AND parent.state#>>'{record,parentId}'<>old.state#>>'{record,parentId}'
+       AND ((parent.record_id=s.id AND parent.state#>>'{record,kind}'='SECTOR'
+         AND old.state#>>'{record,parentId}'=prev.state#>>'{record,climb,areaId}'
+         AND parent.state#>>'{record,parentId}'=h.state#>>'{record,climb,areaId}')
+        OR (parent.record_id=prev.state#>>'{record,climb,areaId}' AND parent.state#>>'{record,kind}'='AREA'
+         AND parent.record_id=h.state#>>'{record,climb,areaId}'
+         AND old.state#>>'{record,parentId}'=prev.state#>>'{record,climb,regionId}'
+         AND parent.state#>>'{record,parentId}'=h.state#>>'{record,climb,regionId}'))
+       AND EXISTS (SELECT FROM jsonb_array_elements(m.request#>'{p,plan,actions}') WITH ORDINALITY t(act,n)
+         WHERE act->>'recordId'=parent.record_id AND act->>'decision'='correct'
+           AND act->'revision'=to_jsonb(old.revision)
+           AND m.request->'p'->'edits'->(n::int-1) @> jsonb_build_object('field','placeTree','finding',act->>'finding',
+             'value',jsonb_build_object('mode','move','kind',parent.state#>>'{record,kind}',
+               'to',jsonb_build_object('id',parent.state#>>'{record,parentId}'))))
+   )) ORDER BY h.revision),'[]')
+  FROM climbing.changes h
+  LEFT JOIN climbing.changes prev ON prev.record_id=h.record_id AND prev.revision=h.revision-1
+  LEFT JOIN climbing.mutations m ON m.actor=h.actor AND m.mutation_id=h.mutation_id AND h.revision>1
+  WHERE h.record_id=r.id AND h.revision BETWEEN 1 AND r.revision AND (h.revision<>r.revision OR h.state=r.state)
+ ) changes
+ FROM climbing.records r JOIN climbing.changes c ON c.record_id=r.id AND c.revision=1
+ JOIN climbing.records s ON s.id=r.state#>>'{record,parentId}'
+ JOIN climbing.records a ON a.id=s.state#>>'{record,parentId}'
+ JOIN climbing.records b ON b.id=a.state#>>'{record,parentId}'
+ WHERE r.id=ANY($1::text[]) AND r.revision BETWEEN 1 AND 128
+ AND c.actor='service:rockingest' AND c.operation='CREATE'
+ AND s.state#>>'{record,kind}'='SECTOR' AND a.state#>>'{record,kind}'='AREA'
+ AND b.state#>>'{record,kind}'='REGION' AND b.state#>>'{record,parentId}' IS NULL
+ AND NOT EXISTS (SELECT FROM (VALUES (r.state),(s.state),(a.state),(b.state)) refs(v)
+   WHERE v#>>'{record,visibility}' IS DISTINCT FROM 'PUBLIC' OR v#>>'{record,stage}'='ARCHIVED'
+    OR v#>'{record,obsolete}' IS NOT NULL OR coalesce(v#>>'{record,review}','ACCEPTED')<>'ACCEPTED'
+    OR v ?| ARRAY['reviewHold','pendingCorrections','pendingUpdate','pendingCompletion'])
+ AND r.state#>>'{record,climb,sectorId}'=s.id AND r.state#>>'{record,climb,areaId}'=a.id
+ AND r.state#>>'{record,climb,regionId}'=b.id AND r.state#>>'{record,climb,ownership}'='SECTOR'
+ AND r.state#>>'{record,climb,rockId}' IS NULL AND r.state#>>'{record,climb,routeId}' IS NULL
+ AND c.state#>>'{record,kind}'=c.state#>>'{contributions,0,fields,kind}'
+ AND c.state#>>'{record,parentId}'=s.id AND c.state#>>'{contributions,0,fields,parentId}'=s.id
+ AND c.state#>'{record,climb}'=c.state#>'{contributions,0,fields,climb}'
+ AND c.state#>'{record,sources}'=c.state#>'{contributions,0,fields,sources}'
+ AND jsonb_array_length(c.state->'contributions')=1`
+
+export const formationPacketsSQL=`SELECT mutation_id id,request_sha256 digest,request->'grant' AS "grant",request->'p' packet
+ FROM climbing.mutations WHERE actor='service:rockingest' AND mutation_id=ANY($1::uuid[])
+ AND response->'complete'='true'::jsonb AND response->>'payloadSha256'=request_sha256
+ AND response->>'id'=mutation_id::text AND response->'actions'=request#>'{p,plan,actions}'
+ AND request#>>'{grant,actor}' ~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
+ AND request#>>'{grant,id}' ~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
+ AND request#>>'{p,importer}' ~ '^[0-9a-f]{64}$'
+ AND response->>'idempotencyKey'=mutation_id::text AND response->'review'=request#>'{p,review}'
+ AND response->'sectorId'=request#>'{p,plan,sectorId}' AND request->>'after' ~ '^[0-9a-f]{64}$'`
+
+async function loadFormationHistory(query,graph,p,histories){
+  const targets=p.plan.subject==='physicalParent'?p.edits.flatMap(e=>e.value.members.map(m=>m.id)):
+    p.plan.actions.filter((a,i)=>p.edits[i].value.mode==='move').map(a=>a.recordId)
+  assert(targets.length<=128,'Too many formation dependencies')
+  const ids=targets.filter(id=>graph.get(id)?.corrections.climb)
+  if(!ids.length)return
+  const rows=(await query(formationHistorySQL,[ids])).rows
+  const keys=[...new Set(rows.flatMap(r=>r.changes.filter(e=>e.revision>1&&e.actor===actor).map(e=>e.mutation)))]
+  assert(keys.length<=128,'Too many formation amendments')
+  const packets={}
+  for(let i=0;i<keys.length;i+=8)
+    for(const item of (await query(formationPacketsSQL,[keys.slice(i,i+8)])).rows)packets[item.id]=item
+  histories.set('formation',{rows,packets})
+}
+
+// The signer pins CREATE to the original PDF. Independently replay the
+// private owner history at the write lock before using a copied ancestry.
+function directAncestry(graph,state,p,core,histories){
+  const {record:r}=state
+  const {rows,packets}=histories.get('formation')??{}
+  const row=rows?.find(x=>x.id===r.id)
+  assert(row?.revision===r.revision&&row.changes.length===r.revision,'Incomplete formation history '+r.id)
+  const {revision,area,region}=p.plan.context
+  assert.deepEqual(row.ancestry,{sector:{id:p.plan.sectorId,revision},area,region},'Stale formation ancestry '+r.id)
+  let current=row.changes[0].state
+  const claim=row.claim
+  assert.deepEqual(current,{record:current.record,createdByHuman:false,corrections:{},contributions:[claim]})
+  assert(current.record.revision===1&&current.record.id===r.id&&!current.record.review&&
+    claim.revision===1&&claim.withdrawn===false&&!claim.unverified&&!claim.markedReview&&
+    claim.key==='guide_index:'+r.id&&claim.claimIds.length===1,'Protected origin '+r.id)
+  available(current)
+  for(const [i,e] of row.changes.slice(1).entries()){
+    const revision=i+2,prev=current.record
+    assert(e.operation==='EDIT'&&e.revision===revision,'Broken formation history '+r.id)
+    if(e.actor==='service:rockexplorer:guide-stage'){
+      const stage=e.state.record.stage
+      assert(e.machineStage&&stage!=='ARCHIVED','Unverified stage change')
+      current={...current,record:{...prev,revision,stage},corrections:{...current.corrections,stage}}
+    }else{
+      const item=packets[e.mutation]
+      assert(e.actor===actor&&item&&item.id===e.mutation,'Missing service amendment '+r.id)
+      const {packet:q,grant:g,digest}=item
+      assert(q.contract==='rockingest.guide-revision.v1'&&q.operation==='AMEND'&&
+        q.request===e.mutation&&q.sourceId===p.sourceId&&q.guide===p.guide&&q.original===p.original&&
+        q.plan.sectorId===p.plan.sectorId&&q.review===digestValue(q.plan)&&digest===digestValue(q)&&
+        g.id===e.decision&&g.contract==='platform.guide-revision.v1'&&g.kind==='SERVICE'&&
+        g.operation===q.operation&&g.destination==='rockdb'&&g.manifest===digest&&g.importer===q.importer&&
+        g.request===q.request&&g.scope===q.scope&&g.original===q.original&&g.sector===q.plan.sectorId&&
+        g.actions===q.plan.actions.length&&g.actions===q.edits.length,'Unbound formation amendment '+r.id)
+      if(q.plan.subject==='placeTree'){
+        const {areaId,regionId}=e.state.record.climb
+        assert(e.reparent&&hex(q.plan.context.seal)&&!q.plan.actions.some(a=>a.recordId===r.id)&&
+          (prev.climb.areaId!==areaId||prev.climb.regionId!==regionId),'Unproven parent edit '+r.id)
+        const climb={...prev.climb,areaId,regionId}
+        current={...current,record:{...prev,climb,revision},corrections:{...current.corrections,climb}}
+      }else{
+        const at=q.plan.actions.findIndex(a=>a.recordId===r.id)
+        const edit=q.edits[at],old=current.contributions[0].fields.information?.gradeReadings??[]
+        assert(edit?.field===(r.kind==='PROBLEM'?'boulderGrades':'ropedFacts')&&
+          edit.value.gradeReadings?.length&&Object.keys(edit.value).length===1&&
+          !current.contributions[0].claimIds.includes(edit.assessment)&&
+          !edit.value.gradeReadings.some(x=>old.some(y=>y.id===x.id)),'Expected additive readings only')
+        current=climbFacts(new Map([[r.id,current],[r.parentId,graph.get(r.parentId)]]),
+          q,q.plan.actions[at],edit,core,new Map())
+      }
+    }
+    assert(isDeepStrictEqual(current,e.state),'Unexpected formation change '+r.id+' r'+revision)
+  }
+  assert(isDeepStrictEqual(current,state),'Stale formation proof '+r.id)
+  assert.deepEqual(state.corrections.climb,r.climb,'Unbound ancestry correction')
+  assert.deepEqual({...claim.fields.climb,areaId:r.climb.areaId,regionId:r.climb.regionId},r.climb,
+    'Physical ownership changed')
+  return claim.claimIds[0]
+}
+
 // A physical parent is a sector amendment. Witnesses are read dependencies,
 // never implicit moves or new child records. Use hierarchy for the later move.
-function physicalParents(graph,p,core){
+function physicalParents(graph,p,core,histories){
   const {sectorId,context,actions}=p.plan
   const {revision,area,region}=context
   assert.deepEqual(context,{revision,area,region})
@@ -702,14 +847,17 @@ function physicalParents(graph,p,core){
       available(state)
       assert(!state.createdByHuman&&!state.confirmations?.length&&!state.priorEditions?.length&&
         !state.producerMarks?.length&&!state.beforeArchiveStage&&!state.routeHistory&&!r.review&&
-        !['parentId','climb','sources'].some(k=>Object.hasOwn(state.corrections,k)),'Protected child '+child)
+        !['parentId','sources'].some(k=>Object.hasOwn(state.corrections,k)),'Protected child '+child)
       const c=r.climb
       assert(type===r.kind&&(type==='PROBLEM'||type==='ROUTE'&&kind==='CLIFF')&&r.name===current&&
         r.parentId===sectorId&&c?.ownership==='SECTOR'&&!c.rockId&&!c.routeId&&c.sectorId===sectorId&&
         c.areaId===origin.areaId&&c.regionId===origin.regionId,'Wrong witness type, identity or ancestry '+child)
+      const inherited=Object.hasOwn(state.corrections,'climb')
+      if(inherited)assert.equal(directAncestry(graph,state,p,core,histories),beforeEvidence,
+        'Expected original listing evidence '+child)
       const active=state.contributions.filter(x=>!x.withdrawn),claim=active[0]
       assert(active.length===1&&claim.key==='guide_index:'+child&&!claim.unverified&&!claim.markedReview&&
-        claim.fields.kind===type&&claim.fields.parentId===sectorId&&digestValue(claim.fields.climb)===digestValue(c)&&
+        claim.fields.kind===type&&claim.fields.parentId===sectorId&&(inherited||digestValue(claim.fields.climb)===digestValue(c))&&
         claim.fields.sources.length===1&&r.sources.length===1,'Expected one current guide index witness '+child)
       const source=claim.fields.sources[0]
       assert(source.kind==='file'&&!source.url&&source.sourceId===p.sourceId&&source.guide===p.guide&&
@@ -754,8 +902,14 @@ export function hierarchy(graph,p,core,histories){
     const state=graph.get(a.recordId),r=state?.record
     assert(r?.id===a.recordId&&r.revision===a.revision&&r.visibility==='PUBLIC'&&!r.obsolete,
       'Missing, stale or unavailable hierarchy target '+a.recordId)
+    const inherited=Object.hasOwn(state.corrections,'climb')
+    if(inherited){
+      assert(!destination&&!restoring&&p.edits[i].value.mode==='move'&&r.parentId===sectorId&&
+        r.climb?.ownership==='SECTOR'&&!r.climb.rockId&&!r.climb.routeId,'Protected physical placement')
+      directAncestry(graph,state,p,core,histories)
+    }
     assert(!state.createdByHuman&&!state.confirmations?.length&&!state.reviewHold&&!state.pendingUpdate&&
-      !state.pendingCorrections&&!r.review&&!state.corrections.climb&&!Object.hasOwn(state.corrections,'parentId')&&
+      !state.pendingCorrections&&!r.review&&!Object.hasOwn(state.corrections,'parentId')&&
       !state.priorEditions?.length&&!state.producerMarks?.length,'Protected hierarchy or pending record '+r.id)
     const item=p.edits[i],{value,assessment}=item
     assert.deepEqual(item,{field:'hierarchy',value,assessment,finding:a.finding})
@@ -810,9 +964,9 @@ export function hierarchy(graph,p,core,histories){
         labelsOnly.add(r.id)
       }else assert(mode==='move'&&old.id!==parent.id,'Expected a changed physical parent')
     }
-    return {state,r,value,assessment,old,parent}
+    return {state,r,value,assessment,old,parent,inherited}
   })
-  for(const {state,r,value,assessment,old,parent,dependency} of entries){
+  for(const {state,r,value,assessment,old,parent,dependency,inherited} of entries){
     if(value.mode==='refresh'){
       assert(restored.has(dependency.id),'Refresh requires a restored dependency')
       changed.set(r.id,{...state,record:{...r,revision:r.revision+1}})
@@ -837,7 +991,7 @@ export function hierarchy(graph,p,core,histories){
         'Prior gallery still cites this climb, review the relationship first')
     }
     const placement={...target,ownership:'ROCK',rockId:parent.id}
-    let next
+    let next,protectedState=state
     if(value.mode==='restore')next=restore(state,p,value,assessment,placement,core)
     else{
       const current=state.contributions.filter(c=>!c.withdrawn),claim=current[0]
@@ -846,7 +1000,7 @@ export function hierarchy(graph,p,core,histories){
         claim.fields.sources[0].sourceId===p.sourceId,'Expected a single matching guide contribution')
       assert(r.climb&&r.climb.areaId===origin.areaId&&r.climb.regionId===origin.regionId&&
         !r.climb.processing?.some(x=>x.sourceAssessment),'Owner placement assessment required')
-      assert.deepEqual(claim.fields.climb,r.climb,'Source and displayed placement differ')
+      if(!inherited)assert.deepEqual(claim.fields.climb,r.climb,'Source and displayed placement differ')
       const climb={...r.climb,...placement}
       const addition={}
       if(Object.hasOwn(value,'label')){
@@ -864,13 +1018,19 @@ export function hierarchy(graph,p,core,histories){
       }
       const revised={...claim,revision:claim.revision+1,fields:{...claim.fields,parentId:parent.id,climb,...addition},
         claimIds:[...new Set([...claim.claimIds,assessment,p.original])]}
-      next=core.contribute(state,revised)
+      // The authorized move incorporates the proven copied ancestry into
+      // the new claim. Only that machine overlay is superseded.
+      if(inherited){
+        protectedState={...state,corrections:{...state.corrections}}
+        delete protectedState.corrections.climb
+      }
+      next=core.contribute(protectedState,revised)
       assert.deepEqual(next.contributions.at(-1),revised)
       assert.deepEqual(next.record,{...r,parentId:parent.id,climb,...addition,revision:r.revision+1},'Unexpected change outside placement or label')
     }
     assert.equal(next.record.revision,r.revision+1)
     for(const k of ['corrections','ratingAuthority','providerMedia','suppressedMediaIds','confirmations'])
-      assert.deepEqual(next[k],state[k],'Protected '+k)
+      assert.deepEqual(next[k],protectedState[k],'Protected '+k)
     assert.deepEqual(next.record.media,r.media,'Gallery would change')
     if(r.presentation)assert.deepEqual(next.record.presentation,r.presentation,'Presentation would change')
     changed.set(r.id,next)
@@ -4195,7 +4355,7 @@ export function revise(graph,p,core,histories=new Map()){
     assert(hex(p.plan.context.seal),'Preview the complete tree before signing')
     return projectTree(graph,p,core,histories).changes
   }
-  if(p.plan.subject==='physicalParent')return physicalParents(graph,p,core)
+  if(p.plan.subject==='physicalParent')return physicalParents(graph,p,core,histories)
   if(p.plan.subject==='hierarchy')return hierarchy(graph,p,core,histories)
   const changed=new Map(),sector=graph.get(p.plan.sectorId).record
   assert(sector.kind==='SECTOR'&&sector.stage!=='ARCHIVED'&&!sector.obsolete&&sector.visibility==='PUBLIC')
@@ -4518,6 +4678,7 @@ async function run(){
       const photos=audited.filter(id=>histories.get(id)?.some(e=>e.field==='climb'&&!e.machine))
       if(photos.length)for(const row of (await query(treePhotoSQL,[photos])).rows)histories.get(row.record_id).push(row)
     }
+    if(formation||repair)await loadFormationHistory(query,graph,p,histories)
     const beforeAliasesForFormation=formation?await aliases():[]
     assert(!beforeAliasesForFormation.length,'Formation identity already aliased')
     let beforeAliases=repair?await aliases():[]

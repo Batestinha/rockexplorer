@@ -91,30 +91,31 @@ def canonical(value):
                       allow_nan=False).encode()
 
 
-def grade_packets(query, rows):
-    # Fetch each committed packet once even for a batch of witnesses from
-    # the same amendment. Never follow a packet or path supplied by a caller.
-    ids = {step['mutation'] for row in rows for step in (row.get('changes') or [])
+def template(name):
+    # Same private snapshot and receipt predicates as the locked owner.
+    source = Path(__file__).with_name('guide-revision.mjs').read_text()
+    return source.split('export const ' + name + '=`', 1)[1].split('`', 1)[0]
+
+
+def revision_packets(query, rows):
+    ids = {step['mutation'] for row in rows for step in row['changes']
            if step['revision'] > 1 and step['actor'] == 'service:rockingest'}
-    require(len(ids) <= 128 and all(str(UUID(k)) == k for k in ids), 'Invalid grade mutation set')
+    require(len(ids) <= 128 and all(str(UUID(k)) == k for k in ids), 'Invalid witness mutation set')
     packets = {}
     keys = sorted(ids)
     for start in range(0, len(keys), 8):
         batch = ','.join("'" + k + "'" for k in keys[start:start + 8])
-        for item in query("""SELECT coalesce(json_agg(json_build_object(
-            'id',mutation_id,'digest',request_sha256,'grant',request->'grant','packet',request->'p')),'[]')
-          FROM climbing.mutations WHERE actor='service:rockingest' AND mutation_id IN (""" + batch + """)
-            AND response->'complete'='true'::jsonb AND response->>'payloadSha256'=request_sha256
-            AND response->>'id'=mutation_id::text AND response->'actions'=request#>'{p,plan,actions}'"""):
+        sql = template('formationPacketsSQL').replace('$1', 'ARRAY[' + batch + ']')
+        for item in query("SELECT coalesce(json_agg(h),'[]') FROM (" + sql + ") h"):
             packet = item['packet']
             require(isinstance(packet, dict) and sha(canonical(packet)) == item['digest'],
-                    'Grade packet differs from the committed manifest')
+                    'Witness packet differs from the committed manifest')
             packets[item['id']] = item
-    require(set(packets) == ids, 'Missing completed grade mutation')
+    require(set(packets) == ids, 'Missing completed witness mutation')
     return packets
 
 
-def append_readings(state, step, item, original, source, guide):
+def apply_revision(state, step, item, original, source, guide):
     p, grant = item['packet'], item['grant']
     r, claim = state['record'], state['contributions'][0]
     plan = p['plan']
@@ -125,8 +126,19 @@ def append_readings(state, step, item, original, source, guide):
             and grant['manifest'] == item['digest'] and grant['importer'] == p['importer']
             and grant['scope'] == p['scope'] and grant['actions'] == len(plan['actions']) == len(p['edits'])
             and grant['original'] == p['original'] == original and p['sourceId'] == source and p['guide'] == guide
-            and plan['subject'] == 'climbing' and plan['sectorId'] == grant['sector'] == r['parentId'],
-            'Unbound grade amendment')
+            and plan['sectorId'] == grant['sector'] == r['parentId'],
+            'Unbound witness amendment')
+    if plan['subject'] == 'placeTree':
+        before, after = r['climb'], step['state']['record']['climb']
+        expected = dict(before, areaId=after['areaId'], regionId=after['regionId'])
+        require(step.get('reparent') is True and before != expected and
+                re.fullmatch('[a-f0-9]{64}', plan['context']['seal'] or '') and
+                p['review'] == sha(canonical(plan)) and
+                all(a['recordId'] != r['id'] for a in plan['actions']),
+                'Missing sealed parent transition for ' + r['id'])
+        return dict(state, record=dict(r, revision=r['revision'] + 1, climb=expected),
+                    corrections=dict(state['corrections'], climb=expected))
+    require(plan['subject'] == 'climbing', 'Unsupported witness amendment')
     matches = [(a, e) for a, e in zip(plan['actions'], p['edits']) if a['recordId'] == r['id']]
     require(len(matches) == 1, 'Expected one grade action for the witness')
     action, edit = matches[0]
@@ -168,51 +180,31 @@ def check_changes(row, original, source, guide):
             stage = step['state']['record']['stage']
             require(step['machineStage'] is True and stage != 'ARCHIVED', 'Unverified stage change')
             state = dict(state, record=dict(state['record'], stage=stage, revision=revision),
-                         corrections={'stage': stage})
+                         corrections=dict(state['corrections'], stage=stage))
         else:
             require(step['actor'] == 'service:rockingest', 'Protected witness change')
-            state = append_readings(state, step, row['packets'][step['mutation']], original, source, guide)
-        require(canonical(state) == canonical(step['state']), 'Unexpected witness change')
+            state = apply_revision(state, step, row['packets'][step['mutation']], original, source, guide)
+        require(canonical(state) == canonical(step['state']),
+                f"Unexpected witness change {row['id']} at revision {revision}")
 
 
 def history(query, heads):
-    require(1 <= len(heads) <= 128 and all(str(UUID(k)) == k for k in heads),
-            'Use 1–128 canonical witness IDs')
+    require(1 <= len(heads) <= 128 and all(str(UUID(k)) == k for k in heads)
+            and all(type(n) is int and 1 <= n <= 128 for n in heads.values()),
+            'Use 1–128 canonical witness IDs and revisions 1–128')
     ids = ','.join("'" + k + "'" for k in heads)
-    # Keep the original contribution for resolution against immutable CREATE.
-    # Only expand history when a contribution changed, including a reversion.
-    rows = query("""SELECT coalesce(json_agg(json_build_object(
-        'id',r.id,'revision',r.revision,'mutation',c.mutation_id,
-        'decision',c.decision_id,'claim',c.state#>'{contributions,0}',
-        'changes',CASE WHEN c.state->'contributions'=r.state->'contributions'
-          AND NOT EXISTS (SELECT FROM climbing.changes x WHERE x.record_id=r.id
-            AND x.revision BETWEEN 2 AND r.revision-1
-            AND x.state->'contributions' IS DISTINCT FROM c.state->'contributions') THEN NULL
-          ELSE coalesce((SELECT json_agg(json_build_object('revision',h.revision,'actor',h.actor,
-            'operation',h.operation,'state',h.state,'decision',h.decision_id,'mutation',h.mutation_id,
-            'machineStage',m.request->>'operation'='GUIDE_STAGE'
-              AND m.request->>'mutation'=h.mutation_id::text
-              AND m.request->>'planHash' ~ '^[0-9a-f]{64}$'
-              AND h.decision_id='guide-stage:'||(m.request->>'planHash')) ORDER BY h.revision)
-            FROM climbing.changes h LEFT JOIN climbing.mutations m
-              ON h.actor='service:rockexplorer:guide-stage' AND m.actor=h.actor AND m.mutation_id=h.mutation_id
-            WHERE h.record_id=r.id AND h.revision BETWEEN 1 AND least(r.revision,128)
-              AND (h.revision<>r.revision OR h.state=r.state)), '[]'::json) END)),'[]')
-      FROM climbing.records r JOIN climbing.changes c ON c.record_id=r.id AND c.revision=1
-      WHERE r.id IN (""" + ids + """) AND c.actor='service:rockingest' AND c.operation='CREATE'
-        AND r.state#>>'{record,visibility}'='PUBLIC' AND r.state#>>'{record,stage}'<>'ARCHIVED'
-        AND c.state->>'createdByHuman'='false' AND r.state->>'createdByHuman'='false'
-        AND jsonb_array_length(c.state->'contributions')=1
-        AND r.state#>'{record,sources}'=c.state#>'{contributions,0,fields,sources}'
-        AND r.state#>>'{record,parentId}'=c.state#>>'{contributions,0,fields,parentId}'
-        AND r.state#>'{record,climb}'=c.state#>'{contributions,0,fields,climb}'
-        AND r.state#>>'{record,climb,ownership}'='SECTOR'""")
-    require(len(rows) == len(heads) and {x['id']: x['revision'] for x in rows} == heads,
-            'Missing, stale or changed direct index witness')
-    packets = grade_packets(query, rows)
+    rows = query("SELECT coalesce(json_agg(h),'[]') FROM (" +
+                 template('formationHistorySQL').replace('$1', 'ARRAY[' + ids + ']') + ") h")
+    current = {row['id']: row['revision'] for row in rows}
+    missing = heads.keys() - current.keys()
+    require(not missing and len(rows) == len(heads),
+            'Missing direct index witness or protected, disconnected or changed ancestry. '
+            'Inspect the child and public parents ' + ', '.join(sorted(missing)[:4]))
+    for rid, revision in heads.items():
+        require(current[rid] == revision, f'Stale witness {rid}. Current revision {current[rid]}')
+    packets = revision_packets(query, rows)
     for row in rows:
-        if row.get('changes') is not None:
-            row['packets'] = packets
+        row['packets'] = packets
     return rows
 
 
@@ -246,23 +238,54 @@ def resolve(rows, pins, original, source_id):
                 entry['kind'] in ('PROBLEM', 'ROUTE') and entry['kind'] == fields['kind'] == row['claim']['fields']['kind'] and
                 entry['sector'] == fields['parentId'] == row['claim']['fields']['parentId'],
                 'Original, source, type or sector differs from signed index for ' + rid)
-        if row.get('changes') is not None:
-            check_changes(row, original, source_id, entry['book'])
+        require(canonical(row['claim']) == canonical(claim), 'Changed original index contribution for ' + rid)
+        check_changes(row, original, source_id, entry['book'])
         result[rid] = dict(original=original, sourceId=source_id, guide=entry['book'], sectorId=entry['sector'],
                            page=entry['page'], beforeEvidence=entry['evidence'], manifest=pin['manifest'])
+        if any(s.get('reparent') for s in row['changes']):
+            result[rid]['ancestry'] = dict(row['ancestry'], revision=row['revision'],
+                                           treeRevisions=[s['revision'] for s in row['changes'] if s.get('reparent')])
     return result
 
 
-def verify(packet, query, pins):
-    members = [m for e in packet['edits'] for m in e['value']['members']]
+def corrected(packet, chart):
+    if packet['plan']['subject'] == 'physicalParent':
+        targets = [m for e in packet['edits'] for m in e['value']['members']]
+    else:
+        targets = [dict(id=a['recordId'], revision=a['revision'])
+                   for a, e in zip(packet['plan']['actions'], packet['edits'], strict=True)
+                   if e['value']['mode'] == 'move']
+    return [m for m in targets if 'climb' in chart[m['id']]['state']['corrections']]
+
+
+def verify(packet, query, pins, members=None):
+    if members is None:
+        members = [m for e in packet['edits'] for m in e['value']['members']]
     heads = {m['id']: m['revision'] for m in members}
     require(len(heads) == len(members), 'Duplicate formation witnesses')
-    found = resolve(history(query, heads), pins, packet['original'], packet['sourceId'])
+    rows = history(query, heads)
+    found = resolve(rows, pins, packet['original'], packet['sourceId'])
     for member in members:
         evidence = found[member['id']]
         require(evidence['guide'] == packet['guide'] and evidence['sectorId'] == packet['plan']['sectorId']
-                and evidence['beforeEvidence'] == member['beforeEvidence'],
+                and (packet['plan'].get('subject') == 'hierarchy'
+                     or evidence['beforeEvidence'] == member['beforeEvidence']),
                 'Formation witness differs from retained signed listing')
+        if packet['plan'].get('subject') == 'hierarchy':
+            require('ancestry' in evidence, 'Missing machine ancestry for direct move')
+        if 'ancestry' in evidence:
+            scope = evidence['ancestry']
+            context = packet['plan']['context']
+            require(all(scope[k] == context[k] for k in ('area', 'region')) and
+                    scope['sector'] == dict(id=evidence['sectorId'], revision=context['revision']),
+                    'Stale formation ancestry for ' + member['id'])
+    # Forward private proof once per mutation, only for corrected children.
+    copied = [row for row in rows if 'ancestry' in found[row['id']]]
+    if copied:
+        packets = rows[0]['packets']
+        for row in copied:
+            del row['packets']
+        return dict(rows=copied, packets=packets)
 
 
 def retired_positions(packet, pairs, query, pins, sql):

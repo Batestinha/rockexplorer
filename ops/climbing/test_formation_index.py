@@ -24,7 +24,9 @@ class FormationIndex(unittest.TestCase):
         entry = dict(book='Shared', id=self.child, sha256=self.digest, evidence=self.evidence,
                      page=self.digest[:16]+'-6', kind='PROBLEM', sector=self.sector, rock=None)
         self.claim = dict(key='guide_index:'+self.child, claimIds=[self.evidence], revision=1, withdrawn=False,
-                          fields=dict(kind='PROBLEM', parentId=self.sector, sources=[self.source_ref]))
+                          fields=dict(kind='PROBLEM', parentId=self.sector, sources=[self.source_ref],
+                                      climb=dict(ownership='SECTOR', sectorId=self.sector, areaId=str(uuid4()),
+                                                 regionId=str(uuid4()), rockId=None, routeId=None)))
         records = json.dumps([dict(id=self.child, contribution=self.claim)]).encode()
         draft = json.dumps(dict(idempotencyKey=mutation, climbs=[entry], recordsSha256=index.sha(records),
                                 contract='rocksuite.reviewed-guide-index.v1', reader='atlas-listings-v2')).encode()
@@ -37,6 +39,8 @@ class FormationIndex(unittest.TestCase):
         self.member = dict(id=self.child, revision=2, beforeEvidence=self.evidence)
         self.packet = dict(original=self.digest, sourceId=self.source, guide='Shared', plan=dict(sectorId=self.sector),
                            edits=[dict(value=dict(members=[self.member]))])
+
+        self.stage_history()
 
     def verify(self, **args):
         index.verify(dict(self.packet, **args), lambda _: [self.row], self.pins)
@@ -77,7 +81,8 @@ class FormationIndex(unittest.TestCase):
     def test_history(self):
         def query(sql):
             for part in ('c.revision=1', "c.actor='service:rockingest'", "c.operation='CREATE'",
-                         "r.state#>>'{record,visibility}'='PUBLIC'", "c.state->'contributions'=r.state->'contributions'"):
+                         "v#>>'{record,visibility}' IS DISTINCT FROM 'PUBLIC'", 'pendingCorrections',
+                         'parent.mutation_id=h.mutation_id', 'h.state=r.state'):
                 self.assertIn(part, sql)
             return []
         with self.assertRaisesRegex(ValueError, 'Missing'):
@@ -141,18 +146,21 @@ class FormationIndex(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.verify()
 
-    def amendment(self):
+    def stage_history(self):
         state = dict(record=dict(id=self.child, revision=1, kind='PROBLEM', parentId=self.sector,
-                                 visibility='PUBLIC', stage='DEVELOPMENT_STARTED'),
+                                 visibility='PUBLIC', stage='DEVELOPMENT_STARTED', climb=self.claim['fields']['climb']),
                      corrections={}, createdByHuman=False, contributions=[self.claim])
         self.steps = [dict(revision=1, state=state)]
         self.row['changes'] = self.steps
-        self.row['revision'] = self.member['revision'] = 3
+        self.row['revision'] = self.member['revision'] = 2
         stage = 'DEVELOPMENT_ADVANCED'
         before = dict(state, record=dict(state['record'], stage=stage, revision=2), corrections=dict(stage=stage))
         self.steps.append(dict(revision=2, state=before, actor='service:rockexplorer:guide-stage',
                                operation='EDIT', machineStage=True))
         self.packets = []
+
+    def amendment(self):
+        self.stage_history()
         self.add_grade('1')
 
     def add_grade(self, label):
@@ -189,7 +197,7 @@ class FormationIndex(unittest.TestCase):
             self.assertIn("response->'complete'='true'", sql)
             self.assertIn("response->'actions'=request#>'{p,plan,actions}'", sql)
             return self.packets
-        index.verify(self.packet, query, self.pins)
+        return index.verify(self.packet, query, self.pins)
 
     def test_multiple_additive_observations_keep_original(self):
         self.amendment()
@@ -325,3 +333,93 @@ class FormationIndex(unittest.TestCase):
         draft_path.write_bytes(b'{}')
         with self.assertRaisesRegex(ValueError, 'Changed retained'):
             resolve()
+
+    def tree(self, field='areaId'):
+        prior = self.steps[-1]['state']
+        revision = len(self.steps) + 1
+        climb = dict(prior['record']['climb'], **{field: str(uuid4())})
+        state = dict(prior, corrections=dict(prior['corrections'], climb=climb),
+                     record=dict(prior['record'], revision=revision, climb=climb))
+        mutation, decision = str(uuid4()), str(uuid4())
+        self.steps.append(dict(revision=revision, actor='service:rockingest', operation='EDIT',
+                               mutation=mutation, decision=decision, reparent=True, state=state))
+        action = dict(recordId=self.sector if field == 'areaId' else climb['areaId'], revision=2,
+                      decision='correct', finding=index.sha(b'move'))
+        plan = dict(subject='placeTree', sectorId=self.sector, actions=[action],
+                    context=dict(revision=2, seal=index.sha(b'seal')))
+        packet = dict(contract='rockingest.guide-revision.v1', operation='AMEND', sourceId=self.source,
+                      original=self.digest, guide='Shared', request=mutation, scope='scope', importer='pin',
+                      plan=plan, review=index.sha(index.canonical(plan)),
+                      edits=[dict(field='placeTree', finding=action['finding'], value=dict(mode='move'))])
+        digest = index.sha(index.canonical(packet))
+        grant = dict(id=decision, contract='platform.guide-revision.v1', operation='AMEND', destination='rockdb',
+                     manifest=digest, kind='SERVICE', original=self.digest, request=mutation, sector=self.sector,
+                     actions=1, scope='scope', importer='pin')
+        self.packets.append(dict(id=mutation, packet=packet, grant=grant, digest=digest))
+        self.member['revision'] = self.row['revision'] = revision
+        self.row['ancestry'] = dict(sector=dict(id=self.sector, revision=3),
+                                    area=dict(id=climb['areaId'], revision=2),
+                                    region=dict(id=climb['regionId'], revision=4))
+        self.packet['plan']['context'] = dict(revision=3, area=self.row['ancestry']['area'],
+                                              region=self.row['ancestry']['region'])
+
+    def test_sealed_reparent_and_separate_move(self):
+        self.tree()
+        audit = self.check_amendment()
+        self.assertEqual(len(audit['rows']), 1)
+        self.assertEqual(len(audit['packets']), 1)
+        self.assertNotIn('packets', audit['rows'][0])
+        action = dict(recordId=self.child, revision=3)
+        move = dict(self.packet, plan=dict(self.packet['plan'], subject='hierarchy', actions=[action]),
+                    edits=[dict(value=dict(mode='move'))])
+        chart = {self.child: dict(state=self.steps[-1]['state'])}
+        members = index.corrected(move, chart)
+        self.assertEqual(members, [dict(id=self.child, revision=3)])
+        def query(sql):
+            return [self.row] if 'FROM climbing.records' in sql else self.packets
+        index.verify(move, query, self.pins, members)
+        with patch.dict(move['plan']['context'], revision=2), self.assertRaises(ValueError):
+            index.verify(move, query, self.pins, members)
+
+    def test_inherited_inspection_reports_current_heads_and_original_listing(self):
+        self.tree()
+        def query(sql):
+            return [self.row] if 'FROM climbing.records' in sql else self.packets
+        rows = index.history(query, {self.child: 3})
+        proof = index.resolve(rows, self.pins, self.digest, self.source)[self.child]
+        self.assertEqual(proof['ancestry'], dict(self.row['ancestry'], revision=3, treeRevisions=[3]))
+        self.assertEqual(proof['beforeEvidence'], self.evidence)
+        self.assertEqual(proof['manifest'], self.pin['manifest'])
+        self.assertFalse({'changes', 'packets', 'decision', 'claim'} & proof.keys())
+        with patch.dict(self.row['ancestry']['sector'], id=str(uuid4())), self.assertRaisesRegex(
+                ValueError, 'Stale formation ancestry'):
+            self.check_amendment()
+
+    def test_multiple_moves_and_readings(self):
+        self.amendment()
+        self.tree()
+        self.tree('regionId')
+        self.add_grade('2')
+        self.check_amendment()
+        with patch.dict(self.steps[3], reparent=False), self.assertRaises(ValueError):
+            self.check_amendment()
+
+    def test_protect_entire_parent_transition(self):
+        self.tree()
+        step = self.steps[-1]
+        state = step['state']
+        for target, delta in [
+            (step, dict(actor='user')), (step, dict(decision='wrong')), (step, dict(reparent=False)),
+            (state, dict(reviewHold={})), (state, dict(pendingCorrections={})), (state, dict(corrections={})),
+            (self.steps[1]['state']['record'], dict(name='reverted')),
+            (state['record'], dict(name='edited')), (state['record'], dict(media=[{}])),
+            (state['record']['climb'], dict(rockId=str(uuid4()))), (state['record']['climb'], dict(ownership='ROCK')),
+            (self.packets[0]['grant'], dict(kind='USER')), (self.packets[0]['grant'], dict(manifest='other')),
+            (self.packet['plan']['context'], dict(region=dict(id=str(uuid4()), revision=4))),
+            (self.member, dict(revision=2)), (self.row, dict(changes=self.steps[1:])),
+        ]:
+            with self.subTest(delta=delta), patch.dict(target, delta), self.assertRaises(ValueError):
+                self.check_amendment()
+        self.packets.clear()
+        with self.assertRaisesRegex(ValueError, 'Missing completed'):
+            self.check_amendment()
