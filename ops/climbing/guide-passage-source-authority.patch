@@ -1,0 +1,147 @@
+--- a/project.py
++++ b/project.py
+@@ -71,7 +71,7 @@
+     source=Path('ops/guide-revision.mjs').read_text()
+     return source.split('export const '+name+'=`',1)[1].split('`',1)[0]
+
+-def access_scope(target,sector,revision,original):
++def access_scope(target,sector,revision,original,child=None):
+     from authorize import digest
+     sql=spatial_template('accessScopeSQL').replace('$1',literal(target)).replace('$2',literal(sector))
+     contexts=query("SELECT coalesce(json_agg(e.scope),'[]') FROM ("+sql+") e")
+@@ -86,6 +86,35 @@
+           and ((scope['kind']=='AREA' and anchor['parent']==target)
+                or (scope['kind']=='PARKING' and sector in scope['links'] and anchor['parent']==scope['parent'])),
+           'Use a current published unprotected child sector or linked sector')
++    if child is not None:
++        ref=next((x for x in scope['dependencies'] if x['id']==child),None)
++        check(scope['kind']=='AREA' and ref and ref['kind']=='SECTOR' and ref['parent']==target
++              and ref.get('legacy') and literal(child)=="'"+child+"'",'Expected a direct public passage child')
++        sql=spatial_template('passageSourceSQL').replace('$1',literal(child)).replace('$2',literal(target))
++        proof,=query("SELECT json_agg(q) FROM ("+sql+") q")
++        reason=proof['refusal']
++        binding=proof['binding']
++        if not reason and binding['basis']=='GUIDE_DESCRIPTION':
++            inputs=proof['inputs']
++            request=inputs['request']
++            if (digest(request)!=binding['evidence'] or
++                any(digest(inputs[k])!=request[k].get(child) for k in ('before','after'))):
++                reason='Guide description request or state digest mismatch'
++        if not reason and (binding['revision']!=ref['revision'] or
++                binding['descriptionSha256']!=ref['legacy']['descriptionSha256']):
++            reason='Historical child changed during inspection'
++        if not reason and (ref['status']!='UNCHANGED' or ref['legacy']['directions']):
++            reason='Protected child, overlay or explicit directions'
++        if not reason:
++            policy=read(Path('proof/library.json'))
++            key=binding['original']
++            docs=[d for d in policy['documents'] if d['id']==key]
++            if (key in policy['web'] or key in policy.get('held',[]) or len(docs)!=1 or
++                docs[0].get('authorized',True) is not True or binding['chapter'] not in
++                [(docs[0].get('edition') or {}).get(k) for k in ('file','title')]):
++                reason='Historical chapter is held, unregistered, ambiguous or mismatched'
++        if reason:scope['passageRefusal']=reason
++        else:scope['passageSource']=binding
+     return dict(scope=scope,seal=digest(scope),sectorRevision=anchor['revision'])
+
+ def spatial_history():
+@@ -139,11 +168,12 @@
+     if any('accessSectorId' in v for v in p['inspect']):
+         check(len(rows)==1 and not read(Path('assets.json')),'One independent access inspection')
+         v,=p['inspect']
+-        check(set(v)=={'id','revision','accessSectorId','inspectionId'} and type(v['revision']) is int
++        check(set(v)-{'passageSectorId'}=={'id','revision','accessSectorId','inspectionId'} and type(v['revision']) is int
++              and ('passageSectorId' not in v or type(v['passageSectorId']) is str)
+               and all(literal(v[k])=="'"+v[k]+"'" for k in ('id','accessSectorId','inspectionId')),
+               'Use exact public access references')
+         rows[0].update(inspectionId=v['inspectionId'],
+-            independentAccess=access_scope(v['id'],v['accessSectorId'],v['revision'],p['original']))
++            independentAccess=access_scope(v['id'],v['accessSectorId'],v['revision'],p['original'],v.get('passageSectorId')))
+     if any('spatialHistory' in v for v in p['inspect']):
+         check(len(rows)==1 and not read(Path('assets.json')),'One spatial history target without assets')
+         v,=p['inspect']
+@@ -396,7 +426,15 @@
+     if packets[0]['edits'][0]['field']=='independentAccess':
+         p,=packets
+         a,=p['plan']['actions']
+-        history['accessScope']=access_scope(a['recordId'],p['plan']['sectorId'],a['revision'],p['original'])['scope']
++        value=p['edits'][0]['value']
++        binding=value.get('passageSource')
++        target=binding['areaId'] if binding else a['recordId']
++        revision=value['areaRevision'] if value.get('repairSource') else a['revision']
++        scope=access_scope(target,p['plan']['sectorId'],revision,p['original'],
++                           binding['sectorId'] if binding else None)['scope']
++        check('passageRefusal' not in scope,scope.get('passageRefusal'))
++        check(scope.get('passageSource')==binding,'Reinspect the exact historical child and chapter')
++        history['accessScope']=scope
+     if packets[0]['edits'][0]['field']=='locationHint':
+         sealed=Path('ops/guide-revision.mjs').read_text().split('export const gradeDeliverySQL=`',1)[1].split('`',1)[0]
+         rows=query("SELECT coalesce(json_agg(g),'[]') FROM ("+sealed.replace('$1',literal(packets[0]['sourceId'])).replace(
+--- a/authorize.py
++++ b/authorize.py
+@@ -96,6 +96,8 @@
+             check(proof['seal']==p['edits'][0]['value']['seal']==digest(proof['scope'])
+                   and proof['scope']['origin']['original']==p['original']
+                   and proof['scope']['origin']['source']==p['sourceId'],'Independent access binding drift')
++            check(proof['scope'].get('passageSource')==p['edits'][0]['value'].get('passageSource'),
++                  'Historical passage scope changed')
+         if p['plan']['subject']=='placeTree':
+             seal=p['plan']['context']['seal']
+             tree=read(Path('projection.json'))['tree']
+@@ -386,7 +388,20 @@
+     if any(e.get('field')=='independentAccess' for e in packet['edits']):
+         policy=read(root/'library.json')
+         docs=[d for d in policy['documents'] if d['id']==chapter]
+-        check((root/'authorized').read_text().splitlines()==[chapter] and chapter not in policy['web']
++        originals={chapter}
++        binding=packet['edits'][0]['value'].get('passageSource')
++        if binding:
++            key=binding['original']
++            originals.add(key)
++            matches=[d for d in policy['documents'] if d['id']==key]
++            check(len(matches)==1 and matches[0].get('authorized',True) is True and key not in policy['web']
++                  and key not in policy['held'] and binding['chapter'] in
++                  [(matches[0].get('edition') or {}).get(k) for k in ('file','title')]
++                  and read(root/'passage-source.json')==dict(decision=digest({k:v for k,v in packet.items()
++                      if k not in ('request','scope')})),'Held or unverified historical chapter or decision')
++            with Path(read(root/'source-paths.json')[key]).open('rb') as f:
++                check(hashlib.file_digest(f,'sha256').hexdigest()==key,'Changed historical passage original')
++        check((root/'authorized').read_text().splitlines()==sorted(originals) and chapter not in policy['web']
+               and chapter not in policy.get('held',[]) and len(docs)==1 and docs[0].get('authorized',True) is True
+               and packet['guide'] in [(docs[0].get('edition') or {}).get(k) for k in ('file','title')],
+               'Use the authenticated guide edition for independent access')
+@@ -605,6 +620,8 @@
+ def snapshot(p,after=False,*,planned=frozenset()):
+     if p['plan']['subject']=='topoRevision':return panel_graph(p)
+     ids={p['plan']['sectorId']} | {a['recordId'] for a in p['plan']['actions']}
++    if p['edits'][0].get('field')=='independentAccess' and (b:=p['edits'][0]['value'].get('passageSource')):
++        ids.update(str(uuid.UUID(b[k])) for k in ('areaId','sectorId'))
+     if p['plan']['subject']=='physicalParent':
+         check(1<=len(p['edits'])<=128 and len(additions(p))==len(p['edits']),'Expected new physical parents')
+         members=[m['id'] for e in p['edits'] for m in e['value']['members']]
+@@ -965,6 +982,11 @@
+                   and all(new[k]==v for k,v in old.items() if k!=rid),'Independent access readback drift')
+             done[-1]['independentAccess']=dict(seal=e['value']['seal'],after=projected[rid]['after'],
+                 dependencies=len(projected[rid]['access']['scope']['dependencies']),pendingPreserved='pendingUpdate' in new[rid])
++            if b:=e['value'].get('passageSource'):
++                check(new[b['areaId']].get('pendingUpdate')==old[b['areaId']]['pendingUpdate'],
++                      'Historical passage AREA overlay drift')
++                done[-1]['independentAccess'].update(passageSource=b,repairSource=e['value'].get('repairSource',False),
++                    origin=projected[rid]['access']['scope']['origin'],pendingPreserved=True)
+         if packet['plan']['subject']=='walkingNetwork':
+             geometry=projected[rid]['geography']
+             check(all(after[rid].get(key)==value for key,value in geometry.items()),'Walking geometry changed')
+--- a/ops/project.mjs
++++ b/ops/project.mjs
+@@ -107,7 +107,10 @@
+         gradeReadings:next.record.information?.gradeReadings??[]}}:{}),
+       ...(p.plan.subject==='placeAccess'?{access:{kind:next.record.kind,description:next.record.description,
+         ...(p.edits[i].field==='independentAccess'?{name:next.record.name,sectorIds:next.record.sectorIds,
+-          scope:origins.get('accessScope'),seal:p.edits[i].value.seal,pendingPreserved:!!next.pendingUpdate}:{}),
++          ...(p.edits[i].value.passageSource?{sources:next.record.sources,
++            repairSource:p.edits[i].value.repairSource===true}:{}),
++          scope:origins.get('accessScope'),seal:p.edits[i].value.seal,
++          pendingPreserved:p.edits[i].value.repairSource?!!graph.get(p.edits[i].value.passageSource.areaId).pendingUpdate:!!next.pendingUpdate}:{}),
+         ...(p.edits[i].field==='locationHint'?{role:p.edits[i].value.role,
+           previousHint:graph.get(a.recordId).record.climb.locationHint??null,
+           locationHint:next.record.climb.locationHint??null}:{}),
