@@ -567,22 +567,47 @@ def revise(plan,answer):
         if len(edits)!=len(answer['lineEdits']) or not edits.keys()<={l.get('climbId') for l in plan['lines']}:
             raise ValueError('edit distinct existing climbs by ID')
         result['lines']=[edits.get(l.get('climbId'),l) for l in plan['lines']]
+    if 'addLines' in answer:
+        if 'lines' in answer or 'missing' in answer:
+            raise ValueError('addLines updates missing automatically')
+        additions=answer['addLines']
+        ids={row['climbId'] for row in additions}
+        if not additions or len(ids)!=len(additions) or not ids<=set(plan.get('missing',[])):
+            raise ValueError('add distinct unresolved ids only')
+        result['lines']=[*result['lines'],*additions]
+        result['missing']=[k for k in plan['missing'] if k not in ids]
     for field in ('lines','erase','restoration','missing'):
         if field in answer:
             result[field]=answer[field]
     edits=answer.get('maskEdits',[])
-    if not isinstance(edits,list) or ('erase' in answer and edits):
-        raise ValueError('expected either erase or a list of maskEdits')
-    if edits:
+    remove=answer.get('removeMasks',[])
+    append=answer.get('addMasks',[])
+    if not all(isinstance(v,list) for v in (edits,remove,append)) or ('erase' in answer and (edits or remove or append)):
+        raise ValueError('choose erase or mask edits')
+    if edits or remove or append:
         masks=list(plan['erase'])
+        def valid(i):
+            return type(i) is int and 0<=i<len(masks)
+        if not all(map(valid,remove)) or not all(isinstance(m,dict) for m in append):
+            raise ValueError('use original mask indices and complete new masks')
         for edit in edits:
-            if not isinstance(edit,dict) or not isinstance(edit.get('mask'),dict):
-                raise ValueError('expected a replacement mask')
-            index=edit.get('index')
-            if type(index) is not int or not 0<=index<len(masks):
+            if not isinstance(edit,dict) or ('mask' in edit)==('set' in edit):
+                raise ValueError('provide either mask or set')
+            indices=edit.get('indices',[edit.get('index')])
+            if not isinstance(indices,list) or not indices or not all(map(valid,indices)):
                 raise ValueError('expected an existing zero-based mask index')
-            masks[index]=edit['mask']
-        result['erase']=masks
+            for index in indices:
+                if index in remove:
+                    raise ValueError('cannot change a removed mask')
+                if 'mask' in edit:
+                    if not isinstance(edit['mask'],dict):
+                        raise ValueError('expected a replacement mask')
+                    masks[index]=edit['mask']
+                else:
+                    if not isinstance(edit['set'],dict):
+                        raise ValueError('expected mask fields')
+                    masks[index]={k:v for k,v in {**masks[index],**edit['set']}.items() if v is not None}
+        result['erase']=[m for i,m in enumerate(masks) if i not in remove]+append
     if all(result.get(field)==plan.get(field) for field in ('lines','erase','restoration','missing')):
         raise ValueError('expected a change when revising a drawing')
     return result
@@ -708,6 +733,25 @@ def review(db,job,source,root):
     def extra(label,value):
         images.append(value)
         context['extraImages'].append([len(images),label])
+    # Alternatives are model-authored edits against the same primary plan.
+    # Return each preview separately. Never let a comparison overwrite clean.jpg
+    # or the primary proposal's publication proof.
+    trials={}
+    if plan and memo.get('trials'):
+        context['trials']=[]
+        for i,patch in enumerate(memo['trials'][:2],1):
+            evidence=dict(number=i,patch=patch)
+            context['trials'].append(evidence)
+            try:
+                trial=revise(plan,patch)
+                _,candidate=render(trial)
+                extra(f'trial {i} cleaned',candidate.get('cleanView') or candidate['clean'])
+                extra(f'trial {i} solid',candidate['solid'])
+                evidence['rendered']=casebook.fingerprint(trial)
+                trials[i]=trial
+                del candidate
+            except errors as err:
+                evidence['error']=str(err)[-320:]
     try:
         if 'historyFrom' in request:
             context['history']=casebook.pages(root,n,request['historyFrom'])
@@ -736,7 +780,7 @@ def review(db,job,source,root):
             preview=invoke('artwork',image=data['image'],photo=candidate['photo'])
             extra(f'comparison {i}',preview.get('overview') or data['image'])
         revisions=request.get('revisions',[])[:2]
-        if supervisor and not revisions and not used and n>1:
+        if supervisor and not trials and not revisions and not used and n>1:
             # Show the most recent different candidate, including its
             # cleanup. The supervisor can request any other saved round.
             for i in range(n-1,max(0,n-5),-1):
@@ -781,11 +825,18 @@ def review(db,job,source,root):
     if not isinstance(reason,str) or not reason.strip():
         raise ValueError('missing review evidence')
     decision=answer['decision']
+    if brief and brief.get('tools')!=recovery.TOOLS:
+        with db:
+            db.execute('update assignment set tools=?,brief=? where key=?',
+                       (recovery.TOOLS,encode(dict(brief,tools=recovery.TOOLS)),key))
     turns=used+int(supervisor)
     save=dict(round=roundno,plan=plan,supervisor=turns,pairedTools=True,recoveryTools=True)
     extension=casebook.extension(memo,answer,supervisor)
     if extension:
         save['extension']=extension
+    if decision=='approve' and ('trial' in answer or 'trials' in answer):
+        save.update(issue='Adopt a trial before approving it. Approve only the primary rendering.',consult=reason)
+        decision='consult'
     if decision=='approve' and art and published and not set(published)<{c['id'] for c in selection(display,source)}:
         save['issue']='Already published. Keep prior routes and add new lines, or state the remaining evidence gap.'
         decision='consult'
@@ -803,8 +854,18 @@ def review(db,job,source,root):
         advance(db,key,'approved',reason)
         return
     if decision in ('draw','revise'):
-        save['plan']=revise(plan,answer) if decision=='revise' else {
-            k:v for k,v in answer.items() if k not in ('views','extraTurns','recoveryPlan')}
+        try:
+            save['plan']=revise(plan,answer) if decision=='revise' else {
+                k:v for k,v in answer.items() if k not in ('views','extraTurns','recoveryPlan','trials')}
+        except errors as err:
+            save.update(issue=dict(rejected=answer,error=str(err)[-320:]),consult='Correct the rejected edit on the unchanged drawing.')
+            decision='consult'
+    elif decision=='adopt':
+        number=answer.get('trial')
+        if type(number) is int and number in trials:
+            save['plan']=trials[number]
+        else:
+            save.update(issue='Only a displayed trial can be adopted. Request a fresh comparison.',consult=reason)
     elif decision=='restore':
         i=answer['round']
         if type(i) is not int or not 1<=i<=n:
@@ -826,7 +887,13 @@ def review(db,job,source,root):
         write(root/f'partial-{roundno}.json',dict(answer=answer,unresolved=sorted(members-set(ids)),source=digest(source)))
     elif decision!='defer':
         raise ValueError('expected a case action or approval of a visible drawing')
-    if decision in ('draw','revise','restore') and answer.get('views'):
+    if decision in ('draw','revise','inspect') and answer.get('trials'):
+        patches=answer['trials']
+        if isinstance(patches,list) and 1<=len(patches)<=2 and all(isinstance(t,dict) for t in patches):
+            save['trials']=[dict(t,reason=t.get('reason') or reason) for t in patches]
+        else:
+            save.update(issue='Use one or two trial edit objects',consult=reason)
+    if decision in ('draw','revise','restore','adopt') and answer.get('views'):
         save['inspect']=dict(views=answer['views'])
     if 'decoder' not in save and decoder!='auto' and not context.get('toolError') and not issue:
         save['decoder']=decoder
@@ -837,7 +904,7 @@ def review(db,job,source,root):
     if exhausted and decision not in ('defer','partial') and db.execute('select 1 from recovery_clock').fetchone():
         # A fresh supervisor sees the actual last rendering before choosing a
         # direction. Repeating the same inputs needs new independent evidence.
-        mark=digest([casebook.fingerprint(save.get('plan')),save.get('inspect'),brief])
+        mark=digest([casebook.fingerprint(save.get('plan')),save.get('inspect'),save.get('trials'),brief])
         prior=memo.get('checkpoints',[])
         if mark not in prior and (not prior or (
                 isinstance(answer.get('progress'),str) and answer['progress'].strip()
@@ -1092,6 +1159,14 @@ def select_job(db,stages,excluded=(),photo=None,early=False):
         slot=db.execute('select slot from recovery_clock').fetchone()
         if slot:
             preference='(photo in (select photo from baseline)) '+('asc' if slot[0]%4==3 else 'desc')+','
+            # Allocate starts within the existing cohort share. Successful
+            # approvals and commits always advance first. Normal turns keep
+            # older and less complete drafts moving even under a reply burst.
+            preference+="stage='approved' desc,"
+            if slot[0]%4==0:
+                preference+="key in (select key from draft_queue where complete=1) desc,"
+            if slot[0]%4==1:
+                preference+="key in (select key from assignment where evidence is not null) desc,"
     return db.execute(query+f"""
         order by stage='committed' desc, key in (select key from priority) desc, {preference}
           case stage when 'ready' then 1 when 'approved' then 2

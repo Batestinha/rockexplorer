@@ -4,7 +4,7 @@ import json
 import time
 
 # Change only for materially new tools. Each existing case gets one fresh look.
-TOOLS='viewer-quality-1'
+TOOLS='comparison-2'
 WAIT=('partial','needs-evidence','deferred')
 
 
@@ -15,6 +15,7 @@ def setup(db):
       CREATE TABLE IF NOT EXISTS assignment(key text primary key,tools text,evidence text,brief text);
       CREATE TABLE IF NOT EXISTS coverage(key text,climb text,version text,at integer,primary key(key,climb));
       CREATE TABLE IF NOT EXISTS returned_evidence(key text,digest text,primary key(key,digest));
+      CREATE TABLE IF NOT EXISTS draft_queue(key text primary key,complete integer);
       CREATE TABLE IF NOT EXISTS assessment(at integer primary key,report text);
     """)
 
@@ -69,6 +70,9 @@ def progress(db,now=None):
         openPhotos=len({p for p,c in open_pairs}),openLinks=len(open_pairs-delivered),
         verifiedLinks=len(delivered),completedPhotos=len(seen&completed),waiting=waiting,
         reopened=reopened,lastProgress=last,stalledSeconds=max(0,now-last))
+    last_photo=db.execute("""select max(c.at) from coverage c join job j using(key)
+        where j.live=1 and j.stage='verified' and j.photo in (select photo from baseline)""").fetchone()[0]
+    report['secondsWithoutCompletion']=max(0,now-(last_photo or start))
     return report
 
 
@@ -82,6 +86,28 @@ def assess(db):
         with db:
             db.execute('insert or ignore into assessment values(?,?)',(now,json.dumps(report)))
         print('backlog',json.dumps(report),flush=True)
+
+
+def index_drafts(db,state,active):
+    # Queue hints only. Cache one lookup per waiting draft. A worker never
+    # publishes from this index, and a missing file cannot block a claim.
+    rows=db.execute("""select key,source from job where live=1 and stage='reinspect'
+        and key not in (select key from draft_queue)""").fetchall()
+    hints=[]
+    for key,raw in rows:
+        if key in active:
+            continue
+        try:
+            memo=json.loads((state/key/'review.json').read_bytes())
+            plan=memo.get('plan') or {}
+            lines=plan.get('lines') or []
+            complete=bool(lines and not plan.get('missing') and len(lines)==len(members(raw)))
+        except (OSError,ValueError,TypeError,KeyError,AttributeError):
+            complete=False
+        hints.append((key,int(complete)))
+    if hints:
+        with db:
+            db.executemany('insert or ignore into draft_queue values(?,?)',hints)
 
 
 def schedule(db,state,inbox,active=()):
@@ -115,10 +141,10 @@ def schedule(db,state,inbox,active=()):
             if signature and db.execute('select 1 from returned_evidence where key=? and digest=?',(key,signature)).fetchone():
                 signature=None
                 reply=None
-            capability='coverage-1' if stage=='partial' else TOOLS
+            capability=TOOLS
             if proof.exists() and not signature:
                 continue
-            if (tools==capability or tools=='coverage-1') and (not signature or signature==evidence):
+            if tools==capability and (not signature or signature==evidence):
                 continue
             if proof.exists():
                 # Archive an already verified revision before another offer.
@@ -138,11 +164,17 @@ def schedule(db,state,inbox,active=()):
                     (root/(field+'.json')).unlink(missing_ok=True)
             if signature:
                 db.execute('insert or ignore into returned_evidence values(?,?)',(key,signature))
-            brief=dict(previous=stage,request=reason,tools=capability,reply=reply)
+            if not reply and evidence:
+                # A new tool does not invalidate already supplied evidence.
+                prior=brief(db,key)
+                reply=prior.get('reply') if prior else None
+            request=dict(previous=stage,request=reason,tools=capability,reply=reply)
+            db.execute('delete from draft_queue where key=?',(key,))
             db.execute('insert or replace into assignment values(?,?,?,?)',
-                       (key,capability,signature or evidence,json.dumps(brief)))
+                       (key,capability,signature or evidence,json.dumps(request)))
             db.execute("update job set stage='reinspect',due=0,attempts=0 where key=?",(key,))
 
+    index_drafts(db,state,active)
 
 def brief(db,key):
     row=db.execute('select brief from assignment where key=?',(key,)).fetchone()
