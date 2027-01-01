@@ -821,7 +821,8 @@ test('the owner persists, reconciles and reads back the precise decision and wal
         tree.review=digest(tree.plan)
         packets.push(tree)
         packets.push(()=>signedRetiredFixture(db,store))
-        packets.unshift(...await independentPackets(db,id))
+        const independent=await independentPackets(db,id)
+        packets.unshift(...independent.packets)
         await signedCartography(db,store,url,packets)
         const history=await inspect()
         assert.equal(history.head,3)
@@ -832,6 +833,14 @@ test('the owner persists, reconciles and reads back the precise decision and wal
         assert.deepEqual(history.legs,audit.legs)
         assert.deepEqual((await db.query('SELECT state FROM climbing.changes WHERE record_id=$1 AND revision=2',[walk])).rows[0].state,inherited)
         console.log('PASS signed legacy scope correction and independent walk history')
+        // The new fixture has a separate undecided region. Its inherited
+        // display anchor alone needs a replica refresh, never the signed AREA.
+        const prior=await visible(independent.region)
+        const refresh=await reconcileOutlines(db)
+        assert.equal(refresh.bumped,1)
+        const events=await db.query('SELECT record_id FROM climbing.changes WHERE mutation_id=$1',[refresh.mutationId])
+        assert.deepEqual(events.rows,[{record_id:independent.region}])
+        assert.deepEqual(await visible(independent.region),{...prior,revision:prior.revision+1})
         assert.equal((await reconcileOutlines(db)).bumped,0)
         assert.equal((await visible(isolated)).spatial.point,null)
       }

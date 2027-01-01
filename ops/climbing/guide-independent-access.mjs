@@ -38,7 +38,10 @@ function sample(id,kind,parentId){
   const s=core.RecordStateSchema.parse({record:{id,revision:1,...fields},createdByHuman:false,
     contributions:[contribution],corrections:{}})
   if(id===area||id===others[0])s.pendingUpdate={requestId:assembly,contribution:{...s.contributions[0],revision:2}}
-  if(id===area)s.pendingUpdate.contribution.fields={...s.pendingUpdate.contribution.fields,description:'Private overlay'}
+  if(id===area){
+    s.pendingUpdate.contribution.fields={...s.pendingUpdate.contribution.fields,description:'Private overlay'}
+    s.pendingUpdate.contribution.unverified=[{field:'description',reason:'DOUBTFUL',since:'2026-01-01T00:00:00Z'}]
+  }
   if(id===others[0])s.pendingCorrections={description:'Private fixture'}
   return [id,s]
 }
@@ -209,7 +212,8 @@ export async function independentPackets(db,climbId){
     assembly:{id:assembly,dependencySha256,humanReview:'REQUIRED',rulesVersion:6,recipe:'rocksuite-climb-assembly-v5-complete-only'},
     approvals:[{kind:'SYSTEM'}],sources:[{sourceDocumentId:document,sha256:original}],records:[area,parking].map(id=>{
       const s=graph.get(id),c=s.pendingUpdate?.contribution??s.contributions[0]
-      return {id,revision:c.revision,fields:c.fields,evidenceIds:c.claimIds}
+      return {id,revision:c.revision,fields:c.fields,evidenceIds:c.claimIds,
+        ...(c.unverified?{unverified:c.unverified.map(({since,...reading})=>reading)}:{})}
     })}
   const payloadSha256=hash(payload)
   const seal={contract:'rocksuite.climb-seal.v1',idempotencyKey:mutation,payloadSha256,assemblyId:assembly,
@@ -219,7 +223,7 @@ export async function independentPackets(db,climbId){
     payload_sha256,payload,proof,receipt) VALUES($1,$2,$3,$4,1,$5,$6,$7,$8,$9)`,
     [uid(),mutation,sourceId,climbId,revisionId,payloadSha256,payload,seal,receipt])
   await db.query("INSERT INTO climbing.climb_heads VALUES($1,$2,1,$3,'UPSERT','{}')",[sourceId,climbId,revisionId])
-  return [parking,area,area,area].map((id,i)=>async()=>{
+  const packets=[parking,area,area,area].map((id,i)=>async()=>{
     const result=(await db.query(accessScopeSQL,[id,anchor])).rows[0].scope
     assert.equal(result.origin.original,original)
     assert.equal(result.dependencies.find(d=>d.id===others[0]).status,'PROTECTED_DRAFT')
@@ -235,4 +239,112 @@ export async function independentPackets(db,climbId){
     }
     return request(id,result)
   })
+  // Each stage inspects the new head. The walking decision must still be
+  // possible after an independent spatial correction alongside access edits.
+  for(const walk of [false,true])packets.push(async()=>{
+    const current=(await db.query(accessScopeSQL,[area,anchor])).rows[0].scope
+    assert.equal(current.origin.original,original)
+    if(walk)for(const row of comparisons.values()){
+      await db.query(`INSERT INTO climbing.approach_evidence_receipts(proof_sha256,source_id,request,
+          coverage,graph_sha256,trace,authored_sections,issued_at,expires_at)
+          VALUES($1,$2,$3,'INSIDE',$4,$5,'[]',now(),now()+interval '1 day')`,
+          [row.proof_sha256,row.source_id,row.request,row.graph_sha256,row.trace])
+    }
+    return geography(current,walk)
+  })
+  return {packets,region}
 }
+
+const walkingSource=uid(),walkingOriginal=sha('separate chapter'),graphSha=sha('graph')
+const first=uid(),second=uid(),approach=uid()
+const points=[[10,20],[10.001,20.001],[10.002,20.001]]
+const comparisons=new Map([first,second].map((id,i)=>[sha(id),{
+  proof_sha256:sha(id),source_id:walkingSource,request:{trace:points.slice(i,i+2)},
+  graph_sha256:graphSha,coverage:'INSIDE',trace:{status:'MATCHED'}}]))
+function geography(proof,walk,edit=()=>{}){
+  const independentArea={id:area,revision:proof.revision,seal:hash(proof),original}
+  const common={independentArea,sectorRevision:1,basis:'inferred',precision:'APPROXIMATE',horizontalUncertaintyMetres:27}
+  const leg={...common,name:'Fixture',description:'Partial',stage:'SCOUTED',status:'UNKNOWN'}
+  const values=walk?[
+    {...leg,kind:'APPROACH',parking:null,segments:[first,second].map(id=>({id,revision:0})),
+      journey:{scope:'PARTIAL',start:'GAP',end:'GAP',from:points[0],to:points[2]}},
+    ...[first,second].map(id=>({...leg,kind:'PATH_SEGMENT',line:{type:'LineString',coordinates:comparisons.get(sha(id)).request.trace},
+      proofSha256:sha(id),graphSha256:graphSha,comparisonDelivery:sha('delivery'+id),direction:'FORWARD'}))
+  ]:[{...common,kind:'AREA',previous:graph.get(area).record.spatial,point:{type:'Point',coordinates:points[0]},footprint:null}]
+  const subject=walk?'walkingNetwork':'cartography',ids=walk?[approach,first,second]:[area]
+  edit(values)
+  const edits=values.map((value,i)=>{
+    const assessment=sha('assessment'+ids[i])
+    return {field:subject,assessment,value,finding:hash([assessment,value])}
+  })
+  const actions=ids.map((recordId,i)=>({recordId,revision:walk?0:proof.revision,
+    decision:walk?'enrich':'correct',finding:edits[i].finding}))
+  const plan={subject,job:assessment,comparison:assessment,sectorId:anchor,actions}
+  return packet(Buffer.from(core.canonicalValue({contract:'rockingest.guide-revision.v1',operation:'AMEND',
+    request:uid(),scope:uid(),original:walk?walkingOriginal:original,guide:'Fixture',
+    sourceId:walk?walkingSource:sourceId,importer,plan,review:hash(plan),edits})))
+}
+
+test('independent AREA requires exact old position, continuous authority and sealed dependencies',()=>{
+  const proof=scope(area),state=graph.get(area),before=structuredClone(graph)
+  const apply=(s=state,edit,scope=proof,events=[])=>revise(new Map(graph).set(area,s),geography(proof,false,edit),
+    core,new Map([['accessScope',scope],[area,events]]))
+  assert.throws(()=>apply(state,([v])=>{delete v.independentArea;delete v.previous}),/Pending review/)
+  const next=apply().get(area)
+  const spatial=next.record.spatial
+  assert.deepEqual(next,{...state,corrections:{spatial},record:{...state.record,revision:2,spatial}})
+  assert.deepEqual(spatial.point.coordinates,points[0])
+  assert.equal(spatial.footprint,null)
+  for(const delta of [{pendingCorrections:{}},{pendingCompletion:{}},{reviewHold:{}},{confirmations:[{}]},
+    {createdByHuman:true},{pendingUpdate:null},{pendingUpdate:{...state.pendingUpdate,requestId:uid()}}])
+    assert.throws(()=>apply({...state,...delta}))
+  const corrected={...state,corrections:{spatial:state.record.spatial}}
+  assert.throws(()=>apply(corrected,undefined,proof,[{field:'spatial',head:1,machine:false}]),/unresolved/)
+  apply(corrected,undefined,proof,[{field:'spatial',head:1,machine:true}])
+  for(const delta of [{previous:spatial},{kind:'SECTOR'},{sectorRevision:2},{anchor:'SELF'}])
+    assert.throws(()=>apply(state,([v])=>Object.assign(v,delta)))
+  assert.throws(()=>apply(state,undefined,{...proof,origin:null}),/authenticated/)
+  const changed=structuredClone(proof)
+  changed.dependencies.at(-1).revision++
+  assert.throws(()=>apply(state,undefined,changed),/Refresh/)
+  proof.dependencies.at(-1).status='HOLD'
+  assert.throws(()=>apply(),/Held/)
+  // An archived dependent remains sealed and untouched. Reactivation
+  // invalidates that inspection even when no geometry changed.
+  proof.dependencies.at(-1).stage='ARCHIVED'
+  assert.deepEqual([...apply().keys()],[area])
+  const active=structuredClone(proof)
+  active.dependencies.at(-1).stage='SCOUTED'
+  assert.throws(()=>apply(state,undefined,active),/Refresh/)
+  assert.deepEqual(graph,before)
+})
+
+test('new partial network binds separate proofs and gaps without changing parking, AREA or drafts',()=>{
+  const proof=scope(area),before=structuredClone(graph)
+  const apply=(edit,ledger=comparisons)=>revise(graph,geography(proof,true,edit),core,
+    new Map([...ledger,['accessScope',proof]]))
+  assert.throws(()=>apply(vs=>vs.forEach(v=>{delete v.independentArea;delete v.comparisonDelivery})),/Pending review/)
+  const changes=apply()
+  assert.deepEqual([...changes.keys()],[approach,first,second])
+  const single=geography(proof,true)
+  single.plan.actions=single.plan.actions.slice(1,2)
+  single.edits=single.edits.slice(1,2)
+  single.review=hash(single.plan)
+  const selected=revise(graph,packet(Buffer.from(core.canonicalValue(single))),core,
+    new Map([['accessScope',proof],[sha(first),comparisons.get(sha(first))]]))
+  assert.deepEqual([...selected.keys()],[first])
+  assert.deepEqual(selected.get(first).record.line,single.edits[0].value.line)
+  assert.equal(selected.get(first).record.parkingId,null)
+  assert.deepEqual(changes.get(approach).record.segmentIds,[first,second])
+  assert.equal(changes.get(approach).record.parkingId,null)
+  for(const tag of ['scope:PARTIAL','start:GAP','end:GAP','access:UNKNOWN',walkingOriginal])
+    assert(changes.get(approach).record.spatial.evidenceIds.includes(tag))
+  for(const change of [([v])=>v.parking={id:parking,revision:1},([v])=>v.journey.end='DESTINATION',
+      ([v])=>v.status='OPEN',([v])=>v.segments.reverse(),([v])=>v.segments[0].revision=1,
+      ([v])=>v.journey.start='TRAILHEAD',([v])=>v.toward=[],([,v])=>delete v.comparisonDelivery,
+      ([,v])=>v.kind='PARKING',([,v])=>delete v.independentArea,([,v])=>v.proofSha256=sha(second)])
+    assert.throws(()=>apply(change))
+  assert.throws(()=>apply(undefined,new Map()),/source-bound/)
+  assert.throws(()=>apply(undefined,new Map(comparisons).set(sha(first),{...comparisons.get(sha(first)),source_id:sourceId})),/source-bound/)
+  assert.deepEqual(graph,before)
+})

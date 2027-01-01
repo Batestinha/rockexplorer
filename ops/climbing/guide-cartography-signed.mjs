@@ -43,6 +43,11 @@ export async function signedCartography(db,store,url,packets){
         proof[id]=(await db.query(accessSQL,[[id]])).rows
       }
       const v=p.edits[0].value
+      if(v.independentArea){
+        proof.accessScope=(await db.query(accessScopeSQL,[v.independentArea.id,plan.sectorId])).rows[0].scope
+        for(const {value} of p.edits)if(value.proofSha256)proof[value.proofSha256]=(await db.query(
+          'SELECT * FROM climbing.approach_evidence_receipts WHERE proof_sha256=$1',[value.proofSha256])).rows[0]
+      }
       if(v.anchor==='AREA'){
         proof.arrivalDocuments=(await db.query(mapDocumentSQL,[p.sourceId])).rows
         proof.arrivalInUse=(await db.query(arrivalUseSQL,[plan.actions.map(a=>a.recordId)])).rows[0].exists
@@ -89,6 +94,37 @@ export async function signedCartography(db,store,url,packets){
       grant=undefined
       assert.deepEqual((await run('lookup')).actions,plan.actions)
       const after=await snapshot()
+      if(v.independentArea){
+        const parent=v.independentArea.id,ids=plan.actions.map(a=>a.recordId)
+        const rest=list=>list.filter(s=>!ids.includes(s.record.id))
+        assert.deepEqual(rest(before),rest(after))
+        const prior=before.find(s=>s.record.id===parent),next=after.find(s=>s.record.id===parent)
+        assert.deepEqual(next.pendingUpdate,prior.pendingUpdate)
+        assert.deepEqual(next.contributions,prior.contributions)
+        assert.deepEqual(next.record.information,prior.record.information)
+        for(const result of projection.rows){
+          assert.deepEqual(result.independentArea.binding,v.independentArea)
+          assert.equal(result.after,digest(after.find(s=>s.record.id===result.id)))
+        }
+        if(plan.subject==='walkingNetwork'){
+          const index=await new store.constructor(db).explorer(['PUBLIC'])
+          const developer=await new store.constructor(db).explorer(['PUBLIC'],'live')
+          const points=p.edits.slice(1).flatMap(({value},i)=>value.line.coordinates.slice(i?1:0))
+          for(const page of [developer.item(id),index.item(id),index.snapshot({within:plan.sectorId}).items.find(s=>s.id===id),
+            index.exportPage({within:plan.sectorId}).items.find(s=>s.id===id)]){
+            const {scope,start,end,status,navigation}=page.details.journey
+            assert.deepEqual({scope,start,end,status,navigation},
+              {scope:'PARTIAL',start:'GAP',end:'GAP',status:'UNKNOWN',navigation:false})
+            assert.deepEqual(page.geometry.coordinates,points)
+            assert.equal(page.view.record.parkingId,null)
+            assert.deepEqual(page.view.record.segmentIds,v.segments.map(ref=>ref.id))
+            assert.equal(page.view.record.rockIds?.length??0,0)
+          }
+          console.log('PASS signed independent partial legs, no navigation and exact saved geometry')
+          continue
+        }
+        assert.deepEqual(prior.record.spatial,v.previous)
+      }
       if(v.anchor==='AREA'){
         const ids=plan.actions.map(a=>a.recordId),rest=states=>states.filter(s=>!ids.includes(s.record.id))
         assert.deepEqual(rest(before),rest(after))

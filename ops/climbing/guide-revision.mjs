@@ -1402,8 +1402,17 @@ export const accessScopeSQL=`WITH RECURSIVE target AS (
        ('service:rockexplorer:guide-parking-reset','EDIT','RESTORE_PRINTED_PARKING_POINTS'))
       OR (e.actor='service:rockingest' AND e.operation='EDIT' AND m.request#>>'{grant,kind}'='SERVICE'
           AND m.request#>>'{grant,id}'=e.decision_id AND m.request#>>'{grant,manifest}'=m.request_sha256
-          AND m.request#>>'{p,plan,subject}'='placeAccess' AND m.request#>>'{p,edits,0,field}'='independentAccess'
-          AND m.request#>>'{p,plan,actions,0,recordId}'=t.id)),false))
+          AND m.request#>>'{p,plan,actions,0,recordId}'=t.id
+          AND ((m.request#>>'{p,plan,subject}'='placeAccess' AND m.request#>>'{p,edits,0,field}'='independentAccess')
+            OR (t.kind='AREA' AND m.request#>>'{p,plan,subject}'='cartography'
+              AND m.request#>>'{p,edits,0,field}'='cartography'
+              AND m.request#>>'{p,edits,0,value,independentArea,id}'=t.id
+              AND m.request#>>'{p,edits,0,value,independentArea,revision}'=(e.revision-1)::text
+              AND m.request#>>'{p,original}'=d.payload->>'sourceSha256'
+              AND m.request#>>'{p,sourceId}'=d.source_id::text
+              AND m.request#>>'{p,request}'=e.mutation_id::text
+              AND m.request#>>'{p,contract}'='rockingest.guide-revision.v1'
+              AND jsonb_array_length(m.request#>'{p,edits}')=1)))),false))
    FROM climbing.changes e LEFT JOIN climbing.mutations m ON m.actor=e.actor AND m.mutation_id=e.mutation_id
    WHERE e.record_id=t.id AND e.revision BETWEEN c.revision AND t.revision)
 )
@@ -2923,10 +2932,60 @@ export const arrivalUseSQL=`SELECT EXISTS(
  AND r.state#>>'{record,stage}'<>'ARCHIVED' AND (r.state#>'{record,segmentIds}') ?| $1::text[]
 )`
 
-function geographyAmendment(graph,p,core,histories){
+// The public parent and the pending contribution are different records of
+// evidence. Only this entry point can supply the audited parent to the normal
+// geography validator. Never project or accept the pending contribution.
+function independentGeography(graph,p,core,histories){
+  const {subject,sectorId,actions}=p.plan,walk=subject==='walkingNetwork'
+  const scope=histories.get('accessScope'),binding=p.edits[0].value.independentArea
+  assert(scope?.pending&&scope.kind==='AREA'&&scope.anchor===sectorId&&hex(scope.origin?.digest)&&
+    hex(scope.origin.original)&&uuid(scope.origin.source),'Missing authenticated machine overlay')
+  assert.deepEqual(binding,{id:scope.id,revision:scope.revision,original:scope.origin.original,seal:digestValue(scope)},
+    'Refresh independentAccess inspection for this exact AREA and sector')
+  const state=graph.get(scope.id),sector=available(graph.get(sectorId))
+  const {pendingUpdate,...published}=state
+  const area=available(published),origin=scope.origin
+  const anchor=scope.dependencies.find(d=>d.id===sectorId),region=scope.dependencies.find(d=>d.id===area.parentId)
+  assert(area.id===scope.id&&area.kind==='AREA'&&area.revision===scope.revision&&area.parentId===scope.parent&&
+    area.stage!=='BUSTED'&&!state.createdByHuman&&!state.confirmations&&!state.beforeArchiveStage&&
+    pendingUpdate?.requestId===origin.assembly&&pendingUpdate.contribution.key==='rocksuite:'+origin.source+':'+area.id&&
+    // Producer uncertainty on private text stays private and unchanged.
+    !pendingUpdate.contribution.withdrawn&&!pendingUpdate.contribution.markedReview,
+    'Protected or stale AREA overlay')
+  assert(sector.kind==='SECTOR'&&sector.parentId===area.id&&sector.stage!=='BUSTED'&&
+    anchor?.status==='UNCHANGED'&&anchor.revision===sector.revision&&anchor.parent===area.id&&
+    region?.kind==='REGION'&&region.status==='UNCHANGED'&&!['ARCHIVED','BUSTED'].includes(region.stage)&&
+    !scope.dependencies.some(d=>d.stage!=='ARCHIVED'&&d.status==='HOLD'),'Held or stale branch')
+  for(const [i,{value:v}] of p.edits.entries()){
+    const a=actions[i]
+    assert.deepEqual(v.independentArea,binding,'Use one sealed parent throughout')
+    assert(!Object.hasOwn(v,'anchor')&&v.sectorRevision===sector.revision,'Use the inspected sector')
+    if(!walk){
+      assert(actions.length===1&&a.recordId===area.id&&v.kind==='AREA'&&p.original===origin.original&&
+        p.sourceId===origin.source&&!area.sourceResolution?.unresolved?.includes('spatial'),
+        'Use the authenticated AREA original for one spatial decision')
+      assert.deepEqual(v.previous,area.spatial,'Review exact prior stored geometry')
+    }else{
+      assert(a.revision===0&&a.decision==='enrich'&&v.status==='UNKNOWN'&&
+        (v.kind==='PATH_SEGMENT'||v.kind==='APPROACH'),'Only new partial evidence with unknown access')
+      if(v.kind==='PATH_SEGMENT'){
+        assert(hex(v.comparisonDelivery)&&!v.splitFrom,'Bind the original comparison delivery')
+      }else{
+        assert(v.parking===null&&v.journey?.scope==='PARTIAL'&&v.journey.start==='GAP'&&v.journey.end==='GAP'&&
+          !v.destinations&&!v.toward&&v.segments.every(ref=>ref.revision===0&&!ref.shared),
+          'Use only new segments, no parking or destination link and explicit gaps')
+      }
+    }
+  }
+  if(walk)assert(p.edits.some(e=>e.value.kind==='PATH_SEGMENT'),'Supply new compared geometry')
+  return geographyAmendment(graph,p,core,histories,area)
+}
+
+function geographyAmendment(graph,p,core,histories,independent){
   const {subject,actions,sectorId}=p.plan,walk=subject==='walkingNetwork'
   const arrival=walk&&p.edits[0].value.anchor==='AREA'
-  const anchorRecord=available(graph.get(sectorId)),ancestor=anchorRecord.parentId&&available(graph.get(anchorRecord.parentId))
+  const anchorRecord=available(graph.get(sectorId))
+  const ancestor=independent??(anchorRecord.parentId&&available(graph.get(anchorRecord.parentId)))
   const parent=arrival?anchorRecord:ancestor
   let scope
   if(arrival){
@@ -3027,10 +3086,15 @@ function geographyAmendment(graph,p,core,histories){
     assert(['documented','inferred','field-verified','unknown'].includes(basis),'Missing evidence basis')
     const anchor=arrival?scope:self?{anchor:'SELF',parent:parent?{id:parent.id,revision:parent.revision}:null}:{sectorRevision}
     const base={...anchor,kind,basis,precision,horizontalUncertaintyMetres}
+    if(independent){
+      base.independentArea=value.independentArea
+      if(!walk)base.previous=independent.spatial
+      if(kind==='PATH_SEGMENT')base.comparisonDelivery=value.comparisonDelivery
+    }
     const evidenceIds=[walk?'rockingest:walk:v1':'rockingest:cartography:v1','basis:'+basis,assessment,p.original]
     const patch={spatial:{precision,horizontalUncertaintyMetres,evidenceIds,point:null,footprint:null}}
     const spatial=patch.spatial
-    const r=state&&available(state)
+    const r=independent?.id===id?independent:state&&available(state)
     if(a.revision===0)assert(walk&&a.decision==='enrich'&&!state,'Expected a new walking identity')
     else assert(r&&r.id===id&&r.revision===a.revision&&r.kind===kind&&a.decision==='correct','Stale or incompatible target')
     if(!walk){
@@ -3045,6 +3109,17 @@ function geographyAmendment(graph,p,core,histories){
       if(rock)assert(point||binding.withdraw,'Missing rock observation')
       assert(!r.spatial.measurement,'Preserve measured geometry')
       Object.assign(spatial,{point,footprint})
+      if(independent){
+        protect(state,['spatial'],histories)
+        // Re-resolution of a migrated parent can also rewrite grouping or
+        // access. Persist only this correction and its public projection.
+        const expected={...state,corrections:{...state.corrections,spatial},
+          record:{...r,spatial,revision:r.revision+1}}
+        const next=core.RecordStateSchema.parse(expected)
+        assert.deepEqual(next,expected,'Unexpected change outside AREA position')
+        changes.set(id,next)
+        continue
+      }
     }else{
       assert(parent&&['AREA','REGION'].includes(parent.kind)&&basis!=='unknown'&&precision!=='UNKNOWN','Missing walk context')
       assert(!r||r.parentId===parent.id&&(!r.spatial.measurement&&!r.computedApproach),'Wrong parent or protected walk')
@@ -4185,7 +4260,10 @@ export function revise(graph,p,core,histories=new Map()){
   if(p.plan.subject==='documentaryPhoto')return documentary(graph,p,core,histories)
   if(p.plan.subject==='sourceMapSpread')return originalMaps(graph,p,core,histories.get(p.sourceId),histories.get('mapRepair'),histories.get('mapEdition'))
   assert(!p.edits.some(e=>e.field==='sourceMapSpread'),'Use the dedicated sourceMapSpread subject')
-  if(spatialSubject(p.plan.subject))return geographyAmendment(graph,p,core,histories)
+  if(spatialSubject(p.plan.subject)){
+    if(p.edits.some(e=>Object.hasOwn(e.value,'independentArea')))return independentGeography(graph,p,core,histories)
+    return geographyAmendment(graph,p,core,histories)
+  }
   if(p.plan.subject==='webGallery')return webGallery(graph,p,core,histories)
   if(p.plan.subject==='routeHistory')return historicalRoutes(graph,p,core,histories)
   if(p.plan.subject==='topoRevision')return topoRevision(graph,p,core,histories)
@@ -4563,8 +4641,10 @@ async function run(){
     if(p.plan.subject==='placeAccess'&&p.edits.some(e=>Object.hasOwn(e.value,'noticeCitation')))
       histories.set('noticeDocument',grant.original)
     const independent=p.plan.subject==='placeAccess'&&p.edits[0]?.field==='independentAccess'
-    if(independent){
-      const {rows}=await query(accessScopeSQL,[ids[0],p.plan.sectorId])
+    const overlay=spatial&&p.edits[0].value.independentArea
+    if(independent||overlay){
+      if(overlay)assert(uuid(overlay.id),'Expected AREA identity')
+      const {rows}=await query(accessScopeSQL,[overlay?overlay.id:ids[0],p.plan.sectorId])
       histories.set('accessScope',rows[0]?.scope)
     }
     if(p.plan.subject==='placeAccess'&&p.edits[0]?.field==='locationHint'){
@@ -4665,7 +4745,12 @@ async function run(){
       for(const ref of histories.get('accessScope').dependencies)protectedIds.add(ref.id)
       assert.deepEqual(await store.normalizeAliases(client,changes.get(ids[0])),changes.get(ids[0]),'Alias drift')
     }
-    const protectedBefore=reviewing||independent?await ancestors():[]
+    if(overlay){
+      for(const ref of histories.get('accessScope').dependencies)protectedIds.add(ref.id)
+      if(!changes.has(overlay.id))protectedIds.add(overlay.id)
+      for(const next of changes.values())assert.deepEqual(await store.normalizeAliases(client,next),next,'Alias drift')
+    }
+    const protectedBefore=reviewing||independent||overlay?await ancestors():[]
     assert.equal(protectedBefore.length,protectedIds.size,'Missing review ancestor')
     if(tree||formation){
       ids=[...changes.keys()].sort()
@@ -4697,8 +4782,8 @@ async function run(){
       assert.deepEqual([...changes.keys()].sort(),ids,'Unexpected dependent review write')
       assert(core.canonicalValue(await ancestors())===core.canonicalValue(protectedBefore),'Protected ancestor changed')
     }
-    if(independent){
-      assert.deepEqual([...changes.keys()],ids,'Unexpected dependent access write')
+    if(independent||overlay){
+      assert.deepEqual([...changes.keys()].sort(),ids,'Unexpected dependent write')
       assert.deepEqual(await ancestors(),protectedBefore,'Access dependency changed')
     }
     for(const [id,revision,r] of accepted){

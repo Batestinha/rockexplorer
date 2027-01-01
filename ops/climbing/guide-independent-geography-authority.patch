@@ -1,0 +1,87 @@
+--- a/project.py
++++ b/project.py
+@@ -309,4 +309,11 @@
+     ids=[literal(a['recordId']) for p in packets for a in p['plan']['actions']]
+     check(len(ids)==len(set(ids)),'Repeated geography target')
++    if any('independentArea' in e['value'] for p in packets for e in p['edits']):
++        check(len(packets)==1,'Use one sealed AREA decision or walking network')
++        p,=packets
++        binding=p['edits'][0]['value']['independentArea']
++        proof=access_scope(binding['id'],p['plan']['sectorId'],binding['revision'],binding['original'])
++        check(proof['seal']==binding['seal'],'Refresh independentAccess for the current AREA and sector')
++        history['accessScope']=proof['scope']
+     sql=spatial_history()
+     for row in query("SELECT coalesce(json_agg(h),'[]') FROM ("+sql.replace('$1','ARRAY['+','.join(ids)+']')+") h"):
+--- a/authorize.py
++++ b/authorize.py
+@@ -83,4 +83,10 @@
+                 from ops.notice_source import edition
+                 edition(p,policy,permitted)
++        if any(isinstance(e.get('value'),dict) and 'independentArea' in e['value'] for e in p['edits']):
++            binding=p['edits'][0]['value']['independentArea']
++            check(len(scope['packets'])==1 and p['operation']=='AMEND'
++                  and p['plan']['subject'] in ('cartography','walkingNetwork')
++                  and all(r['independentArea']['binding']==binding for r in rows),
++                  'Independent AREA projection or scope drift')
+         if any(e.get('field')=='independentAccess' for e in p['edits']):
+             check(len(scope['packets'])==len(p['edits'])==1 and p['operation']=='AMEND'
+@@ -338,4 +344,27 @@
+             for a,e in zip(packet['plan']['actions'],packet['edits'],strict=True):
+                 owner(packet,a,e,chart[a['recordId']]['state'])
++    if any(isinstance(e.get('value'),dict) and 'independentArea' in e['value'] for e in packet['edits']):
++        binding=packet['edits'][0]['value']['independentArea']
++        parent=binding['original']
++        policy=read(root/'library.json')
++        originals=sorted({parent,chapter})
++        check(not read(Path('assets.json')) and len(read(Path('plans.json'))['packets'])==1
++              and (root/'authorized').read_text().splitlines()==originals
++              and read(root/'independent-area.json')==dict(decision=digest({k:v for k,v in packet.items()
++                  if k not in ('request','scope')})),
++              'Require the reader comparison proof and exact originals without media')
++        for key in originals:
++            docs=[d for d in policy['documents'] if d['id']==key]
++            check(key not in policy['web'] and key not in policy.get('held',[]) and len(docs)==1
++                  and docs[0].get('authorized',True) is True,'Missing, ambiguous or held guide original')
++            if key==chapter:
++                check(packet['guide'] in [(docs[0].get('edition') or {}).get(k) for k in ('file','title')],
++                      'Use the exact authorized edition or chapter title')
++            with Path(read(root/'source-paths.json')[key]).open('rb') as f:
++                check(hashlib.file_digest(f,'sha256').hexdigest()==key,'Changed independent AREA original')
++        state=chart[binding['id']]['state']
++        check(state['record']['revision']==binding['revision'] and state.get('pendingUpdate')
++              and chart[packet['plan']['sectorId']]['state']['record']['parentId']==binding['id'],
++              'Changed parent or sector. Reinspect the independent AREA')
+     if packet['plan']['subject']=='walkingNetwork' and packet['edits'][0]['value'].get('anchor')=='AREA':
+         check(len(read(Path('plans.json'))['packets'])==1 and not read(Path('assets.json')),
+@@ -803,4 +832,12 @@
+     else:check(before.keys()|additions(packet)==after.keys(),'catalogue drift')
+     projected={r['id']:r for r in read(Path('projection.json'))['rows']}
++    if any('independentArea' in r for r in projected.values()):
++        area=packet['edits'][0]['value']['independentArea']['id']
++        old,new=[{v['state']['record']['id']:v['state'] for v in read(folder/(f+'.json'))}
++                 for f in ('before','after')]
++        check(all(digest(new[k])==v['after'] for k,v in projected.items())
++              and old[area]['pendingUpdate']==new[area]['pendingUpdate']
++              and all(new[k]==v for k,v in old.items() if k not in projected),
++              'Independent AREA protected state drift')
+     done=[]
+     for a,e in zip(packet['plan']['actions'],packet['edits'],strict=True):
+@@ -865,4 +902,7 @@
+                   and after[rid]==dict(before[rid],revision=a['revision']+1),'Administrative decision drift')
+             done[-1]['administrative']=actual['administrative']
++        if 'independentArea' in projected[rid]:
++            done[-1]['independentArea']=dict(**projected[rid]['independentArea'],
++                after=projected[rid]['after'],pendingPreserved=True)
+         if e['field']=='independentAccess':
+             old,new=[{v['state']['record']['id']:v['state'] for v in read(folder/(f+'.json'))}
+--- a/ops/project.mjs
++++ b/ops/project.mjs
+@@ -112,4 +112,8 @@
+         witness:p.edits[i].value.witness,original:p.original,sourceId:p.sourceId,association:p.edits[i].value.association,
+         sector:p.edits[i].value.sector??null,previousAnchor:p.edits[i].value.previousAnchor??null,navigation:false}}:{}),
++      ...(['cartography','walkingNetwork'].includes(p.plan.subject)&&p.edits[i].value.independentArea?
++        {independentArea:{binding:p.edits[i].value.independentArea,original:p.original,sourceId:p.sourceId,
++          dependencies:origins.get('accessScope').dependencies.length,
++          comparisonDelivery:p.edits[i].value.comparisonDelivery??null}}:{}),
+       ...(['cartography','walkingNetwork'].includes(p.plan.subject)?{geography:{kind:next.record.kind,
+         spatial:next.record.spatial,line:next.record.line,parkingId:next.record.parkingId,segmentIds:next.record.segmentIds,
