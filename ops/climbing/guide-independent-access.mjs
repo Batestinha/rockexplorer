@@ -6,7 +6,7 @@ import * as core from '../../dist/climbing/record-state.js'
 import {accessText,projectPassages} from '../../dist/climbing/access-text.js'
 import {sha256Hex} from '../../dist/climbing/unverified.js'
 import {ClimbingExplorerIndex} from '../../dist/climbing/explorer.js'
-import {packet,revise,accessScopeSQL} from './guide-revision.mjs'
+import {packet,revise,accessScopeSQL,passageSourceSQL,verifiedPassageSource} from './guide-revision.mjs'
 
 const sha=x=>createHash('sha256').update(x).digest('hex')
 const hash=x=>sha(core.canonicalValue(x))
@@ -49,10 +49,11 @@ const graph=new Map([sample(region,'REGION',null),sample(area,'AREA',region),
   ...sectors.map(id=>sample(id,'SECTOR',area)),sample(parking,'PARKING',area)])
 
 function request(id,proof,override={}){
-  const value={seal:hash(proof),sectorRevision:1,...(id===area?(override.withholdPassages?{}:{notice}):{name:'Fixture B',description:'Fixture C'}),...override}
+  const value={seal:hash(proof),sectorRevision:1,...(override.repairSource||override.withholdPassages?{}:
+    id===area?{notice}:{name:'Fixture B',description:'Fixture C'}),...override}
   const finding=hash([assessment,value])
-  const plan={subject:'placeAccess',job:assessment,comparison:assessment,sectorId:anchor,
-    actions:[{recordId:id,revision:proof.revision,decision:'correct',finding}]}
+  const plan={subject:'placeAccess',job:assessment,comparison:assessment,sectorId:proof.anchor,
+    actions:[{recordId:id,revision:override.repairSource?value.sectorRevision:proof.revision,decision:'correct',finding}]}
   return packet(Buffer.from(core.canonicalValue({contract:'rockingest.guide-revision.v1',operation:'AMEND',
     request:uid(),scope:uid(),original,guide:'Fixture',sourceId,importer,plan,review:hash(plan),
     edits:[{field:'independentAccess',assessment,finding,value}]})))
@@ -223,6 +224,35 @@ export async function independentPackets(db,climbId){
     payload_sha256,payload,proof,receipt) VALUES($1,$2,$3,$4,1,$5,$6,$7,$8,$9)`,
     [uid(),mutation,sourceId,climbId,revisionId,payloadSha256,payload,seal,receipt])
   await db.query("INSERT INTO climbing.climb_heads VALUES($1,$2,1,$3,'UPSERT','{}')",[sourceId,climbId,revisionId])
+  // A second chapter can have a direct authenticated sector claim. Its
+  // assembly must attest the published text independently of the AREA.
+  const secondId=uid(),secondSource=uid(),secondRevision=uid(),secondRequest=uid(),secondDocument=uid()
+  const [,other]=sample(secondId,'SECTOR',area)
+  const [claim]=other.contributions
+  claim.key='rocksuite:'+secondSource+':'+secondId
+  claim.fields.description=other.record.description=description
+  claim.fields.sources=other.record.sources=[{sourceId:secondSource,subjectId:'chapter:subject',kind:'file',guide:'Second chapter'}]
+  const secondPayload={...payload,sourceId:secondSource,revisionId:secondRevision,idempotencyKey:secondRequest,
+    sourceDocumentId:secondDocument,sourceSha256:sha('second'),sources:[{sourceDocumentId:secondDocument,sha256:sha('second')}],
+    assembly:{...payload.assembly,id:uid(),humanReview:'NONE'},
+    records:[{id:secondId,revision:1,fields:claim.fields,evidenceIds:claim.claimIds}]}
+  const secondHash=hash(secondPayload)
+  await db.query('INSERT INTO climbing.records(id,revision,state) VALUES($1,1,$2)',[secondId,other])
+  await db.query(`INSERT INTO climbing.changes(record_id,revision,state,operation,actor,mutation_id,decision_id)
+    VALUES($1,1,$2,'CLIMB_DELIVERY','service:rockingest',$3,$4)`,[secondId,other,secondRequest,secondPayload.assembly.id])
+  await db.query(`INSERT INTO climbing.climb_deliveries(id,idempotency_key,source_id,climb_id,revision,revision_id,
+    payload_sha256,payload,proof,receipt) VALUES($1,$2,$3,$4,1,$5,$6,$7,$8,$9)`,
+    [uid(),secondRequest,secondSource,climbId,secondRevision,secondHash,secondPayload,
+      {...seal,idempotencyKey:secondRequest,payloadSha256:secondHash,assemblyId:secondPayload.assembly.id},
+      {...receipt,idempotencyKey:secondRequest,payloadSha256:secondHash,revisionId:secondRevision,operation:'UPSERT',climbId}])
+  const delivered=async()=> (await db.query(passageSourceSQL,[secondId,area])).rows[0]
+  assert.match((await delivered()).refusal,/sealed delivery/)
+  await db.query("INSERT INTO climbing.climb_heads VALUES($1,$2,1,$3,'UPSERT',ARRAY[$4::text])",
+    [secondSource,climbId,secondRevision,secondId])
+  const active=verifiedPassageSource(await delivered())
+  assert.equal(active.original,secondPayload.sourceSha256)
+  assert.equal(active.sourceId,secondSource)
+  assert.equal(active.missing,false)
   const packets=[parking,area,area,area].map((id,i)=>async()=>{
     const result=(await db.query(accessScopeSQL,[id,anchor])).rows[0].scope
     assert.equal(result.origin.original,original)
@@ -252,7 +282,59 @@ export async function independentPackets(db,climbId){
     }
     return geography(current,walk)
   })
+  // Both independent chapters work without a repair. Test a separate
+  // citation-only operation and require a new inspection on its successor.
+  const legacy=await historicalFixture(db),uncited=await historicalFixture(db)
+  for(const [child,missing,repair] of [[secondId,false,false],[uncited,true,false],
+      [legacy,true,true],[legacy,false,false]])packets.push(async()=>{
+    const proof=(await db.query(accessScopeSQL,[area,child])).rows[0].scope
+    const binding=verifiedPassageSource((await db.query(passageSourceSQL,[child,area])).rows[0])
+    assert.equal(binding.missing,missing)
+    assert.equal(binding.basis,child===secondId?'CLIMB_DELIVERY':'GUIDE_DESCRIPTION')
+    assert.notEqual(binding.original,proof.origin.original)
+    proof.passageSource=binding
+    return request(repair?child:area,proof,{passageSource:binding,sectorRevision:binding.revision,
+      ...(repair?{repairSource:true,areaRevision:proof.revision}:
+        {withholdPassages:{...selection,sectorId:child,revision:binding.revision}})})
+  })
   return {packets,region}
+}
+
+async function historicalFixture(db){
+  const sector=uid(),sourceSystem='CLIMBING_INGEST',sourceId=uid(),sourceDocumentId=uid(),sourceSubjectId=uid()
+  const observationId=uid(),revisionId=uid(),id=uid(),idempotencyKey=uid(),sourceSha256=sha('chapter')
+  const fact={observationId,revisionId,sourceSubjectId,subjectKind:'sector',operation:'upsert',uncertain:false,
+    factSha256:sha('fixture fact'),citation:{sourceDocumentId}}
+  const payload={contract:'rockingest.approved-facts.v2',sourceSystem,sourceId,sourceDocumentId,sourceSha256,
+    idempotencyKey,facts:[fact]}
+  const proof={sources:[{sourceDocumentId,sha256:sourceSha256}],evidenceSha256:sha('proof')}
+  const receipt={contract:'catalog.approved-delivery.receipt.v2',id,idempotencyKey,payloadSha256:hash(payload),revisionIds:[revisionId]}
+  await db.query(`INSERT INTO climbing.source_deliveries VALUES
+    ($1,$2,$3,$4,$5,$6,$7,'SYSTEM','service:rockingest',$8,$9,now())`,
+    [id,sourceSystem,sourceId,uid(),idempotencyKey,hash(payload),payload,proof,receipt])
+  await db.query(`INSERT INTO climbing.source_revisions
+    (source_system,source_id,observation_id,revision_id,revision,source_subject_id,field,
+     scanner_derived,fact_sha256,fact,delivery_id,received_at) VALUES($1,$2,$3,$4,1,$5,'name',false,$6,$7,$8,now())`,
+    [sourceSystem,sourceId,observationId,revisionId,sourceSubjectId,fact.factSha256,fact,id])
+  const [,before]=sample(sector,'SECTOR',area)
+  before.corrections.stage=before.record.stage
+  const [claim]=before.contributions
+  Object.assign(claim,{withdrawn:true,key:'climbing_ingest:'+sourceId+':'+sourceSubjectId,claimIds:[revisionId]})
+  claim.fields.sources=[{sourceId,subjectId:sourceSubjectId}]
+  const after={...before,record:{...before.record,revision:2,description},corrections:{...before.corrections,description}}
+  const actor='service:rockexplorer:guide-description',mutation=uid(),planDigest=sha('fixture plan')
+  const req={operation:'GUIDE_DESCRIPTION',planDigest,before:{[sector]:hash(before)},after:{[sector]:hash(after)},
+    sources:[{id:sector,kind:'SECTOR',revision:1,source:sha('source'),description,
+      paired:{job:sha('job'),source:sourceSha256,chapter:'Chapter',readings:[sha('1'),sha('2')]}}]}
+  await db.query('INSERT INTO climbing.records(id,revision,state) VALUES($1,2,$2)',[sector,after])
+  await db.query(`INSERT INTO climbing.changes(record_id,revision,state,operation,actor,mutation_id,decision_id)
+    VALUES ($1,1,$2,'CREATE','service:rockingest',$3,'fixture'),($1,2,$4,'EDIT',$5,$6,$7)`,
+    [sector,before,uid(),after,actor,mutation,'guide-description:'+planDigest])
+  await db.query('INSERT INTO climbing.mutations(actor,mutation_id,request_sha256,request,response) VALUES($1,$2,$3,$4,$5)',
+    [actor,mutation,hash(req),req,{hash:hash(req),mutationId:mutation,records:[sector]}])
+  assert.match((await db.query(passageSourceSQL,[sector,area])).rows[0].refusal,/subject delivery/)
+  await db.query('INSERT INTO climbing.source_heads VALUES ($1,$2,$3,$4)',[sourceSystem,sourceId,observationId,revisionId])
+  return sector
 }
 
 const walkingSource=uid(),walkingOriginal=sha('separate chapter'),graphSha=sha('graph')
@@ -347,4 +429,89 @@ test('new partial network binds separate proofs and gaps without changing parkin
   assert.throws(()=>apply(undefined,new Map()),/source-bound/)
   assert.throws(()=>apply(undefined,new Map(comparisons).set(sha(first),{...comparisons.get(sha(first)),source_id:sourceId})),/source-bound/)
   assert.deepEqual(graph,before)
+})
+
+test('historical chapter requires exact audited inputs and rejects incomplete or ambiguous evidence',()=>{
+  const before={revision:1},after={revision:2},request={before:{[anchor]:hash(before)},after:{[anchor]:hash(after)}}
+  const binding={sectorId:anchor,basis:'GUIDE_DESCRIPTION',evidence:hash(request)}
+  const inputs={before,after,request}
+  assert.deepEqual(verifiedPassageSource({inputs,binding}),binding)
+  for(const key of ['request','before','after'])
+    assert.throws(()=>verifiedPassageSource({inputs:{...inputs,[key]:{}},binding}),/digest/)
+  assert.throws(()=>verifiedPassageSource({inputs,binding,refusal:'Ambiguous'}),/Ambiguous/)
+})
+
+test('child chapter, separate citation repair and AREA disposition keep exact public and offline scope',()=>{
+  const proof=scope(area),state=structuredClone(graph),child=state.get(anchor)
+  const subjectId=uid(),source=uid(),chapter=sha('different file')
+  const binding={areaId:area,sectorId:anchor,revision:1,descriptionSha256:sha(description),sourceId:source,
+    original:chapter,subjectId,sourceDocumentId:uid(),chapter:'Chapter',descriptionRevision:1,
+    evidence:sha('edit'),deliveries:[sha('delivery')],basis:'GUIDE_DESCRIPTION',missing:true}
+  child.record.description=description
+  child.corrections={description,stage:child.record.stage}
+  child.contributions[0].withdrawn=true
+  child.contributions[0].key='climbing_ingest:'+source+':'+subjectId
+  child.contributions[0].fields.sources=[{sourceId:source,subjectId}]
+  const target=proof.dependencies.find(d=>d.id===anchor)
+  target.legacy={cited:false,directions:false,descriptionSha256:sha(description),paragraphs:4}
+  const initial=structuredClone(state)
+  const network=revise(state,geography(proof,true),core,new Map([...comparisons,['accessScope',proof]]))
+  for(const [id,s] of network)state.set(id,s)
+  proof.passageSource=binding
+  const directive={...selection,sectorId:anchor}
+  function apply(v={},current=state,inspected=proof){
+    const value={seal:hash(inspected),sectorRevision:1,passageSource:binding,
+      ...(v.repairSource?{areaRevision:1}:{withholdPassages:directive}),...v}
+    const p=request(area,inspected,{withholdPassages:directive})
+    const finding=hash([assessment,value])
+    p.edits[0]={field:'independentAccess',assessment,finding,value}
+    p.plan.actions[0]={recordId:v.repairSource?anchor:area,revision:1,decision:'correct',finding}
+    p.review=hash(p.plan)
+    return revise(current,packet(Buffer.from(core.canonicalValue(p))),core,new Map([['accessScope',inspected]]))
+  }
+  const changes=apply(),next=changes.get(area)
+  assert.deepEqual([...changes.keys()],[area])
+  const [rule]=next.record.information.accessRules
+  assert.equal(rule.sourceId,source)
+  assert.deepEqual(rule.evidenceIds,[assessment,chapter])
+  assert.deepEqual(next.pendingUpdate,initial.get(area).pendingUpdate)
+  assert.deepEqual(child,initial.get(anchor))
+  const reader=new ClimbingExplorerIndex([...new Map(state).set(area,next).values()].map(({record})=>
+    ({record,updatedAt:'2026-01-01T00:00:00Z'})),new Map(),'fixture')
+  for(const get of [id=>reader.item(id),id=>reader.snapshot({within:id}).items.find(x=>x.id===id),
+      id=>reader.exportPage({within:id}).items.find(x=>x.id===id)]){
+    const entry=get(anchor),rules=entry.details.accessNotices.flatMap(n=>n.rule?[n.rule]:[])
+    assert.equal(entry.description,description)
+    assert.equal(projectPassages(area,anchor,entry.description,rules,sha256Hex).current,'Other facts\n\nAccess: Alternative')
+    assert(!get(others[1]).details.accessNotices.some(n=>n.rule?.id===rule.id))
+    assert.deepEqual(get(parking).view.record.sectorIds,sectors)
+    const walk=get(approach).view.record
+    assert.deepEqual(walk.segmentIds,[first,second])
+    assert.equal(walk.parkingId,null)
+    for(const tag of ['scope:PARTIAL','start:GAP','end:GAP','access:UNKNOWN'])
+      assert(walk.spatial.evidenceIds.includes(tag))
+  }
+  const repaired=apply({repairSource:true})
+  assert.deepEqual([...repaired.keys()],[anchor])
+  const result=repaired.get(anchor)
+  assert.deepEqual(result.record,{...child.record,revision:2,sources:[
+    {sourceId:source,subjectId,kind:'file',title:'Chapter',guide:'Chapter',url:null}]})
+  assert.deepEqual(result.corrections,child.corrections)
+  assert.deepEqual(result.contributions.slice(0,-1),child.contributions)
+  assert.deepEqual(result.contributions.at(-1).assertedFields,[])
+  assert.deepEqual(result.contributions.at(-1).claimIds,[assessment,chapter,binding.sourceDocumentId,binding.evidence,sha(description)])
+  for(const bad of [{original},{sourceId},{sectorId:others[1]},{subjectId:uid()},{descriptionRevision:2},
+      {evidence:sha('compareWalk')},{deliveries:[]},{missing:false}])
+    assert.throws(()=>apply({passageSource:{...binding,...bad}}))
+  for(const bad of [{withholdPassages:{...directive,sectorId:others[1]}},{repairSource:true,areaRevision:2},
+    {repairSource:true,withholdPassages:directive},{repairSource:true,sectorRevision:2}])assert.throws(()=>apply(bad))
+  for(const delta of [{createdByHuman:true},{confirmations:[]},{pendingCorrections:{}},{reviewHold:{}},
+    {record:{...child.record,description:'Drift'}},{corrections:{sources:[]}}])
+    assert.throws(()=>apply({},new Map(state).set(anchor,{...child,...delta})))
+  const cited=structuredClone(child)
+  cited.record.sources=result.record.sources
+  cited.corrections={}
+  const delivered={...proof,passageSource:{...binding,missing:false,basis:'CLIMB_DELIVERY'}}
+  apply({passageSource:delivered.passageSource},new Map(state).set(anchor,cited),delivered)
+  assert.throws(()=>apply({passageSource:delivered.passageSource,repairSource:true},new Map(state).set(anchor,cited),delivered))
 })

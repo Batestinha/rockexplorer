@@ -2,7 +2,7 @@
 
 For parking, trailheads, path membership, alternatives and arrival geometry use the signed walkingNetwork operation in /library/guide-cartography.md. Keep the restrictions and written navigation decisions below separate.
 
-Use the current published sector UUID as the anchor. One signed request can amend that sector, its immediate parent AREA, or both. The resident chooses the statements and verifies the source. Refresh current public records, parent identity, rules, description and revisions before preparing the packet. Use one authenticated original per transaction. Keep the existing source UUID and guide identity for that original. The owner retains prior revisions, source contributions, media and the complete request including the assessment, original digest and grant.
+Use the current published sector UUID as the anchor. One signed request can amend that sector, its immediate parent AREA, or both. The resident chooses the statements and verifies the source. Refresh current public records, parent identity, rules, description and revisions before preparing the packet. Use one authenticated original per transaction except for the explicitly bound historical chapter below. Keep the existing source UUID and guide identity for that original. The owner retains prior revisions, source contributions, media and the complete request including the assessment, original digest and grant.
 
 Send `rock preview` one JSON object. The placeholders below describe types and are not values to submit.
 
@@ -145,7 +145,7 @@ Use the independent AREA inspection above. An ordinary advisory conveys its own 
 
 Choose exactly one published description per action. For the AREA's own text, check `scope.legacy` on the inspection itself. Require `cited: true` for the sealed source and `directions: false`. Use the public AREA description, including all whitespace. The pending contribution supplies no text for this operation. Human corrections, unresolved description or sources, explicit directions and unverified correction history require separate review. If the inspection lacks `scope.legacy`, check the release and refresh the inspection. Never substitute a child selector.
 
-For a child, find the intended direct SECTOR in `scope.dependencies`. Check its parent, revision and status (`UNCHANGED` or `PROTECTED_DRAFT`). It must have public `legacy` metadata, `cited: true` for the sealed source and `directions: false`. Explicit sector directions require their own review. The dependency may have a protected draft alongside a pending update. Only the published description supplies the selector. A hold, ambiguous origin, stale revision, missing citation or unresolved overlay cannot be overridden.
+For a child citing the AREA original, find the intended direct SECTOR in `scope.dependencies`. Check its parent, revision and status (`UNCHANGED` or `PROTECTED_DRAFT`). It must have public `legacy` metadata, `cited: true` for the sealed source and `directions: false`. Explicit sector directions require their own review. The dependency may have a protected draft alongside a pending update. Only the published description supplies the selector. A hold, ambiguous origin, stale revision or unresolved overlay cannot be overridden. For a missing or different file citation use the historical inspection below.
 
 Compare SHA-256 of the UTF-8 bytes of the exact public description with `legacy.descriptionSha256`. Keep all line endings and whitespace for hashing. Number paragraphs from zero using JavaScript `description.split(/\r?\n[ \t\r\n]*\n/u)` and check the array length against `legacy.paragraphs`. Include empty entries when counting. Inspect each passage including continuations. Select the complete set of ordinals to withhold, strictly increasing without duplicates. Do not select by matching names or words. One paragraph is the smallest unit. If a single paragraph mixes instructions that require different treatment, leave the scope unresolved.
 
@@ -188,3 +188,29 @@ Bind the assessment, finding and review as above. Check the preview for a single
 Compare the preview's unchanged description and pendingPreserved flag, all other rules and the exact selected rule. Check the signed receipt, unchanged draft statuses and public description digest. For an AREA decision compare the area itself, a child inheriting its written directions, a child with its own directions, linked approaches and independent arrivals. The scoped notice appears on the AREA page. Only retained paragraphs can supply current inherited directions and extracted warnings. Check the separate closed **Guide text · Reference only** disclosure against the complete original on the AREA page. Compare phone, desktop and freshly saved disconnected views.
 
 For a sector decision check the sector's own page. Compare the sector, inheriting children, shared parking and a sibling in the updated application and a refreshed offline save. Selected prose remains available in the sector's closed **Guide text · Reference only** disclosure. Changed text or incompatible saved selectors yield a **Guide passage conflict** and keep the affected description for reference until reviewed. A revision alone never reassigns ordinals. Older saves and clients may lack the decision or renderer. Refresh both before verifying.
+
+### Historical child chapter
+
+Inspect a single child with `rock preview`. Add `passageSectorId` to the independent AREA inspection. Use the pending AREA delivery original for the envelope and a fresh inspection UUID. The anchor can be the child itself.
+
+```json
+{"packets":[{"original":"<AREA original SHA256>","inspect":[{"id":"<AREA UUID>","revision":1,"accessSectorId":"<anchor UUID>","passageSectorId":"<child UUID>","inspectionId":"<fresh UUID>"}]}]}
+```
+
+Check `projection.status[0].independentAccess`. The new seal binds both `scope.origin` and `scope.passageSource`. The former authenticates the separate overlay. The latter identifies the public sector, revision, exact UTF-8 description hash, publishing revision, chapter, original, source, subject, document and delivery digests. Compare with the public record and the registered file. The `missing` flag describes the direct public citation.
+
+* `GUIDE_DESCRIPTION` requires the exact audited machine correction, paired readings, before and after hashes and a matching owner delivery on the historical subject. A retired contribution supplies a subject link only. Its text can differ.
+* `CLIMB_DELIVERY` requires a sealed active contribution that published this exact text with its own file citation.
+* Stop on `scope.passageRefusal`. The inspection supplies no usable binding in that case. Resolve the specific conflict or missing evidence separately. Neither a walking comparison nor a notice attribution establishes text provenance.
+
+For a **passage decision**, use the preceding child `withholdPassages` form with the AREA as the only action target. Add `passageSource` alongside `seal`, `sectorRevision` and `withholdPassages` in edit.value. Copy the complete inspected object unchanged. Use its sectorId, revision and descriptionSha256 inside the selector. Choose the exact ordinals, wording and replacement independently. The stored rule uses the child sourceId and [assessment, child original]. The signed packet retains the AREA original, guide and sourceId. No direct citation repair is required.
+
+For a **separate citation repair**, inspect with the intended child as both anchor and passageSectorId. Require `missing: true`, authenticated GUIDE_DESCRIPTION provenance, only retired claims and no protected or unresolved fields. Use one correct action on the child at its current revision. Supply exactly these edit.value fields, replacing the empty object with the complete inspected binding.
+
+```json
+{"seal":"<inspection seal>","sectorRevision":2,"areaRevision":1,"passageSource":{},"repairSource":true}
+```
+
+Use the inspected AREA revision and keep the AREA original, sourceId and guide on this packet too. Check the single added file citation in `projection.rows[0].access.sources`. This operation appends a source contribution with no asserted place fields. It leaves retired contributions retired and makes no passage decision. Refresh all inspections after any change.
+
+For either operation use a single media-free placeAccess AMEND with field `independentAccess`. Recompute the assessment, finding and review, including the entire edit value. Compare `access.scope`, `access.seal`, `access.pendingPreserved`, sources, rules and the sole projected head. Both originals must be authorized and unheld. Publish only the identical reviewed preview. Check `records[0].independentAccess` including origin, passageSource, repairSource, after and pendingPreserved. Check the receipt before any further action on interruption. Compare retained current paragraphs, the full closed reference disclosure, siblings, parking links and native approach geometry and endpoint gaps in current and freshly saved disconnected views.

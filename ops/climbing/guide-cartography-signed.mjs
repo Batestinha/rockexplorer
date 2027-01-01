@@ -8,6 +8,7 @@ import {execFile,execFileSync} from 'node:child_process'
 import {promisify} from 'node:util'
 import {canonicalValue} from '../../dist/climbing/record-state.js'
 import {arrivalUseSQL,accessScopeSQL,accessSQL,gradeDeliverySQL,mapChapterSQL,mapEditionSQL,mapDocumentSQL,mapRepairSQL,inspectSpatialSQL,spatialSQL,retiredPositionSQL,treeSQL,treePhotoSQL} from './guide-revision.mjs'
+import {passageSourceSQL,verifiedPassageSource} from './guide-revision.mjs'
 
 const digest=x=>createHash('sha256').update(canonicalValue(x)).digest('hex')
 export async function signedCartography(db,store,url,packets){
@@ -39,7 +40,9 @@ export async function signedCartography(db,store,url,packets){
       const proof=fixture?Object.fromEntries(p.edits.map(e=>[e.value.id,e.value])):plan.subject==='sourceMapSpread'
         ? {[p.sourceId]:(await db.query(mapDocumentSQL,[p.sourceId])).rows} : {[id]:history}
       if(plan.subject==='placeAccess'){
-        proof.accessScope=(await db.query(accessScopeSQL,[id,plan.sectorId])).rows[0].scope
+        const b=p.edits[0].value.passageSource
+        proof.accessScope=(await db.query(accessScopeSQL,[b?.areaId??id,plan.sectorId])).rows[0].scope
+        if(b)proof.accessScope.passageSource=verifiedPassageSource((await db.query(passageSourceSQL,[b.sectorId,b.areaId])).rows[0])
         proof[id]=(await db.query(accessSQL,[[id]])).rows
       }
       const v=p.edits[0].value
@@ -83,6 +86,22 @@ export async function signedCartography(db,store,url,packets){
         expires:Math.floor(Date.now()/1000)+180,manifest:digest(p)}
       await assert.rejects(run('rehearse-machine'))
       grant.sector=plan.sectorId
+      if(v.passageSource){
+        // A valid grant and self-consistent hashes cannot turn the overlay
+        // document into the historical child chapter.
+        const wrong=structuredClone(p)
+        const [edit]=wrong.edits
+        edit.value.passageSource.original=p.original
+        edit.value.seal=digest({...proof.accessScope,passageSource:edit.value.passageSource})
+        wrong.plan.actions[0].finding=edit.finding=digest([edit.assessment,edit.value])
+        wrong.review=digest(wrong.plan)
+        writeFileSync('/review/revision.json',canonicalValue(wrong))
+        grant.manifest=digest(wrong)
+        await assert.rejects(run('rehearse-machine'),/Refresh independent access inspection and seal/)
+        assert.deepEqual(await snapshot(),before)
+        writeFileSync('/review/revision.json',canonicalValue(p))
+        grant.manifest=digest(p)
+      }
       if(fixture){
         await assert.rejects(run('rehearse-machine'))
         fixtureManifest=grant.manifest
@@ -212,11 +231,24 @@ export async function signedCartography(db,store,url,packets){
         const {ClimbingStore}=await import('../../services/climbing-api/dist/store.js')
         const reader=await new ClimbingStore(db).explorer(['PUBLIC'])
         const view=reader.item(id).view.record
-        if(v.withholdPassages){
+        if(v.repairSource){
+          assert.deepEqual(stored.record,{...old.record,revision:old.record.revision+1,sources:row.access.sources})
+          assert.equal(view.sources[0].subjectId,v.passageSource.subjectId)
+          assert.deepEqual(stored.contributions.slice(0,-1),old.contributions)
+          assert.deepEqual(stored.corrections,old.corrections)
+        }else if(v.withholdPassages){
           const target=v.withholdPassages.areaId??v.withholdPassages.sectorId
           const rules=view.information.accessRules
           assert.deepEqual(rules.slice(0,-1),old.record.information.accessRules)
           assert.equal(rules.at(-1).text,v.withholdPassages.text)
+          if(v.passageSource){
+            assert.equal(rules.at(-1).sourceId,v.passageSource.sourceId)
+            assert.equal(rules.at(-1).evidenceIds[1],v.passageSource.original)
+            assert.equal(reader.item(target).description,before.find(s=>s.record.id===target).record.description)
+            for(const sibling of before.filter(s=>s.record.kind==='SECTOR'&&s.record.parentId===id&&s.record.id!==target)){
+              assert(!reader.item(sibling.record.id).details.accessNotices.some(n=>n.rule?.id===rules.at(-1).id))
+            }
+          }
           if(target===id){
             assert.equal(rules.length,3)
             assert.equal(row.access.pendingPreserved,true)
