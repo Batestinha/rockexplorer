@@ -3231,10 +3231,111 @@ function retiredPosition(graph,p,state,retired,histories,reads){
     'Expected the same current indexed child photo on both records')
 }
 
+// A retired contribution is never a citation. This query proves only that
+// the current correction retained an unchanged catalogue observation at
+// machine retirement. The live document and PAGE are checked separately.
+// The preview and locked owner consume the same bounded history.
+export const retainedRockSQL=`WITH events AS (
+ SELECT r.id,r.revision head,r.state current_state,c.*,
+   r.state#>'{record,spatial}' pos,r.state#>>'{record,parentId}' sector,
+   r.state#>>'{contributions,0,key}' claim
+ FROM climbing.records r CROSS JOIN LATERAL (
+   SELECT revision,state,actor,operation,decision_id,mutation_id FROM climbing.changes
+   WHERE record_id=r.id AND revision<=r.revision ORDER BY revision DESC LIMIT 512
+ ) c WHERE r.id=$1 AND r.state#>>'{record,kind}' IN ('CLIFF','BOULDER')
+), seed AS (
+ SELECT * FROM events ORDER BY revision LIMIT 1
+), origin AS (
+ SELECT e.id FROM seed e
+ JOIN climbing.backfills b ON b.snapshot_id=e.mutation_id AND b.snapshot_sha256=e.decision_id
+ WHERE e.actor='migration:climbing-core' AND e.operation='CREATE'
+   AND e.state#>'{corrections,spatial}' IS NULL AND e.state#>>'{contributions,0,withdrawn}'='false'
+   AND (SELECT bool_and(coalesce(i.snapshot_id=b.snapshot_id AND i.record_id=e.id
+          AND i.payload->>'type'='places' AND i.payload#>'{data,position}'=e.pos->'point'
+          AND i.payload#>'{data,footprint}'=e.pos->'footprint',false))
+        FROM climbing.imported_records i WHERE i.origin='rockdb'
+        AND i.legacy_id IN ('places:MEMBERS:'||substr(e.claim,17),'places:PUBLIC:'||substr(e.claim,17)))
+   AND NOT EXISTS (SELECT FROM climbing.imported_records n WHERE n.origin='rockdb'
+     AND n.legacy_id='nodes:'||e.id AND n.payload#>>'{data,provenance,humanEdited}'='true')
+   AND NOT EXISTS (
+     SELECT FROM climbing.imported_records d WHERE d.origin='rockdev'
+       AND d.legacy_id IN ('boulders:'||e.id,'cliffs:'||e.id,'containers:'||e.id) AND NOT coalesce(
+          d.record_id=e.id AND d.snapshot_id=b.snapshot_id AND d.payload#>>'{data,id}'=e.id AND
+          d.payload->>'type' IN ('boulders','cliffs') AND
+          d.payload#>>'{data,position_source}'='CATALOG' AND d.payload#>'{data,location}'=e.pos->'point'
+          AND d.payload#>>'{data,created_by}' IS NULL AND d.payload#>>'{data,last_human_editor_id}' IS NULL
+          AND (d.payload#>>'{data,last_human_edit_at}' IS NULL OR
+               d.payload#>>'{data,last_human_edit_at}'=d.payload#>>'{data,created_at}'),false))
+), retirement AS (
+ SELECT e.revision::integer retired,m.request_sha256 receipt,b.state prior,e.state withdrawn,
+        m.request->'before'->>e.id before_hash,m.request->'after'->>e.id after_hash
+ FROM events e JOIN climbing.mutations m USING(actor,mutation_id)
+ JOIN events b ON b.revision=e.revision-1
+ CROSS JOIN LATERAL (SELECT m.request#>'{plan,items}'->e.id item) i
+ WHERE e.actor='service:rockexplorer:retire-legacy-inputs' AND e.operation='SOURCE_WITHDRAWAL'
+ AND e.decision_id ~ '^owner-cutover:[a-f0-9]{64}$' AND m.request->>'operation'='RETIRE_LEGACY_INPUTS'
+ AND m.request#>>'{plan,contract}'='rockexplorer.retire-legacy-inputs.v1'
+ AND m.response->>'mutationId'=e.mutation_id::text AND m.response->>'hash'=m.request_sha256
+ AND m.response->'records' ? e.id AND item->>'rev'=b.revision::text
+ AND item->>'kind'=e.state#>>'{record,kind}' AND item->>'parent'=e.sector
+ AND e.state->'contributions'=e.current_state->'contributions'
+ AND e.state#>'{contributions,0}'=jsonb_set(jsonb_set(b.state#>'{contributions,0}','{withdrawn}','true'),
+   '{revision}',to_jsonb((b.state#>>'{contributions,0,revision}')::integer+1))
+)
+SELECT o.id,o.head::integer head,o.sector,o.claim,t.* FROM seed o CROSS JOIN retirement t
+WHERE EXISTS (SELECT FROM origin) AND EXISTS (
+ SELECT FROM events e GROUP BY e.head
+HAVING count(*)=e.head-min(e.revision)+1 AND bool_or(e.revision=e.head AND e.state=e.current_state)
+ AND bool_and(coalesce(e.state->>'createdByHuman'='false'
+   AND e.state#>>'{record,parentId}'=e.sector AND e.state#>'{record,spatial}'=e.pos
+   AND e.state#>>'{record,kind}'=e.current_state#>>'{record,kind}'
+   AND jsonb_array_length(e.state->'contributions')=1 AND e.state#>>'{contributions,0,key}'=e.claim
+   AND e.state#>'{contributions,0,fields,spatial}'=e.pos
+   AND e.state#>'{contributions,0,fields,sources}'=e.current_state#>'{contributions,0,fields,sources}'
+   AND NOT (e.state ?| ARRAY['confirmations','pendingCorrections','reviewHold','pendingUpdate','pendingCompletion'])
+   AND CASE WHEN e.revision<t.retired THEN e.state#>'{corrections,spatial}' IS NULL
+      AND e.state#>>'{contributions,0,withdrawn}'='false'
+     ELSE e.state#>'{corrections,spatial}'=e.pos AND e.state#>>'{contributions,0,withdrawn}'='true' END,false)))`
+
+function retainedRock(state,p,withdraw,graph,histories){
+  const {record:r,contributions:[claim]}=state
+  const {previous,sectorPage,providerRetirement}=withdraw
+  const sector=graph.get(p.plan.sectorId),parent=available(sector)
+  const area=available(graph.get(parent.parentId)),region=available(graph.get(area.parentId))
+  assert(p.plan.subject==='cartography'&&p.edits.length===1&&parent.kind==='SECTOR'&&r.parentId===parent.id&&
+    area.kind==='AREA'&&region.kind==='REGION'&&!region.parentId,'Use one current formation and its own sector')
+  assert.deepEqual(withdraw,{previous,sectorPage,providerRetirement,area:{id:area.id,revision:area.revision},
+    region:{id:region.id,revision:region.revision}},'Refresh withdrawal ancestry')
+  const refs=claim?.fields.sources
+  assert(!r.generated&&!state.beforeArchiveStage&&!state.corrections.sources&&!state.corrections.parentId&&
+    !state.priorEditions?.length&&!state.derivations?.spatial?.measurement&&
+    !r.sources.length&&!r.sourceResolution?.unresolved?.length&&state.contributions.length===1&&
+    claim.withdrawn&&!claim.unverified&&!claim.markedReview&&refs?.length===1&&
+    refs[0].sourceId===p.sourceId&&uuid(refs[0].subjectId)&&
+    claim.key==='climbing_ingest:'+p.sourceId+':'+refs[0].subjectId&&
+    isDeepStrictEqual(state.corrections.spatial,previous)&&isDeepStrictEqual(claim.fields.spatial,previous),
+    'Expected a retained catalogue observation with no active rock citation')
+  const rows=histories.get('retainedRock'),proof=rows?.[0]
+  assert(rows?.length===1&&proof.id===r.id&&proof.head===r.revision&&proof.sector===parent.id&&
+    proof.claim===claim.key&&hex(proof.receipt)&&digestValue(proof.prior)===proof.before_hash&&
+    digestValue(proof.withdrawn)===proof.after_hash,'Missing sealed catalogue origin or protected position history')
+  assert.deepEqual(providerRetirement,{revision:proof.retired,receipt:proof.receipt},'Refresh spatialHistory.providerRetirement')
+  const events=histories.get(r.id)?.filter(x=>x.field==='spatial')
+  assert(events?.length===1&&Number(events[0].revision)===proof.retired&&events[0].machine===true&&
+    events[0].head===r.revision,'Expected only the verified retirement correction')
+  const page=parent.media.find(m=>m.id===sectorPage.id)
+  assert(page?.kind==='SOURCE_MAP'&&page.source.role==='PAGE'&&uuid(page.source.sourceDocumentId)&&
+    !sector.corrections.sources&&!sector.beforeArchiveStage&&!parent.sourceResolution?.unresolved?.length,
+    'Use a current original sector PAGE')
+  assert.deepEqual(sectorPage,{id:page.id,assetId:page.assetId,revision:page.revision,hash:page.sha256,source:page.source},
+    'Refresh the exact sector PAGE')
+  verifyAssemblyInputs(sector,p,histories.get('rockDocuments'),page.source.sourceDocumentId,[page])
+}
+
 // A missing point alone never revokes a physical observation. The signed
 // finding binds both the original source subject and the exact prior state.
 // Keep claims in the owner history, never in the public replacement geometry.
-function rockWithdrawal(state,p,value,tree){
+function rockWithdrawal(state,p,value,context){
   if(!['BOULDER','CLIFF'].includes(state?.record.kind)||value.point)return {}
   const r=available(state)
   const {withdraw}=value
@@ -3246,8 +3347,15 @@ function rockWithdrawal(state,p,value,tree){
   assert.deepEqual(previous,r.spatial,'Refresh the exact former rock observation')
   if(withdraw.retired){
     assert.deepEqual(withdraw,{previous,retired:withdraw.retired})
-    assert(tree,'Retired sources require a sealed placeTree')
-    retiredPosition(tree.graph,p,state,withdraw.retired,tree.histories,tree.reads)
+    assert(p.plan.subject==='placeTree'&&context?.reads,'Retired sources require a sealed placeTree')
+    retiredPosition(context.graph,p,state,withdraw.retired,context.histories,context.reads)
+    return {withdraw}
+  }
+  assert(!r.verification?.unverified?.some(x=>['spatial','sources','parentId'].includes(x.field)),
+    'Unresolved rock placement or source')
+  if(withdraw.sectorPage){
+    assert(p.plan.subject==='cartography'&&context?.histories,'Sector PAGE withdrawal requires a separate cartography correction')
+    retainedRock(state,p,withdraw,context.graph,context.histories)
     return {withdraw}
   }
   assert.deepEqual(withdraw,{subjectId,previous})
@@ -3255,8 +3363,6 @@ function rockWithdrawal(state,p,value,tree){
   assert(uuid(subjectId)&&!state.corrections.sources&&r.sources.some(matches)&&
     state.contributions.some(c=>!c.withdrawn&&!c.unverified&&!c.markedReview&&c.fields.sources?.some(matches)),
     'Expected the active guide and source subject for this rock')
-  assert(!r.verification?.unverified?.some(x=>['spatial','sources','parentId'].includes(x.field)),
-    'Unresolved rock placement or source')
   return {withdraw}
 }
 
@@ -3862,7 +3968,7 @@ function geographyAmendment(graph,p,core,histories,independent){
     else assert(r&&r.id===id&&r.revision===a.revision&&r.kind===kind&&a.decision==='correct','Stale or incompatible target')
     if(!walk){
       const leaf=['PROBLEM','ROUTE'].includes(kind)
-      const binding=leaf?climbPlacement(graph,p,state,value,histories.get(id)??[]):rockWithdrawal(state,p,value)
+      const binding=leaf?climbPlacement(graph,p,state,value,histories.get(id)??[]):rockWithdrawal(state,p,value,{graph,histories})
       assert.deepEqual(value,{...base,point,footprint,...binding})
       const rock=['BOULDER','CLIFF'].includes(kind)
       assert(leaf||id===sectorId||id===parent?.id||(kind==='REGION'&&parent?.kind==='AREA'&&parent.parentId===id)||
@@ -5592,6 +5698,11 @@ async function run(){
       if(proofs.length)for(const row of (await query(`SELECT proof_sha256,source_id,request,coverage,graph_sha256,trace
         FROM climbing.approach_evidence_receipts WHERE proof_sha256=ANY($1::text[]) FOR UPDATE`,[proofs])).rows)
         histories.set(row.proof_sha256,row)
+    }
+    if(p.plan.subject==='cartography'&&p.edits[0].value.withdraw?.sectorPage){
+      assert(ids.length===1,'Use one retained rock')
+      histories.set('retainedRock',(await query(retainedRockSQL,[ids[0]])).rows)
+      histories.set('rockDocuments',(await query(mapDocumentSQL,[p.sourceId])).rows)
     }
     if(p.plan.subject==='cartography'&&p.edits.some(e=>['PROBLEM','ROUTE'].includes(e.value.kind))){
       for(const row of (await query(gradeDeliverySQL,[p.sourceId,ids])).rows){
