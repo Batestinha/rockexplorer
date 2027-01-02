@@ -42,6 +42,23 @@ test('place reservations use the latest data even while workers still have the o
   assert.deepEqual(mapSourceFeatures(source),[])
 })
 
+test('a layer that redraws is handed to the map only when its content differs',async()=>{
+  const {setMapSourceData}=await mapModule('source-data')
+  const sent=[],source={setData(data){sent.push(data)}}
+  const shape=()=>({type:'FeatureCollection',features:[{type:'Feature',geometry:{type:'Point',coordinates:[-9,38]},properties:{id:'a'}}]})
+  assert.equal(setMapSourceData(source,shape()),true)
+  // Every style event redraws the exploration layers with freshly built, equal collections: nothing goes to the worker.
+  for(let i=0;i<5;i++)assert.equal(setMapSourceData(source,shape()),false)
+  assert.equal(sent.length,1)
+  assert.equal(setMapSourceData(source,{type:'FeatureCollection',features:[]}),true)
+  assert.equal(sent.length,2)
+  // A style that was replaced makes its sources anew; the new one holds nothing and is filled again.
+  const renewed={setData(data){sent.push(data)}}
+  assert.equal(setMapSourceData(renewed,{type:'FeatureCollection',features:[]}),true)
+  assert.equal(setMapSourceData(undefined,shape()),false)
+  assert.equal(sent.length,3)
+})
+
 test('pins keep their side through fractional zoom and pan, scoped to the map and layer',()=>{
   const map={}
   const redraw=(view,x,size,key)=>{

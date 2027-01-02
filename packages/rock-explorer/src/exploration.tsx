@@ -1,4 +1,4 @@
-import { mapSourceFeatures } from '@topomare/rockexplorer/map/source-data'
+import { mapSourceFeatures, setMapSourceData } from '@topomare/rockexplorer/map/source-data'
 import {PinLayout,reservePlace,hitsPin,discoveryFootprint} from '@topomare/rockexplorer/map/marker-layout'
 import {leadGroupKey,leadKey,type LeadArtwork} from '@topomare/rockexplorer/map/lead-artwork'
 import {ObjectIcon} from '@topomare/rockexplorer/ObjectIcon'
@@ -418,7 +418,12 @@ export function ExplorationLayers({ ctx, map, active, box, selected, lead, searc
     // style while it is placing labels breaks the placement.
     const features = explorationFeatures(shown ? areas : [], shown ? leads : [], selected)
     const ground = collection(searched.map(patch => ({ type: 'Feature' as const, geometry: patch.shape, properties: { id: patch.id } })))
-    const set = (id: string, value: object) => (map.getSource(id) as GeoJSONSource | undefined)?.setData(value as never)
+    // A redraw follows every style event, and most of them change nothing here. Only content that differs from what
+    // the source already holds is handed to the map (setMapSourceData); a source made anew by a style holds nothing yet.
+    const set = (id: string, value: object) => {
+      if (setMapSourceData(map.getSource<GeoJSONSource>(id), value as GeoJSON.FeatureCollection))
+        probe.current?.setAttribute('data-layer-sends', String(Number(probe.current.getAttribute('data-layer-sends') ?? 0) + 1))
+    }
     // Which search areas stand alone and which join a group changes with the zoom, so their markers are worked out
     // again as the camera moves, and handed to the map only when the outcome differs.
     const records=new Map<string,Choice>()
