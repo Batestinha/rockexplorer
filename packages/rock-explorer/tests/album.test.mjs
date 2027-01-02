@@ -898,3 +898,58 @@ test('a direct listing plate requires its exact owner link and preserves pixels 
   assert.deepEqual(photos({...route,media:[]}),[])
   assert.deepEqual(photos({...route,media:[{...image,publication:render.publication}]}),[])
 })
+
+test('signed map preference and supplied PAGE folio survive short lists and saved detail without rewriting originals',()=>{
+  const base={mapId:'map',sourceId:'guide',sourceDocumentId:'chapter',page:12,order:3}
+  const scan=(id,c,source)=>({...original,id,assetId:id,revision:1,kind:'SOURCE_MAP',sha256:c.repeat(64),revisionId:null,source})
+  const page={...scan('page','1',{...base,role:'PAGE',crop:null}),attribution:'Original credit'}
+  const figure={...scan('figure','2',{...base,role:'FIGURE',printedPage:24,crop:[0,.51,1,.49]}),attribution:'Figure credit'}
+  const crop={...scan('crop','3',{...base,role:'FIGURE',crop:[0,.52,1,.48]}),attribution:page.attribution}
+  const other=scan('other','4',{...page.source,mapId:'other',order:0})
+  const references=[figure,page].map(({id,assetId,revision,sha256:hash,source})=>({id,assetId,revision,hash,source}))
+  const rendition={pageId:page.id,assetId:crop.id,hash:crop.sha256,crop:crop.source.crop}
+  const decision={recordId:'place',revision:4,mapId:'map',finding:raw,references,
+    display:{preferredFigure:figure.id,rendition,folios:[{pageId:page.id,printedPage:24}]}}
+  const entry={id:'place',revision:5,kind:'AREA',view:{media:[other,figure,page]},media:[other,page,figure,crop],
+    details:{mapPresentations:[decision]}}
+  const snapshot=JSON.stringify(entry)
+  for(const input of [entry,JSON.parse(snapshot)]){
+    for(const list of [input,{...input,view:undefined}]){
+      assert.equal(guideAlbum(list,[])[0].id,'figure')
+      assert.equal(placeMapViews(list)[0].catalogueCrop.mapDisplay.verifiedRendition,true)
+    }
+    const choices=placeMapViews(input)
+    assert.deepEqual(choices.map(m=>m.id),['figure','other','page'])
+    assert.equal(choices[0].mapDisplay.preferred,true)
+    assert.equal(choices[0].catalogueCrop.mapDisplay.verifiedRendition,true)
+    assert.equal(choices[0].catalogueCrop.mapDisplay.folio,24)
+    assert.equal(choices[0].catalogueCrop.attribution,page.attribution)
+    assert.equal(choices[0].attribution,figure.attribution)
+    assert.equal(choices[1].mapDisplay,undefined)
+    assert.equal(choices[2].mapDisplay.folio,24)
+    assert.equal(choices[2].source.printedPage,undefined)
+  }
+  assert.equal(JSON.stringify(entry),snapshot)
+  const separate=JSON.parse(snapshot)
+  separate.details.mapPresentations[0].display.rendition=null
+  assert.deepEqual(placeMapViews(separate).map(m=>m.id),['figure','other','page','crop'])
+  separate.details.mapPresentations[0].display.preferredFigure=null
+  for(const list of [separate,{...separate,view:undefined}]){
+    const views=placeMapViews(list)
+    assert.equal(views.length,4)
+    assert.equal(views.find(m=>m.id==='page').mapDisplay.folio,24)
+    assert(!views.some(m=>m.catalogueCrop||m.mapDisplay?.preferred))
+  }
+  for(const change of [{sha256:output},{id:'different',assetId:'different'},{source:{...crop.source,crop:[0,.49,1,.51]}}]){
+    const independent=placeMapViews({...entry,media:[other,figure,page,{...crop,...change}]})
+    assert.equal(independent.length,4)
+    assert(!independent.some(m=>m.catalogueCrop))
+  }
+  for(const change of [i=>i.id='new',i=>i.revision=3,i=>delete i.revision,i=>i.view.media[1].revision++,
+    i=>i.media[1].source.sourceDocumentId='new',i=>i.media[2].sha256=output]){
+    const i=JSON.parse(snapshot)
+    change(i)
+    assert.equal(guideAlbum(i,[])[0].id,'other')
+    assert(!placeMapViews(i).some(m=>m.mapDisplay))
+  }
+})

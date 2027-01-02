@@ -165,11 +165,12 @@ function mapAttribution(m:Slide,attribution=m.attribution){
 
 function mapPagination(m:Slide,t:Context['t']){
   const s=m.source
+  const folio=s?.printedPage??m.mapDisplay?.folio
   const sheets=s?.joinedPages ?? m.pages ?? (s?.page?[s.page]:[])
   // A figure's printedPage identifies only its first leaf. Page offsets
   // are not constant across inserts, covers and chapter extractions.
   return [sheets.length?'PDF '+sheets.join('–'):null,
-    s?.printedPage&&t('Printed page','Página impressa')+' '+s.printedPage].filter(Boolean).join(' · ')
+    folio&&t('Printed page','Página impressa')+' '+folio].filter(Boolean).join(' · ')
 }
 
 export function PlaceMaps({ctx,item}:{ctx:Context;item:Item}) {
@@ -204,7 +205,8 @@ export function PlaceMaps({ctx,item}:{ctx:Context;item:Item}) {
     if(web)return [web, m.attribution].filter(Boolean).join(' · ')
     const figure=s?.role==='FIGURE'||m.pages
     const role=m===crop?t('Catalogue crop','Recorte do catálogo'):s?.joinedPages?t('Joined figure','Figura unida'):figure?t('Figure','Figura'):s?.role==='PAGE'?t('Full page','Página inteira'):t('Guide map','Mapa do guia')
-    return [mapPurpose(m,t), mapAttribution(m), role,mapPagination(m,t)].filter(Boolean).join(' · ')
+    const rendition=m.mapDisplay?.verifiedRendition&&t('Same figure','Mesma figura')
+    return [mapPurpose(m,t), mapAttribution(m), role,rendition,mapPagination(m,t)].filter(Boolean).join(' · ')
   }
   function context(m:Slide,i:number){
     const linked=groups.get(views[i].id)
@@ -247,7 +249,9 @@ export function PlaceMaps({ctx,item}:{ctx:Context;item:Item}) {
       {failed ? <div role="alert">{t('Image unavailable','Imagem indisponível')}
         <Button onClick={()=>select(index,cropId)}>{t('Retry','Repetir')}</Button></div>
         : <div key={image.id} className="rx-lightbox" data-zoom={zoom} tabIndex={0}>
-          <img alt={context(image,index)+' · '+item.name} src={'/api/v1/explorer/media/'+image.sha256} onError={()=>setFailed(true)}/>
+          <img data-map-finding={image.mapDisplay?.finding} data-map-preferred={image.mapDisplay?.preferred}
+            data-map-rendition={image.mapDisplay?.verifiedRendition} data-map-reference={image.id}
+            alt={context(image,index)+' · '+item.name} src={'/api/v1/explorer/media/'+image.sha256} onError={()=>setFailed(true)}/>
         </div>}
       <p className="rx-dim">{mapNotice(image,t)}</p>
     </DialogPanel>}

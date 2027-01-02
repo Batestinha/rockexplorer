@@ -1,0 +1,48 @@
+--- a/authorize.py
++++ b/authorize.py
+@@ -494,5 +494,12 @@
+                   'Bind just the assembly figure or no assets for reuse')
++        display=packet['edits'][0]['value'].get('mapPresentation')
++        if display:
++            check(len(packet['edits'])==1 and len(read(Path('plans.json'))['packets'])==1
++                  and not read(Path('assets.json')) and not packet['edits'][0]['value']['views']
++                  and read(root/'map-display.json')==dict(owner=owner['id'],revision=owner['revision'],
++                      rendition=(display['display'] or {}).get('rendition')),
++                  'Use one map presentation with fresh catalogue evidence and no staging')
+         if 'chapter' in packet['edits'][0]['value']:
+             verify_chapter(packet,packet['edits'][0]['value']['chapter'],owner['id'],owner['revision'])
+-        elif {'replacePage','sharePages','assembly'}.intersection(packet['edits'][0]['value']):
++        elif display or {'replacePage','sharePages','assembly'}.intersection(packet['edits'][0]['value']):
+             # Several chapters may share a title. The locked owner independently
+@@ -890,2 +897,2 @@
+-    check(original['plan']['subject']!='sourceMapSpread' or 'webMap' not in original['edits'][0]['value'],
++    check(original['plan']['subject']!='sourceMapSpread' or not {'webMap','mapPresentation'}.intersection(original['edits'][0]['value']),
+           'Reconcile the archived map ticket and receipt before a fresh reviewed operation')
+@@ -1041,4 +1048,11 @@
+             check(views==projected[rid]['mapViews'],'Source map views changed after publication')
+             done[-1]['mapViews']=views
++            if 'mapPresentation' in e['value']:
++                actual,=[x['state'] for x in read(folder/'after.json') if x['state']['record']['id']==rid]
++                check(digest(actual)==projected[rid]['after'] and after[rid]==dict(before[rid],revision=a['revision']+1),
++                      'Map presentation state or selection changed')
++                done[-1]['mapPresentations']=projected[rid]['mapPresentations']
++                done[-1]['previousMapPresentations']=projected[rid]['previousMapPresentations']
++                done[-1]['after']=projected[rid]['after']
+             if 'chapter' in e['value']:
+                 binding=e['value']['chapter']['binding']
+--- a/project.py
++++ b/project.py
+@@ -316,2 +316,2 @@
+-    if selection or not map_inspect and {'replacePage','sharePages','assembly','webMap','edition'}.intersection(p['edits'][0]['value']):
++    if selection or not map_inspect and {'replacePage','sharePages','assembly','webMap','edition','mapPresentation'}.intersection(p['edits'][0]['value']):
+         target=literal(ref['id'] if map_inspect else p['plan']['actions'][0]['recordId'])
+--- a/ops/project.mjs
++++ b/ops/project.mjs
+@@ -81,2 +81,7 @@
++      ...(p.plan.subject==='sourceMapSpread'&&p.edits[i].value.mapPresentation?{
++        mapPresentations:(next.mapPresentations??[]).filter(n=>
++          p.edits[i].value.mapId===n.mapId),
++        previousMapPresentations:(graph.get(a.recordId).mapPresentations??[]).filter(n=>
++          p.edits[i].value.mapId===n.mapId)}:{}),
+       ...(p.plan.subject==='sourceMapSpread'?{mapViews:next.record.media
+         .filter(m=>m.kind==='SOURCE_MAP'&&m.source.mapId===p.edits[i].value.mapId)

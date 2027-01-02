@@ -1,10 +1,12 @@
-import type { Item, Media, OriginalFrame, GuideLine } from './records'
+import type { Item, MapPresentation, Media, OriginalFrame, GuideLine } from './records'
 
 type Point = [number, number]
 export interface Panel { x: number; y: number; width: number; height: number }
 export interface Sheet { width: number; height: number; panels: Panel[] }
 type Comparison = NonNullable<NonNullable<Item['details']['ownerTraces']>[number]['equivalents']>[number]
-export type Slide = Media & { compared?:Comparison[]; sourceRender?:string; originals?:Array<{photo:Media;climbIds:string[];labels:string[]}>; originalPhoto?: Media; background?: Media; layer?: GuideLine[]; reviewed?:boolean; size?: Point; replaces?:string[]; frame?: OriginalFrame; beforeCleanup?: boolean; crop?: Panel; inspect?: boolean; cleaned?: boolean; rock?: string | null; pages?: number[] }
+export type Slide = Media & {
+  mapDisplay?: {finding:string;preferred:boolean;folio?:number;verifiedRendition?:boolean}
+  compared?:Comparison[]; sourceRender?:string; originals?:Array<{photo:Media;climbIds:string[];labels:string[]}>; originalPhoto?: Media; background?: Media; layer?: GuideLine[]; reviewed?:boolean; size?: Point; replaces?:string[]; frame?: OriginalFrame; beforeCleanup?: boolean; crop?: Panel; inspect?: boolean; cleaned?: boolean; rock?: string | null; pages?: number[] }
 
 const hash = (value?: string | null) => !!value && /^[a-f0-9]{64}$/i.test(value)
 // The owner attaches the exact catalogue verdict to promoted renders, even
@@ -47,7 +49,7 @@ function eligible(m: Media) {
 
 export const guidePlace = (item: Item) => ['SECTOR','AREA','REGION'].includes(item.kind)
 
-type MapView = Slide & { catalogueCrop?: Media }
+type MapView = Slide & { catalogueCrop?: Slide }
 
 function pageCrop(c?: number[] | null) {
   if(!Array.isArray(c)||c.length!==4||!c.every(Number.isFinite))return false
@@ -55,12 +57,53 @@ function pageCrop(c?: number[] | null) {
   return x>=0&&y>=0&&w>0&&h>0&&x+w<=1+1e-9&&y+h<=1+1e-9
 }
 
+// A signed display decision never modifies a citation. Short list projections
+// may omit view.media, while detail and saved views can verify it directly.
+function citationKey(value:unknown):string{
+  if(!value||typeof value!=='object')return JSON.stringify(value)
+  if(Array.isArray(value))return '['+value.map(citationKey).join(',')+']'
+  return JSON.stringify(Object.entries(value).sort(([a],[b])=>a<b?-1:1).map(([k,v])=>[k,citationKey(v)]))
+}
+
+function presentations(item:Item){
+  const active=new Map<string,MapPresentation>()
+  const decisions=item.details.mapPresentations
+  if(!Array.isArray(decisions))return active
+  for(const d of decisions){
+    if(!d?.display||d.recordId!==item.id||!Number.isSafeInteger(d.revision)||d.revision<1||
+      item.revision===undefined||!Number.isSafeInteger(item.revision)||d.revision>item.revision||!/^[a-f0-9]{64}$/.test(d.finding)||
+      !Array.isArray(d.references)||!d.references.length||!Array.isArray(d.display.folios)||
+      decisions.filter(x=>x?.mapId===d.mapId).length!==1)continue
+    const native=item.view?.media?.filter(m=>m.kind==='SOURCE_MAP'&&m.source?.mapId===d.mapId)
+    if(native&&native.length!==d.references.length)continue
+    if(d.references.every(ref=>{
+      if(!ref?.source||ref.source.mapId!==d.mapId||!ref.assetId||!hash(ref.hash))return false
+      const matches=(m:Partial<Omit<Media,'kind'>>&{kind?:string})=>m.kind==='SOURCE_MAP'&&m.status==='READY'&&
+        m.id===ref.id&&m.assetId===ref.assetId&&m.sha256===ref.hash&&citationKey(m.source)===citationKey(ref.source)
+      return item.media.some(matches)&&(!native||native.some(m=>matches(m)&&m.revision===ref.revision))
+    }))active.set(d.mapId,d)
+  }
+  return active
+}
+
+function displayed(m:Slide,d?:MapPresentation):Slide{
+  const s=m.source
+  if(!s||!d||!d.references.some(r=>r.id===m.id))return m
+  const page=d.references.find(r=>r.source.role==='PAGE'&&r.source.page===s.page)
+  const folio=d.display.folios.find(f=>f.pageId===page?.id)?.printedPage
+  return {...m,mapDisplay:{finding:d.finding,preferred:m.id===d.display.preferredFigure,
+    ...(folio&&!s.printedPage?{folio}:{})}}
+}
+
 // The owner permits one FIGURE per map. RockDB can additionally project a
 // catalogue crop from the PAGE without changing view.media. Match the role,
 // never the picture or approximate bounds. Keep both renditions accessible.
 function groupCatalogueCrops(item: Item, views: Slide[]): MapView[] {
-  const native=item.view?.media
-  if(!native?.length)return views
+  const decisions=presentations(item)
+  views=views.map(m=>displayed(m,decisions.get(m.source?.mapId??'')))
+  const native=item.view?.media??[...decisions.values()].flatMap(d=>
+    d.references.map(ref=>({...ref,kind:'SOURCE_MAP',sha256:ref.hash,status:'READY'})))
+  if(!native.length)return views
   const groups=new Map<string,Slide[]>()
   for(const view of views){
     const key=view.source?.mapId
@@ -97,7 +140,18 @@ function groupCatalogueCrops(item: Item, views: Slide[]): MapView[] {
       m.attribution===page.attribution&&m.source?.printedPage===source.printedPage&&!native.some(v=>v.id===m.id))
     if(!figure||!crop)continue
     if(source.printedPage&&figure.source?.printedPage&&source.printedPage!==figure.source.printedPage)continue
-    variants.set(figure,crop)
+    const decision=decisions.get(key)
+    const rendition=decision?.display.rendition
+    // An explicit choice without a rendition leaves other figures separate.
+    if(!rendition&&(!item.view?.media||decision))continue
+    if(rendition){
+      // A stale crop cannot inherit the resident's decision, even if it
+      // occupies the same catalogue role. Leave it independently accessible.
+      if(decision.display.preferredFigure!==figure.id||rendition.pageId!==page.id||
+        rendition.assetId!==crop.assetId||rendition.hash!==crop.sha256||
+        JSON.stringify(rendition.crop)!==JSON.stringify(crop.source?.crop))continue
+      variants.set(figure,{...crop,mapDisplay:{...page.mapDisplay!,verifiedRendition:true}})
+    }else variants.set(figure,crop)
     grouped.add(crop)
   }
   return views.filter(m=>!grouped.has(m)).map(m=>{
@@ -132,8 +186,9 @@ export function guideAlbum(item: Item, rows: Item[], failed = new Set<string>())
   // The same scan can support an inset and a second signed assembly.
   // Keep reference identities here, even when the image hashes are equal.
   const references=item.media.filter(m=>eligible(m)&&!m.documentaryPhoto&&m.kind==='SOURCE_MAP')
+  const decisions=presentations(item)
   const ownerFigure=(m:Media)=>m.source?.role==='FIGURE'&&
-    (!!m.source.joinedPages||!!item.view?.media?.some(v=>v.id===m.id&&v.sha256===m.sha256))
+    (decisions.get(m.source.mapId??'')?.display.preferredFigure===m.id||!!m.source.joinedPages||!!item.view?.media?.some(v=>v.id===m.id&&v.sha256===m.sha256))
   const authored=new Set(references.filter(ownerFigure).map(m=>m.source!.mapId))
   const supplements=new Set<string>()
   for(const leaf of references){
@@ -205,7 +260,9 @@ export function guideAlbum(item: Item, rows: Item[], failed = new Set<string>())
     const key = m.documentaryPhoto ? m.id : m.layer ? JSON.stringify([m.sha256,m.background?.sha256,m.crop]) : m.sha256!
     if (!seen.has(key)) { frames.push(m); seen.add(key) }
   }
-  for (const [id,m] of [...maps].sort(([,a],[,b])=>(a.source?.order??0)-(b.source?.order??0))) {
+  const preferred=(m:Slide)=>Number(decisions.get(m.source?.mapId??'')?.display.preferredFigure===m.id)
+  for (const [id,original] of [...maps].sort(([,a],[,b])=>preferred(b)-preferred(a)||(a.source?.order??0)-(b.source?.order??0))) {
+    const m=displayed(original,decisions.get(id))
     const pages=originals.get(id)
     if (!pages || pages.length<2) { add(m); continue }
     pages.sort((a,b)=>a.source!.page!-b.source!.page!)

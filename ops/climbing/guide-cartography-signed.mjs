@@ -65,7 +65,7 @@ export async function signedCartography(db,store,url,packets){
       if(v.edition)proof.mapEdition=(await db.query(mapEditionSQL,[p.sourceId,p.original])).rows
       const chapter=v.chapter??v.witness?.chapter
       if(chapter)proof.mapChapter=(await db.query(mapChapterSQL,[chapter.binding.witnessId])).rows
-      if(v.assembly||v.replacePage||v.sharePages||v.webMap||v.edition||v.chapter)proof.mapRepair=(await db.query(mapRepairSQL,[id])).rows
+      if(v.assembly||v.replacePage||v.sharePages||v.webMap||v.edition||v.chapter||v.mapPresentation)proof.mapRepair=(await db.query(mapRepairSQL,[id])).rows
       if(plan.subject==='placeTree'){
         if(v.geometry?.withdraw?.retired){
           const child=v.geometry.withdraw.retired.child.id
@@ -318,6 +318,24 @@ export async function signedCartography(db,store,url,packets){
         continue
       }
       if(plan.subject==='sourceMapSpread'){
+        if(v.mapPresentation){
+          const old=before.find(s=>s.record.id===id)
+          assert.deepEqual(stored.record,{...old.record,revision:revision+1})
+          assert.deepEqual(stored.providerMedia,old.providerMedia)
+          assert.deepEqual(row.previousMapPresentations,old.mapPresentations??[])
+          assert.deepEqual(row.mapPresentations,stored.mapPresentations??[])
+          assert.equal(row.mapPresentations.length,v.mapPresentation.display?1:0)
+          const fresh=new store.constructor(db)
+          for(const reader of [await fresh.explorer(['PUBLIC']),await fresh.explorer(['PUBLIC'],'live')]){
+            for(const view of [reader.item(id),reader.exportPage({within:id}).items.find(s=>s.id===id)]){
+              assert.deepEqual(view.details.mapPresentations??[],
+                row.mapPresentations.map(({original,assessment,...shown})=>shown))
+              assert.deepEqual(view.view.record.media,stored.record.media)
+            }
+          }
+          console.log('PASS signed map presentation, unchanged originals, saved and live readback')
+          continue
+        }
         const views=v.webMap?row.mapViews.map(m=>({...m,byteSize:v.webMap.asset.byteSize})):v.views
         if(v.webMap){
           const {asset,subjectId,purpose,order,caption}=v.webMap
@@ -381,7 +399,7 @@ export async function signedCartography(db,store,url,packets){
           }
           for(const reader of await audiences()){
             for(const page of [reader.item(id),reader.exportPage({within:id}).items.find(s=>s.id===id)]){
-              assert.equal(page.revision,2)
+              assert.equal(page.revision,revision+1)
               assert.deepEqual(page.media.find(m=>m.id===v.documentPage.id).source,v.documentPage.source)
               assert.deepEqual(page.media.filter(m=>m.source.mapId===v.mapId).map(m=>m.source),views.map(m=>m.source))
             }
