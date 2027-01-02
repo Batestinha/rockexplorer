@@ -792,14 +792,15 @@ test('the owner persists, reconciles and reads back the precise decision and wal
         extra.edition={basis:'EDITION_DELIVERY',sourceDocumentId:witnessed.doc.document,purpose:'HISTORICAL'}
         for(const v of extra.views)Object.assign(v.source,{sourceId:witnessed.namespace,sourceDocumentId:witnessed.doc.document,order:2})
         packets.push(make('sourceMapSpread',[[plain,extra,3]],child,witnessed.namespace))
-        for(const repair of [legacyMap(),retainedMap(),mixedMap(),webExample(),witnessed]){
+        for(const repair of [legacyMap(),retainedMap(),mixedMap(),explicitAssembly(),explicitAssembly(true),webExample(),witnessed]){
         if(repair.isAssembly)await seedPageProof(db,url,repair)
-        const seeds=[[repair.target,repair.before],[repair.anchor,repair.g.get(repair.anchor)]]
+        const seeds=[[repair.target,repair.initial??repair.before],[repair.anchor,repair.g.get(repair.anchor)]]
         if(repair.before.record.kind==='SECTOR')seeds.reverse()
         for(const [key,seed] of seeds){
           await db.query('INSERT INTO climbing.records(id,revision,state) VALUES($1,1,$2)',[key,seed])
           await db.query("INSERT INTO climbing.changes(record_id,revision,state,operation,actor,mutation_id,decision_id) VALUES($1,1,$2,'CREATE','service:rockingest',$3,$4)",[key,seed,uid(),uid()])
         }
+        if(repair.prior)await seedSignedSpread(db,repair)
         packets.push(repair.packet())
         }
         const {fixtureTest}=await import('./guide-fixture-test.mjs')
@@ -1014,6 +1015,129 @@ function mixedMap(bare=false){
   const result=providerAssembly(x,originals)
   if(bare)value.sharePages.pop()
   return result
+}
+const mapPin=m=>({id:m.id,assetId:m.assetId,revision:m.revision,hash:m.sha256,source:structuredClone(m.source)})
+function explicitAssembly(reuse=false){
+  const x=legacyMap(true),{value,before,extra,target,anchor,g}=x
+  delete value.replacePage
+  delete value.adjoin
+  const approach={...extra[0],source:{...extra[0].source,page:3,printedPage:13,mapId:uid()},sha256:sha(uid())}
+  const originals=[approach,...extra,...extra.map(m=>({...m,sha256:sha(uid()),
+    source:{...m.source,role:'FIGURE',crop:[0,0,.5,.5]}}))]
+  const result=providerAssembly(x,originals)
+  const {namespace,events,documents}=result
+  const claim=before.contributions[0]
+  claim.withdrawn=false
+  claim.fields.media=[]
+  claim.fields.sources[0].sourceId=namespace
+  claim.fields.container.guideMaps.mapIds.push(approach.source.mapId)
+  before.record={...core.resolveRecordState(before),revision:1}
+  delete value.sharePages
+  const leaves=extra.map((m,i)=>({page:mapPin(m),retireFigure:mapPin(originals[i+3])}))
+  value.assembly={leaves}
+  if(reuse){
+    // Historical one-action service amendment. Different JPEGs of the same
+    // PDF pages, and the original container still lists only the old cards.
+    const views=[...extra.map(m=>({...value.views[0],assetId:uid(),hash:sha(uid()),crop:sha(uid()),
+      receipt:sha(uid()),source:{...m.source,mapId:value.mapId,order:0}})),value.views[0]]
+    const prior=make('climbing',[[target,{views}]],anchor,namespace)
+    prior.edits[0].field='sourceMapSpread'
+    const added=views.map(v=>({...approach,id:v.assetId,assetId:v.assetId,sha256:v.hash,source:v.source,byteSize:v.byteSize}))
+    result.initial=structuredClone(before)
+    result.prior=prior
+    Object.assign(before,core.editRecord(before,{expectedRevision:1,mutationId:prior.request,
+      patch:{media:[...before.record.media,...added]},reset:[]}))
+    events.splice(0,1,{head:2,revision:2,fields:['media'],automated:false,retained:originals.map(m=>m.id),
+      spread:{sourceId:namespace,original:prior.original,guide:prior.guide,edit:structuredClone(prior.edits[0]),added:added.map(m=>m.id)}})
+    value.areaRevision=2
+    value.views=[]
+    value.assembly.reuseFigure=mapPin(added[2])
+    leaves.forEach((l,i)=>Object.assign(l,{page:mapPin(added[i]),retireDisplay:l.page,evidence:sha(uid())}))
+  }
+  const packet=()=>make('sourceMapSpread',[[target,value,reuse?2:1]],anchor,namespace)
+  const apply=()=>revise(g,packet(),core,new Map([[namespace,documents],['mapRepair',events]])).get(target)
+  return {...result,packet,apply,approach}
+}
+
+test('a provider-only sector keeps the full approach without reviving a withdrawn citation',()=>{
+  const {before,namespace,value,target,anchor,g,events,documents}=explicitAssembly()
+  const r=state(target,'SECTOR',area,'Owner')[1]
+  r.providerMedia=before.providerMedia
+  r.contributions[0].withdrawn=true
+  r.corrections={name:'Holder',stage:'DEVELOPMENT_ADVANCED',parentId:area,kind:'SECTOR'}
+  r.record={...core.resolveRecordState(r),revision:1}
+  value.areaId=area
+  g.set(target,r)
+  g.delete(anchor)
+  const p=make('sourceMapSpread',[[target,value]],target,namespace)
+  const proof=new Map([[namespace,documents],['mapRepair',events]])
+  const next=revise(g,p,core,proof).get(target)
+  assert.deepEqual(next.record.sources,[])
+  assert.deepEqual(next.record.container,r.record.container)
+  assert.deepEqual(next.record.media.filter(m=>m.source.mapId!==value.mapId),r.record.media.slice(0,1))
+  assert.throws(()=>revise(new Map(g).set(target,next),p,core,proof),/Changed map ancestry/)
+  p.edits[0].value.assembly.leaves.reverse()
+  assert.throws(()=>revise(g,p,core,proof))
+})
+
+async function seedSignedSpread(db,x){
+  const {prior:p,before,target}=x
+  const grant={contract:'platform.guide-revision.v1',destination:'rockdb',kind:'SERVICE',actor:uid(),id:uid(),
+    sector:p.plan.sectorId,scope:p.scope,request:p.request,operation:p.operation,importer:p.importer,
+    original:p.original,actions:1,manifest:digest(p)}
+  await db.query("INSERT INTO climbing.mutations(actor,mutation_id,request_sha256,request,response) VALUES('service:rockingest',$1,$2,$3,'{}')",
+    [p.request,digest(p),{p,grant}])
+  await db.query('UPDATE climbing.records SET revision=2,state=$2 WHERE id=$1',[target,before])
+  await db.query("INSERT INTO climbing.changes(record_id,revision,state,operation,actor,mutation_id,decision_id) VALUES($1,2,$2,'EDIT','service:rockingest',$3,$4)",
+    [target,before,p.request,grant.id])
+}
+
+for(const reuse of [false,true]){
+  test('explicit mixed map repair keeps pinned originals, presentation and approach, reuse '+reuse,()=>{
+    const {apply,before,value,approach}=explicitAssembly(reuse)
+    const snapshot=structuredClone(before),next=apply()
+    assert.deepEqual(before,snapshot)
+    assert.deepEqual(next.record.container.guideMaps.mapIds,[approach.source.mapId,value.mapId])
+    assert.deepEqual(next.record.media.filter(m=>m.source.mapId!==value.mapId),[approach])
+    const members=next.record.media.filter(m=>m.source.mapId===value.mapId)
+    assert.equal(members.length,3)
+    const {leaves,reuseFigure}=value.assembly
+    assert.deepEqual(members.filter(m=>m.source.role==='PAGE').map(m=>[m.assetId,m.sha256,m.source.printedPage]),
+      leaves.map(l=>[l.page.assetId,l.page.hash,l.page.source.printedPage]))
+    assert.equal(members.find(m=>m.source.role==='FIGURE').sha256,reuse?reuseFigure.hash:value.views[0].hash)
+    if(reuse)assert.deepEqual(members,before.record.media.filter(m=>m.source.mapId===value.mapId))
+    assert.deepEqual(new Set(next.suppressedMediaIds),new Set(leaves.flatMap(l=>[l.retireFigure.id,(l.retireDisplay??l.page).id])))
+    assert.deepEqual(next.providerMedia,before.providerMedia)
+    assert.deepEqual(next.contributions,before.contributions)
+    assert.deepEqual(core.resolveRecordState(next).media,next.record.media)
+  })
+  test('reject incomplete and protected mixed map selections without changing the owner, reuse '+reuse,()=>{
+    for(const change of [
+      x=>x.before.reviewHold={requestId:uid()},x=>x.before.pendingCorrections={media:[]},
+      x=>x.before.createdByHuman=true,x=>x.doc.active=false,
+      x=>x.before.corrections.presentation=x.before.record.presentation,
+      x=>x.before.confirmations=[{field:'media'}],x=>x.events[0].head++,
+      x=>x.events.unshift({head:x.before.record.revision,fields:['media'],automated:false}),
+      x=>x.before.providerMedia[0].placeId=x.namespace+':'+uid(),x=>x.value.areaRevision++,
+      x=>x.value.adjoin=[],x=>x.value.views.push({}),x=>x.value.mapId=x.approach.source.mapId,
+      (x,l)=>l.page.hash=sha(uid()),(x,l)=>l.retireFigure.revision++,
+      (x,l)=>l.retireFigure=mapPin(x.approach),(x,l)=>l.page=mapPin(x.approach),
+      (x,l)=>x.value.assembly.leaves[1]=l,x=>x.value.assembly.leaves.reverse(),
+      (x,l)=>delete l.retireFigure,
+      ...reuse?[x=>delete x.events[0].spread,x=>x.events[0].retained.pop(),x=>x.events[0].spread.added.pop(),
+        x=>x.events[0].spread.original=sha(uid()),x=>x.events[0].spread.edit.value.views[2].source.joins=[],
+        x=>x.value.assembly.reuseFigure.hash=sha(uid()),(x,l)=>delete l.evidence,
+        (x,l)=>l.retireDisplay.hash=sha(uid()),(x,l)=>l.retireDisplay=x.value.assembly.leaves[1].retireDisplay]:
+        [x=>x.value.views[0].source.joins=[],x=>x.value.views[0].hash=x.approach.sha256,
+          x=>x.value.views[0].source.sourceDocumentId=uid(),x=>x.value.views=[]]
+    ]){
+      const x=explicitAssembly(reuse)
+      change(x,x.value.assembly.leaves[0])
+      const frozen=structuredClone(x.before)
+      assert.throws(x.apply,String(change))
+      assert.deepEqual(x.before,frozen)
+    }
+  })
 }
 test('retained joined figure reuses the served bytes with two full original leaves',()=>{
   const {before,apply,value}=retainedMap(),old=before.record.media[0]

@@ -63,7 +63,7 @@ export async function signedCartography(db,store,url,packets){
       if(v.edition)proof.mapEdition=(await db.query(mapEditionSQL,[p.sourceId,p.original])).rows
       const chapter=v.chapter??v.witness?.chapter
       if(chapter)proof.mapChapter=(await db.query(mapChapterSQL,[chapter.binding.witnessId])).rows
-      if(v.replacePage||v.sharePages||v.webMap||v.edition||v.chapter)proof.mapRepair=(await db.query(mapRepairSQL,[id])).rows
+      if(v.assembly||v.replacePage||v.sharePages||v.webMap||v.edition||v.chapter)proof.mapRepair=(await db.query(mapRepairSQL,[id])).rows
       if(plan.subject==='placeTree'){
         if(v.geometry?.withdraw?.retired){
           const child=v.geometry.withdraw.retired.child.id
@@ -376,14 +376,23 @@ export async function signedCartography(db,store,url,packets){
           console.log('PASS signed independent document PAGE, separate groups, both audiences, saved export and replay')
           continue
         }
-        if(v.sharePages||v.retainAsFigure){
+        if(v.assembly||v.sharePages||v.retainAsFigure){
           const old=before.find(s=>s.record.id===id)
           const assembly=stored.record.media.filter(m=>m.source.mapId===v.mapId)
           assert.deepEqual(row.mapViews,assembly.map(m=>({assetId:m.assetId,hash:m.sha256,source:m.source})))
           assert.equal(assembly.length,3)
           assert.deepEqual(stored.providerMedia,old.providerMedia)
           assert.deepEqual(stored.contributions,old.contributions)
-          if(v.sharePages){
+          if(v.assembly){
+            const {leaves,reuseFigure}=v.assembly
+            assert.deepEqual(row.assembly,v.assembly)
+            const suppressed=leaves.flatMap(l=>[l.retireFigure.id,(l.retireDisplay??l.page).id])
+            assert.deepEqual(new Set(stored.suppressedMediaIds),new Set(suppressed))
+            assert.deepEqual(stored.record.media.filter(m=>m.source.mapId!==v.mapId),
+              old.record.media.filter(m=>m.source.mapId!==v.mapId&&!suppressed.includes(m.id)))
+            if(reuseFigure)assert.deepEqual(assembly,old.record.media.filter(m=>m.source.mapId===v.mapId))
+            assert.deepEqual(assembly.filter(m=>m.source.role==='PAGE').map(m=>m.assetId),leaves.map(l=>l.page.assetId))
+          }else if(v.sharePages){
             assert.deepEqual(stored.record.media.filter(m=>m.source.mapId!==v.mapId),old.record.media)
             assert.equal(assembly.filter(m=>m.id.startsWith('guide-leaf:')).length,2)
           }else{
@@ -402,8 +411,11 @@ export async function signedCartography(db,store,url,packets){
           }
           assert.deepEqual((await run('publish-machine',preview.after,env)).actions,plan.actions)
           assert.deepEqual(await snapshot(),after)
-          assert.deepEqual((await db.query('SELECT state FROM climbing.changes WHERE record_id=$1 ORDER BY revision',[id])).rows.map(r=>r.state),[old,stored])
-          console.log('PASS signed map replay',v.sharePages?'shared leaves':'retained figure')
+          const records=(await db.query('SELECT state FROM climbing.changes WHERE record_id=$1 ORDER BY revision',[id])).rows
+          assert.equal(records.length,revision+1)
+          assert.deepEqual(records.slice(-2).map(r=>r.state),[old,stored])
+          console.log('PASS signed map replay',v.assembly?(v.assembly.reuseFigure?'reuse group':'assemble group'):
+            v.sharePages?'shared leaves':'retained figure')
           continue
         }
         if(v.replacePage){

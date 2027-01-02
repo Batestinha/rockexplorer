@@ -826,3 +826,24 @@ test('only the catalogue rendition of a verified one-page figure shares its choo
   for(const change of [{provider:'ROCKDEV'},{assetId:'other'},{revisionId:'native'},{attribution:'Independent credit'}])
     kept({...item,media:[page,figure,{...auto,...change}]})
 })
+
+test('mixed-card repair keeps the approach and signed leaves despite an older catalogue spread',()=>{
+  const sheet=(id,mapId,role,page,sha256,order)=>({...original,id,kind:'SOURCE_MAP',sha256,
+    source:{sourceId:'guide',sourceDocumentId:'chapter',mapId,role,page,order}})
+  const approach=sheet('approach','walk','PAGE',2,'1'.repeat(64),0)
+  const figure=sheet('joined','current','FIGURE',8,published,1)
+  figure.source.joinedPages=[8,9]
+  const generated={...original,id:'cached',sha256:'2'.repeat(64)}
+  const guideVisuals=[{kind:'spread',inputs:[raw,output],sha:generated.sha256,pages:[8,9],maps:['left','right']}]
+  for(const reuse of [false,true]){
+    const left=sheet('left-page','current','PAGE',8,reuse?'3'.repeat(64):raw,1)
+    const right=sheet('right-page','current','PAGE',9,reuse?'4'.repeat(64):output,1)
+    const media=[right,figure,left,approach]
+    const item={kind:'SECTOR',details:{guideVisuals},media:[...media,generated]}
+    for(const entry of [{...item,view:{media}},JSON.parse(JSON.stringify(item))]){
+      assert.deepEqual(guideAlbum(entry,[]).map(m=>m.id),['approach','joined'])
+      assert.deepEqual(placeMapViews(entry).map(m=>m.sha256),[approach,figure,left,right].map(m=>m.sha256))
+      assert.deepEqual(guideAlbum(entry,[],new Set([published])).map(m=>m.id),['approach','left-page','right-page'])
+    }
+  }
+})
