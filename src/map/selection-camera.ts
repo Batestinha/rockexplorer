@@ -62,8 +62,15 @@ export function mapContainerScreen(map:LibreMap,bottomInset=mapPanelBottomInset(
 }
 /** Include screen dimensions so resizing changes both clicks and automatic opening together. */
 export function mapHierarchyViewport(map:LibreMap,_places:readonly (HierarchyPlace&{footprint?:GeoJSON.Geometry|null|undefined})[],_bottomInset?:number):MapNodeViewportBoundsV1{
-  const bounds=map.getBounds();
-  return {west:bounds.getWest(),south:bounds.getSouth(),east:bounds.getEast(),north:bounds.getNorth(),containerScreen:mapContainerScreen(map,_bottomInset)};
+  const bounds=map.getBounds(),chosen=chosenGroups.get(map);
+  return {west:bounds.getWest(),south:bounds.getSouth(),east:bounds.getEast(),north:bounds.getNorth(),containerScreen:mapContainerScreen(map,_bottomInset),...(chosen?{chosen}:{})};
+}
+const chosenGroups=new WeakMap<object,{placeId:string;zoom:number}>();
+/** Remember, with the map itself, the group somebody chose and the zoom its selection camera went to (hierarchy.ts
+ * `chosen`), or forget it. Every reader of mapHierarchyViewport gets it: the markers, the tints and the pins of places
+ * without a position all hold the same group open, whichever component draws them. */
+export function chooseMapGroup(map:LibreMap,chosen:{placeId:string;zoom:number}|undefined){
+  if(chosen)chosenGroups.set(map,chosen);else chosenGroups.delete(map);
 }
 export function containerExploreMaximumZoom(kind:keyof typeof MAP_PLACE_EXPANSION_ZOOMS){
   return kind==='SEARCH_AREA'?18:Math.min(18,MAP_PLACE_EXPANSION_ZOOMS[kind]+2);
@@ -134,7 +141,9 @@ export function focusMapObject(map:LibreMap,point:[number,number],bottomInset?:n
  * Closing uses the preceding step. Point-only containers retain a
  * bounded fallback; collision groups still open at their first split. */
 export type MapCameraNode=Pick<MapNodeV1,'point'|'bounds'|'containerBounds'|'nextExpansionZoom'>&{kind:'PLACE'|'COUNT_GROUP'|'SINGLE'|'GROUP';area?:unknown};
-export function exploreMapNode(map:LibreMap,node:MapCameraNode,options:MapExploreOptions={}){
+/** Returns the zoom a container camera goes to, so the caller can hold a chosen group open from there (hierarchy.ts
+ * `chosen`). Other cameras return nothing. */
+export function exploreMapNode(map:LibreMap,node:MapCameraNode,options:MapExploreOptions={}):number|undefined{
   if(node.nextExpansionZoom===null)return;
   if(options.intent==='select'){
     const minimum=options.boulderParentId?boulderOpeningZoom(options.boulderParentId,options.hierarchyPlaces??[],mapContainerScreen(map,options.bottomInset)):0;
@@ -144,10 +153,11 @@ export function exploreMapNode(map:LibreMap,node:MapCameraNode,options:MapExplor
   if(container){const bounds=node.containerBounds??node.bounds,steps=containerZoomSteps(bounds,mapContainerScreen(map,options.bottomInset));
     // Same zoom as the opening rule (whole map width); only the centre moves clear of a desktop side panel.
     const offset:[number,number]=[-mapPanelRightInset(map.getContainer?.())/2,-(options.bottomInset??mapPanelBottomInset(map.getContainer?.()))/2];
-    if(steps){map.easeTo({center:containerBoundsCenter(bounds),zoom:options.direction==='close'?Math.max(0,Math.min(steps.close,map.getZoom()-.25)):options.intent==='overview'?steps.fitStep:options.intent==='access'?steps.open:Math.max(map.getZoom(),steps.open),
-      offset,duration:350});return;}
+    if(steps){const zoom=options.direction==='close'?Math.max(0,Math.min(steps.close,map.getZoom()-.25)):options.intent==='overview'?steps.fitStep:options.intent==='access'?steps.open:Math.max(map.getZoom(),steps.open);
+      map.easeTo({center:containerBoundsCenter(bounds),zoom,offset,duration:350});return zoom;}
     const fallback=Math.min(node.nextExpansionZoom,options.maximumZoom??node.nextExpansionZoom);
-    map.easeTo({center:node.point,zoom:options.direction==='close'?Math.max(0,Math.min(fallback-.25,map.getZoom()-.25)):options.intent==='overview'||options.intent==='access'?fallback:Math.max(map.getZoom(),fallback),offset,duration:350});return;}
+    const zoom=options.direction==='close'?Math.max(0,Math.min(fallback-.25,map.getZoom()-.25)):options.intent==='overview'||options.intent==='access'?fallback:Math.max(map.getZoom(),fallback);
+    map.easeTo({center:node.point,zoom,offset,duration:350});return zoom;}
   const [[west,south],[east,north]]=node.bounds,{canvas,mobile,bottom,padding}=framing(map,options.bottomInset);
   const maximumZoom=options.maximumZoom??node.nextExpansionZoom;
   if(west===east&&south===north){

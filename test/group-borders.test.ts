@@ -268,6 +268,35 @@ describe('choosing a group on the map',()=>{
     const inside=pins(places,'s2',landing('s2',places));
     expect(inside).toEqual(expect.arrayContaining(['b3','b4']));expect(inside).not.toContain('s2');
   });
+  // The camera is worked out once, on the screen of that moment. Right after a choice the screen changes (a side panel
+  // opens or closes, a phone sheet is dragged down), and with a larger map the opening step of the same group lies
+  // further in. The group somebody chose must not shut again, or never open, because of that.
+  const smallMap={width:390,height:305},largeMap={width:1280,height:752};
+  const shownOn=(selected:string,zoom:number,chosen?:{placeId:string;zoom:number})=>
+    buildMapNodesV1(places,zoom,{west:-10,south:37,east:-8,north:39,containerScreen:largeMap,...(chosen?{chosen}:{})},mapHierarchyExpansion(places,selected),{selectedId:selected})
+      .flatMap(n=>n.kind==='PLACE'?[n.placeId]:n.children.map(c=>c.placeId)).sort();
+  const cameraOn=(id:string,screen:{width:number;height:number})=>containerZoomSteps(placeSelection(places.find(p=>p.placeId===id)!)!.node.containerBounds!,screen)!.open;
+  it('holds a chosen group open from the zoom its camera went to, when the map grows afterwards',()=>{
+    const zoom=cameraOn('r',smallMap);
+    expect(cameraOn('r',largeMap)).toBeGreaterThan(zoom);
+    // Measured on the larger map alone, the region would still be shut where the camera stopped.
+    expect(shownOn('r',zoom)).toContain('r');
+    expect(shownOn('r',zoom,{placeId:'r',zoom})).toEqual(['a1','a2','bare']);
+    // Zooming out one step shuts it, as before.
+    expect(shownOn('r',zoom-.25,{placeId:'r',zoom})).toContain('r');
+    // The camera of another group says nothing about this one.
+    expect(shownOn('r',zoom,{placeId:'bare',zoom})).toContain('r');
+  });
+  it('holds the groups above a chosen group open with it, and tints what opened',()=>{
+    const zoom=cameraOn('a2',smallMap),chosen={placeId:'a2',zoom};
+    expect(cameraOn('a2',largeMap)).toBeGreaterThan(zoom);
+    const seen=shownOn('a2',zoom,chosen);
+    expect(seen).toContain('s2');expect(seen).not.toContain('a2');expect(seen).not.toContain('r');
+    const view={west:-10,south:37,east:-8,north:39,containerScreen:largeMap};
+    const tinted=(extra:object)=>hierarchyContext(places,'a2',new Set(places.map(p=>p.placeId)),zoom,{...view,...extra}).footprints.map(f=>f.place.placeId);
+    expect(tinted({chosen})).toContain('s2');
+    expect(tinted({})).not.toContain('s2');
+  });
   it('keeps the pin of a chosen group that has no border, beside what it holds',()=>{
     expect(places.find(p=>p.placeId==='bare')!.bordered).toBeUndefined();
     expect(places.find(p=>p.placeId==='r')!.bordered).toBe(true);

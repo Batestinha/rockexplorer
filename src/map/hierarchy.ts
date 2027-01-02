@@ -48,7 +48,13 @@ export const MAP_NODE_COLLISION_PIXELS = 44;
 export const GYM_NODE_COLLISION_PIXELS = 64;
 const MAX_ZOOM = 22;
 type Point = [number, number];
-export type MapNodeViewportBoundsV1 = {west:number;south:number;east:number;north:number;sectorOpeningZooms?:Readonly<Record<string,number>>;containerScreen?:ContainerScreen|undefined};
+export type MapNodeViewportBoundsV1 = {west:number;south:number;east:number;north:number;sectorOpeningZooms?:Readonly<Record<string,number>>;containerScreen?:ContainerScreen|undefined;
+  /** The group somebody chose and the zoom its selection camera went to (MapView, through chooseMapGroup and
+   * mapHierarchyViewport in selection-camera.ts). From that zoom inwards the group and
+   * the groups above it are open, whatever their own opening step says at this moment: the step is measured on the
+   * screen as it is now, and the screen changes right after a choice (a panel opens, a sheet is dragged), while the
+   * camera has already stopped. Without this a chosen group could stay shut a step short of opening (user, 2027-01-01). */
+  chosen?:{placeId:string;zoom:number}|undefined};
 /** An explicit browse path overrides automatic zoom expansion. Containers on
  * the path reveal their immediate children; siblings remain named containers.
  * Undefined retains the legacy, zoom-driven browsing contract. */
@@ -95,7 +101,11 @@ export function isMapContainerOpen(place:HierarchyPlace,zoom:number,opened?:Read
   const level=Number(Math.max(0,Math.min(MAX_ZOOM,zoom)).toFixed(5));
   const bounds=containerOpeningBounds(place),steps=bounds&&viewport?.containerScreen&&containerZoomSteps(bounds,viewport.containerScreen);
   if(selectedBoulder&&opened?.has(place.placeId)&&level>=BOULDER_REVEAL_ZOOM)return true;
-  if(steps)return (!opened||opened.has(place.placeId))&&(level>=steps.open);
+  if(steps){
+    if(opened&&!opened.has(place.placeId))return false;
+    const chosen=opened&&viewport?.chosen&&opened.has(viewport.chosen.placeId)?Number(viewport.chosen.zoom.toFixed(5)):Infinity;
+    return level>=Math.min(steps.open,chosen);
+  }
   return opened?opened.has(place.placeId):level>MAP_PLACE_EXPANSION_ZOOMS[place.kind];
 }
 const physicalContainer=(p:HierarchyPlace):p is HierarchyPlace&{kind:'REGION'|'AREA'|'SECTOR'}=>p.kind==='REGION'||p.kind==='AREA'||p.kind==='SECTOR';

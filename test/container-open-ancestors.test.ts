@@ -3,7 +3,7 @@ import type {Map as LibreMap} from 'maplibre-gl';
 import {ClimbingRecordSchema,type ClimbingRecord} from '../src/climbing/model.js';
 import {ClimbingExplorerIndex,explorerIntersects} from '../src/climbing/explorer.js';
 import {ClimbingEditorPlacesIndex,placeOpeningFields} from '../src/climbing/editor-places.js';
-import {placeSelection,accessSelection,exploreMapNode,mapPanelRightInset,mapPanelBottomInset,mapSheetInset,mapHierarchyViewport,fittedZoom} from '../src/map/selection-camera.js';
+import {placeSelection,accessSelection,chooseMapGroup,exploreMapNode,mapPanelRightInset,mapPanelBottomInset,mapSheetInset,mapHierarchyViewport,fittedZoom} from '../src/map/selection-camera.js';
 import {sheetHeight} from '../src/mobile-sheet.js';
 import {openMapContainerIds,mapHierarchyExpansion,buildMapNodesV1,type HierarchyPlace} from '../src/map/hierarchy.js';
 import {hierarchyContext,type FootprintPlace} from '../src/map/container-footprints.js';
@@ -87,9 +87,16 @@ describe('opening a sector framed with its parking keeps the whole branch open',
   it.each([['Rockdev',rockdevPlaces],['RockDB',rockdbPlaces]] as const)('%s: the camera lands where region, area, sector and access are open',(_app,read)=>{
     const places=read(caboDaRoca()),sector=places.find(p=>p.placeId==='arribas')!;
     for(const start of [8,12,21]){
-      const {map,eased}=fakeMap(start);const selection=placeSelection(sector)!;exploreMapNode(map,selection.node,{fitBounds:true,...selection});
+      const {map,eased}=fakeMap(start);const selection=placeSelection(sector)!;const went=exploreMapNode(map,selection.node,{fitBounds:true,...selection});
       const zoom=eased[0]!.zoom!;
       expect(zoom).toBe(containerZoomSteps(selection.node.containerBounds!,SCREEN)!.open);
+      // The camera says where it went, so the map can hold the chosen group open from there (hierarchy.ts `chosen`).
+      expect(went).toBe(zoom);
+      // Kept with the map, every reader of its viewport gets it: markers, tints and the pins of places without a position.
+      chooseMapGroup(map,{placeId:'arribas',zoom});
+      expect(mapHierarchyViewport(map,places).chosen).toEqual({placeId:'arribas',zoom});
+      chooseMapGroup(map,undefined);
+      expect(mapHierarchyViewport(map,places).chosen).toBeUndefined();
       const expansion=mapHierarchyExpansion(places,'arribas');
       expect([...openMapContainerIds(places,zoom,expansion,viewport())].sort()).toEqual(['arribas','cabo','farol-sul']);
       expect(hierarchyContext(places,'arribas',new Set(places.map(p=>p.placeId)),zoom,viewport()).accessSectorIds).toEqual(['arribas']);

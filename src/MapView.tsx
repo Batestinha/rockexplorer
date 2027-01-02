@@ -14,7 +14,7 @@ import {setMapSourceData} from './map/source-data.js';
 import {attachAccessPresentation,ACCESS_SOURCE,ACCESS_PATH_LAYER,type ExplorerAccess,type ExplorerApproachLine,type ExplorerParkingMarker} from './map/access-presentation.js';
 import {updateContainerFootprints,CONTAINER_SOURCE,type MapContainerFootprint,type ContainerBoundaryColors} from './map/container-footprints.js';
 import {GROUP_BORDER_LAYERS,type ShownGroupBorder} from './map/group-borders.js';
-import {accessSelection,exploreMapNode,focusMapObject,mapHierarchyViewport,placeSelection,type AccessCameraRequest,type MapExploreOptions} from './map/selection-camera.js';
+import {accessSelection,chooseMapGroup,exploreMapNode,focusMapObject,mapHierarchyViewport,placeSelection,type AccessCameraRequest,type MapExploreOptions} from './map/selection-camera.js';
 import {SelectionCameraIntent} from './map/camera-intent.js';
 import type {MapNodeV1} from './map/hierarchy.js';
 import {useEffect,useLayoutEffect,useMemo,useRef,useState,type ReactNode} from 'react';
@@ -130,12 +130,14 @@ export function MapView(props:MapViewProps){
   },[accessRequest,props.selectionNode,props.hierarchyPlaces,props.selectedId,selectionKey]);
   const touch=useMobileMapContextMenu((x,y)=>{const instance=map.current;if(!instance)return;const b=instance.getContainer().getBoundingClientRect(),point=instance.unproject([x-b.left,y-b.top]);latest.current.onContextPoint?.({coordinate:[point.lng,point.lat],x,y});},element=>element.tagName==='CANVAS');
   useLayoutEffect(()=>{latest.current=props;});
-  useLayoutEffect(()=>{if(selectionCamera.current.select(selectionKey,props.selectionRevision))map.current?.stop();},[selectionKey,props.selectionRevision]);
+  // The group somebody chose is open from the zoom its camera went to (hierarchy.ts `chosen`, kept with the map by
+  // chooseMapGroup). A new choice forgets the last one before anything is drawn for it.
+  useLayoutEffect(()=>{if(selectionCamera.current.select(selectionKey,props.selectionRevision)){if(map.current)chooseMapGroup(map.current,undefined);map.current?.stop();}},[selectionKey,props.selectionRevision]);
   const viewport=(instance:LibreMap)=>mapHierarchyViewport(instance,latest.current.hierarchyPlaces??[],latest.current.bottomInset);
   const update=()=>{
     const instance=map.current;if(!instance?.getLayer('background'))return;
     const b=instance.getBounds(),p=latest.current;
-    const input=p.featuresAt??p.features,view=JSON.stringify([instance.getZoom(),b.getWest(),b.getSouth(),b.getEast(),b.getNorth(),viewport(instance).containerScreen]);
+    const input=p.featuresAt??p.features,view=JSON.stringify([instance.getZoom(),b.getWest(),b.getSouth(),b.getEast(),b.getNorth(),viewport(instance).containerScreen,viewport(instance).chosen]);
     if(placeData.current?.input!==input||placeData.current.camera!==view||placeData.current.selected!==p.selectedId){
       const data=p.featuresAt?.(instance.getZoom(),viewport(instance))??p.features;
       placeData.current={input,camera:view,selected:p.selectedId,data:placeLayout(instance,{...data,features:data.features.map(feature=>({...feature,properties:{...feature.properties,
@@ -302,7 +304,9 @@ export function MapView(props:MapViewProps){
     const instance=map.current,bounds=accessRequest?undefined:geometryBounds(props.selectedGeometry);
     if(!instance||!instance.getLayer('background')||props.active===false||(!selectionNode&&!bounds)||!selectionCamera.current.consume(selectionKey))return;
     privateCamera.current=false;centred.current=false;instance.stop();
-    if(selectionNode){exploreMapNode(instance,selectionNode.node,{fitBounds:true,...selectionNode,hierarchyPlaces:props.hierarchyPlaces,...(props.bottomInset!==undefined?{bottomInset:props.bottomInset}:{})});return;}
+    if(selectionNode){const zoom=exploreMapNode(instance,selectionNode.node,{fitBounds:true,...selectionNode,hierarchyPlaces:props.hierarchyPlaces,...(props.bottomInset!==undefined?{bottomInset:props.bottomInset}:{})});
+      if(zoom!==undefined&&selectionNode.node.kind==='PLACE'&&(selectionNode as MapExploreOptions).direction!=='close')chooseMapGroup(instance,{placeId:selectionNode.node.placeId,zoom});
+      return;}
     if(bounds)focusMapObject(instance,[(bounds[0]+bounds[2])/2,(bounds[1]+bounds[3])/2],props.bottomInset);
   },[selectionKey,props.selectionRevision,props.selectedGeometry,selectionNode,props.active,props.bottomInset,revision]);
   const explored=useRef<number|undefined>(undefined);
