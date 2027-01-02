@@ -95,7 +95,14 @@ def instructions(n,supervisor,used,context):
     role="""You own this visual case. Choose any useful inspection, comparison or correction.
 Each response is one action with a reason. A separate reviewer checks every proposed rendering.
 You may request independent adjudication with decision consult and a specific question in reason."""
-    if supervisor:
+    if 'caseOwner' in context.get('assignment',{}):
+        role+="""
+Use assignment.caseOwner as the current review brief. There is no fixed turn deadline.
+If correcting a published rendering, examine each reported defect on matched source and clean crops.
+Use the tools to address visible defects before requesting a fresh audit. Where the source contradicts
+the brief, document the specific pixel evidence. If further edits cannot help, identify what is needed.
+Never waive a defect to advance the queue or invent a marking."""
+    elif supervisor:
         grant=context.get('extension',{})
         role=f"""You are the independent supervisory reviewer for this case. Earlier reviewers may be
 oscillating or blocked. Adjudicate using the original pixels and competing rendered proposals.

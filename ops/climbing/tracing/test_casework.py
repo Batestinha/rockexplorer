@@ -72,6 +72,16 @@ class Ledger(unittest.TestCase):
         l.awaken(self.db,'changed')
         self.assertEqual(l.status(self.db)['phases']['held'],2)
 
+    def test_cleared_hold_retires_only_its_request(self):
+        cleared=self.add('cleared','owner-hold')
+        self.add('held','binding-review')
+        l.migrate(self.db)
+        with self.db:
+            self.db.execute("update job set stage='waiting-owner' where key=?",(cleared,))
+            l.enroll(self.db)
+        self.assertEqual(l.status(self.db)['openOrders'],{'binding':1})
+        self.assertEqual(l.status(self.db)['accepted'],0)
+
     def test_reply_race_exact_binding_and_replay(self):
         l.migrate(self.db)
         self.send(self.key)
@@ -186,6 +196,26 @@ class Ledger(unittest.TestCase):
                 self.assertEqual(l.status(self.db)['active'],{})
             finally:
                 c.DBOS.destroy(workflow_completion_timeout_sec=10)
+
+    def test_browser_reservation_without_submission_recovers(self):
+        root=w.STATE/self.key
+        root.mkdir()
+        trace=dict(lines=[dict(climbId='one')],version='v',clean='clean')
+        w.write(root/'edition.json',dict(trace=trace))
+        l.migrate(self.db)
+        row=dict(key=self.key)
+        name='views-'+self.key
+        with patch.object(a,'rock') as rpc,patch.object(a,'verify_owner'):
+            rpc.return_value=dict(holds=[],admission='clear',browserInspections=[],heavySlot='free')
+            a.reserve_screens(self.db,self.key,'rockdb',dict(version='v',visits={}),{},dict(trace=trace))
+            self.assertEqual(a.browser(self.db,row,{},root)[2],10)
+            with patch.object(a.time,'time',return_value=time.time()+91):
+                self.assertIn('expiredReservation',a.browser(self.db,row,{},root)[1])
+            self.assertEqual(l.get(self.db,name)['visits'],{})
+            self.assertEqual(rpc.call_count,1)
+            rpc.side_effect=[rpc.return_value,dict(queued='fresh')]
+            a.browser(self.db,row,{},root)
+            self.assertEqual(l.get(self.db,name)['visits']['rockdb']['ticket'],'fresh')
 
     def test_browser_ticket_survives_lost_ack(self):
         root=w.STATE/self.key
@@ -323,9 +353,113 @@ c.DBOS.destroy()
             c.schedule(self.db)
             self.assertIn(old,{r[0] for r in self.db.execute('select key from topo_run where finished is null')})
 
+    @unittest.skipUnless(c,'install requirements-casework.lock for durable workflow tests')
+    def test_corrections_share_capacity_with_first_drawings(self):
+        old=self.add('old','partial')
+        intake=self.add('new','pending')
+        follow=self.add('investigate','pending')
+        l.migrate(self.db)
+        with self.db:
+            self.db.execute("update topo_case set phase='draw',directive=? where key=?",
+                            (w.encode(dict(correction=True)),self.key))
+            self.db.execute("update topo_case set phase='draw',changed=1 where key=?",(old,))
+            self.db.execute("update topo_case set phase='investigate' where key=?",(follow,))
+        with patch.object(w,'visual_capacity',return_value=2),patch.object(c,'dispatch'):
+            c.schedule(self.db)
+            active=lambda:dict(self.db.execute("select key,lane from topo_run where finished is null"))
+            self.assertEqual(active(),{self.key:'verification',follow:'recovery'})
+            with self.db:
+                self.db.execute("update topo_run set state='done',finished=unixepoch()")
+            c.schedule(self.db)
+            self.assertEqual(active(),{old:'visual',intake:'research'})
+
+    def test_model_director_has_no_artificial_deadline(self):
+        prompt=w.casebook.instructions(20,True,0,dict(assignment=dict(caseOwner={})))
+        self.assertNotIn('decisions left',prompt)
+        self.assertIn('reported defect',prompt)
+
     def test_malformed_mark_can_still_request_research(self):
         request=dict(action='research',marks=[dict(at='left')])
         self.assertFalse(a.reconcile_marks(request,{},set()))
         self.assertEqual(request['action'],'research')
         self.assertEqual(request['marks'][0]['kind'],'unknown')
         self.assertEqual(request['unparsedMarks'],[dict(at='left')])
+
+    def test_grouped_viewer_preserves_individual_receipts(self):
+        peers=[self.add('second','pending',['two']),self.add('third','pending',['three'])]
+        l.migrate(self.db)
+        keys=[self.key]+peers
+        for key in keys:
+            root=w.STATE/key
+            root.mkdir()
+            w.write(root/'edition.json',dict(trace=dict(lines=[dict(climbId=key)],version=key,clean=key)))
+        with self.db:
+            self.db.execute("update job set stage='verified'")
+            self.db.execute("update topo_case set phase='browser'")
+        (w.RESIDENT/'jobs/active').mkdir(parents=True)
+        sent=[]
+        def rpc(op,body):
+            if op=='jobs':
+                return dict(holds=[],admission='clear',browserInspections=[],activeBrowser={'ticket':'prior'},heavySlot='shared')
+            if isinstance(body,list):
+                sent.append(body)
+                index=w.RESIDENT/'jobs/active'/w.sha(b'browser'+w.encode(body).encode())
+                w.write(index,'group-ticket')
+                return dict(queued='group-ticket')
+            self.assertEqual(body,dict(ticket='group-ticket'))
+            return dict(run='demo',ticket='group-ticket',views=[
+                dict(n=n,selected=item['id'],captureDigest=w.sha(item['id'].encode()),
+                     image=base64.b64encode(item['id'].encode()).decode()) for n,item in enumerate(sent[0])])
+        with patch.object(a,'rock',side_effect=rpc),patch.object(a,'verify_owner'):
+            a.browser(self.db,dict(key=self.key),{},w.STATE/self.key)
+            self.assertEqual(len(sent[0]),6)
+            for key in reversed(keys):
+                a.browser(self.db,dict(key=key),{},w.STATE/key)
+                visit=l.get(self.db,'views-'+key)['visits']['rockdb']
+                self.assertEqual([v['selected'] for v in visit['views']],[key,key])
+                for n in (0,1):
+                    self.assertEqual((w.STATE/key/f'rockdb{n}.png').read_bytes(),key.encode())
+        self.assertEqual(len(sent),1)
+
+    def test_corrected_delivery_keeps_initial_time_and_can_be_repaired_again(self):
+        root=w.STATE/self.key
+        root.mkdir()
+        version=str(uuid.uuid4())
+        trace=dict(lines=[dict(climbId='one')],version=version)
+        w.write(root/'verified.json',dict(version=version))
+        w.write(root/'edition.json',dict(trace=trace))
+        with self.db:
+            self.db.execute('insert into coverage values(?,?,?,?)',(self.key,'one','legacy',123))
+        with patch.object(w,'invoke',return_value=dict(version='stale',pages=[])):
+            with self.assertRaises(ValueError):
+                a.archive(self.db,self.key,root)
+        self.assertTrue((root/'verified.json').is_file())
+        with patch.object(w,'invoke',return_value=dict(version=version,pages=[dict(id='parent'),dict(id='one')])):
+            a.archive(self.db,self.key,root)
+        self.assertEqual(tuple(self.db.execute('select version,at from coverage').fetchone()),(version,123))
+        self.assertTrue((root/('published-'+version)/'verified.json').is_file())
+
+    def test_identical_delivery_is_only_read_back(self):
+        root=w.STATE/self.key
+        root.mkdir()
+        version=str(uuid.uuid4())
+        old=root/('published-'+version)
+        old.mkdir()
+        trace=dict(lines=[dict(climbId='one')],version=version,clean='original-clean',render='same')
+        w.write(old/'verified.json',dict(version=version))
+        w.write(old/'edition.json',dict(trace=trace))
+        w.recovery.receipt(self.db,self.key,trace)
+        source=json.loads(self.db.execute('select source from job').fetchone()[0])
+        l.migrate(self.db)
+        proposal=dict(trace=dict(trace,version=str(uuid.uuid4())),inspection=dict(reason='fresh opinion'))
+        w.write(root/'approved.json',dict(proposal,trace=dict(proposal['trace'],render='changed')))
+        self.assertIsNone(a.unchanged_edition(self.db,self.key,root,source))
+        w.write(root/'approved.json',proposal)
+        with patch.object(w,'invoke',return_value=dict(version=version,pages=[dict(id='parent'),dict(id='one')])) as adapter:
+            with patch.object(w,'process',side_effect=AssertionError('unexpected publication')):
+                target,detail,_=a.execute(self.db,dict(key=self.key,stage='ready',phase='publish',source=w.encode(source)))
+        self.assertEqual(adapter.call_count,1)
+        self.assertEqual(adapter.call_args.kwargs['action'],'verify')
+        self.assertEqual(target,'browser')
+        self.assertEqual(detail,dict(version=version,unchanged=True))
+        self.assertEqual(a.read(root/'edition.json')['trace']['version'],version)

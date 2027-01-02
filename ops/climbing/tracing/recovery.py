@@ -36,7 +36,11 @@ def begin(db):
 
 def receipt(db,key,trace):
     with db:
-        db.executemany("""insert or ignore into coverage values(?,?,?,unixepoch())""",
+        # A repair advances the proof version without claiming a newly delivered
+        # route or resetting the first-coverage clock.
+        db.executemany("""insert into coverage values(?,?,?,unixepoch())
+            on conflict(key,climb) do update set version=excluded.version
+            where coverage.version!=excluded.version""",
                        [(key,l['climbId'],trace['version']) for l in trace['lines']])
 
 

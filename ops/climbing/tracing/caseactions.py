@@ -100,7 +100,18 @@ def archive(db,key,root):
         return
     version=str(uuid.UUID(proof['version']))
     if not db.execute('select 1 from coverage where key=? and version=?',(key,version)).fetchone():
-        raise ValueError('missing coverage receipt')
+        # Legacy insert-or-ignore retained the first version after a correction.
+        # Re-read the owner before rebinding the coverage index. A draft, an
+        # orphan commit or a stale public edition cannot authorize rotation.
+        packet=read(root/'edition.json',{})
+        trace=packet.get('trace',{})
+        if trace.get('version')!=version or not trace.get('lines'):
+            raise ValueError('missing coverage receipt')
+        source=json.loads(db.execute('select source from job where key=?',(key,)).fetchone()[0])
+        if w.digest(source)!=key:
+            raise ValueError('binding changed')
+        verify_owner(source,packet)
+        w.recovery.receipt(db,key,trace)
     folder=root/('published-'+version)
     folder.mkdir(exist_ok=True)
     names='approved paired comparison preview rehearsal edition commit verified'.split()
@@ -150,6 +161,53 @@ def waiting_visit(db):
     return False
 
 
+def screens(app,trace):
+    return [dict(app=app,id=trace['lines'][0]['climbId'],width=x,height=y,
+                 actions=[dict(media=trace['clean'])]) for x,y in [(412,920),(1440,1040)]]
+
+
+def reserve_screens(db,key,app,state,source,edition):
+    """The single browser queue owns reservations. Each case consumes its own two frames."""
+    capacity=rock('jobs',{'browserStatus':None})
+    if (capacity['holds'] or capacity['admission']!='clear' or capacity['browserInspections']
+        or waiting_visit(db) or capacity['heavySlot'] not in ('free','shared')):
+        raise w.Pause('browser admission')
+    verify_owner(source,edition)
+    views=screens(app,edition['trace'])
+    group=[(key,state)]
+    if not state.get('solo'):
+        peers=db.execute("""select key,source from topo_case c join job j using(key)
+            where live and j.stage='verified' and c.phase='browser' and c.key!=?
+              and not exists(select 1 from topo_run t where t.photo=c.photo and t.finished is null)
+            order by c.changed limit 12""",(key,)).fetchall()
+        for other,raw in peers:
+            previous=ledger.get(db,'views-'+other,{})
+            if previous.get('solo') or app in previous.get('visits',{}):
+                continue
+            if app=='rockdev' and not previous.get('visits',{}).get('rockdb',{}).get('complete'):
+                continue
+            try:
+                packet=read(w.STATE/other/'edition.json')
+                trace=packet['trace']
+                if previous and previous['version']!=trace['version']:
+                    continue
+                verify_owner(json.loads(raw),packet)
+                views.extend(screens(app,trace))
+            except (OSError,ValueError,TypeError,KeyError,RuntimeError):
+                continue  # Let this case reconcile its own owner failure.
+            group.append((other,previous or dict(version=trace['version'],visits={})))
+            if len(group)==3:
+                break
+    digest=w.sha(b'browser'+encode(views).encode())
+    prior=read(w.RESIDENT/'jobs/active'/digest)
+    with db:
+        for i,(member,record) in enumerate(group):
+            record['visits'][app]=dict(submitted=int(time.time()),prior=prior,index=digest,
+                                      offset=2*i,total=len(views))
+            ledger.put(db,'views-'+member,record)
+    return views
+
+
 def browser(db,row,source,root):
     edition=read(root/'edition.json')
     trace=edition['trace']
@@ -162,25 +220,29 @@ def browser(db,row,source,root):
         visit=state['visits'].get(app,{})
         if visit.get('complete'):
             continue
-        if not state['visits']:
-            verify_owner(source,edition)
-        views=[dict(app=app,id=trace['lines'][0]['climbId'],width=x,height=y,
-                    actions=[dict(media=trace['clean'])]) for x,y in [(412,920),(1440,1040)]]
-        index=w.RESIDENT/'jobs/active'/w.sha(b'browser'+encode(views).encode())
-        ticket=visit.get('ticket')
-        if not ticket and visit.get('submitted'):
+        new_request=not visit.get('submitted')
+        if new_request:
+            views=reserve_screens(db,key,app,state,source,edition)
+            visit=state['visits'][app]
+            ticket=None
+        else:
+            views=screens(app,trace)
+            ticket=visit.get('ticket')
+        digest=visit.get('index') or w.sha(b'browser'+encode(views).encode())
+        index=w.RESIDENT/'jobs/active'/digest
+        if not ticket and not new_request:
             ticket=read(index)
-            if ticket==visit.get('prior'):
-                raise RuntimeError('unconfirmed browser submission, reconcile before new visit')
-        if not ticket:
-            capacity=rock('jobs',{'browserStatus':None})
-            if (capacity['holds'] or capacity['admission']!='clear' or capacity['browserInspections']
-                or waiting_visit(db) or capacity['heavySlot'] not in ('free','shared')):
-                raise w.Pause('browser admission')
-            visit=dict(submitted=int(time.time()),prior=read(index))
-            state['visits'][app]=visit
-            with db:
-                ledger.put(db,'views-'+key,state)
+            if not ticket or ticket==visit.get('prior'):
+                # The process can die between saving a reservation and sending
+                # it. Allow the resident time to index a lost ACK. A read with
+                # no new ticket can be reserved afresh, never consumed as proof.
+                if time.time()-visit['submitted']<90:
+                    return 'browser',dict(app=app,wait='waiting for browser ticket'),10
+                with db:
+                    state['visits'].pop(app)
+                    state['solo']=True
+                    ledger.put(db,'views-'+key,state)
+                return 'browser',dict(app=app,expiredReservation=digest),0
         try:
             result=rock('browser',dict(ticket=ticket) if ticket else views)
         except RuntimeError:
@@ -190,18 +252,21 @@ def browser(db,row,source,root):
                 with db:
                     ledger.log(db,key,'failed-view',dict(app=app,ticket=failed))
                     state['visits'].pop(app)
+                    state['solo']=True
                     ledger.put(db,'views-'+key,state)
             raise
         visit['ticket']=result.get('queued') or result['ticket']
         if 'queued' not in result:
-            if len(result['views'])!=2:
+            offset=visit.get('offset',0)
+            frames=result['views'][offset:offset+2]
+            if len(result['views'])!=visit.get('total',2) or len(frames)!=2:
                 raise ValueError('missing viewer capture')
-            for n,view in enumerate(result['views']):
+            for n,view in enumerate(frames):
                 raw=base64.b64decode(view.pop('image'),validate=True)
-                if view.get('captureDigest')!=w.sha(raw):
+                if view.get('captureDigest')!=w.sha(raw) or view.get('n',offset+n)!=offset+n:
                     raise ValueError('viewer capture mismatch')
                 w.write(root/(app+str(n)+'.png'),raw)
-            visit.update(complete=True,run=result['run'],views=result['views'])
+            visit.update(complete=True,run=result['run'],views=frames)
         with db:
             ledger.put(db,'views-'+key,state)
         return 'browser',dict(app=app,ticket=visit['ticket']),10 if 'queued' in result else 0
@@ -305,6 +370,10 @@ def decide(db,row,source,root):
     if phase=='challenge':
         instructions+='\n'+CHALLENGE
     if phase=='audit':
+        # A fresh audit must not inherit a predecessor's verdict. Retain the
+        # source obligations and actual captures, including open mark claims.
+        for field in ('prior','recent','inventory','issue','next','reason'):
+            case.pop(field,None)
         instructions+='\n'+AUDIT
         state=ledger.get(db,'views-'+key)
         if state['version']!=trace['version']:
@@ -333,7 +402,17 @@ def decide(db,row,source,root):
         raise ValueError('unsupported case action')
     if action in ROLES and not all(isinstance(answer.get(k),str) and answer[k].strip()
                                    for k in ('owner','need','trigger')):
-        raise ValueError('assignment requires owner, need and trigger')
+        # A model may name several investigators. Preserve each supplied
+        # responsibility and return incomplete requests for clarification.
+        parts=answer.get('assignments')
+        if isinstance(parts,list) and parts and all(isinstance(item,dict) and
+                all(isinstance(item.get(k),str) and item[k].strip() for k in ('owner','need','trigger'))
+                for item in parts):
+            for field in ('owner','need','trigger'):
+                answer[field]=' '.join(f'{i}. {item[field]}' for i,item in enumerate(parts,1))
+        else:
+            answer['clarification']='Identify owner, need and trigger for the assignment.'
+            action='investigate'
     complete=trace and ids=={line['climbId'] for line in trace['lines']}
     if action=='transfer':
         if not answer.get('transfers'):
@@ -361,6 +440,35 @@ def decide(db,row,source,root):
         action='publish'
     return action,dict(decision=answer,consumed=[r['id'] for r in replies],
                        opinion=opinion,**evidence),0
+
+
+def unchanged_edition(db,key,root,source):
+    """Review comments alone never justify a new public mutation."""
+    if (root/'edition.json').exists():
+        return None  # An existing stage must reconcile its own receipt.
+    ticket=read(root/'paired.json') or read(root/'approved.json')
+    if not ticket:
+        return None
+    trace=ticket['trace']
+    for version, in db.execute('select distinct version from coverage where key=?',(key,)):
+        folder=root/('published-'+str(uuid.UUID(version)))
+        old=read(folder/'edition.json')
+        proof=read(folder/'verified.json')
+        if not old or not proof or proof['version']!=version or old['trace']['version']!=version:
+            continue
+        def content(t):
+            return {k:v for k,v in t.items() if k!='version'}
+        if content(old['trace'])!=content(trace):
+            continue
+        # Do not let a previous version suppress a changed public edition.
+        # The owner must still confirm delivery on every current subject.
+        verify_owner(source,old)
+        with db:
+            ledger.log(db,key,'unchanged',dict(version=version,review=ticket['inspection']))
+        w.write(root/'edition.json',old)
+        w.write(root/'verified.json',proof)
+        return version
+    return None
 
 
 def execute(db,row):
@@ -392,6 +500,11 @@ def execute(db,row):
             job.update(stage='committed' if job['stage']=='readback-review' else 'ready')
         if job['stage'] not in w.PUBLICATION:
             raise ValueError('publication must have an approved edition')
+        if job['stage']=='ready':
+            prior=unchanged_edition(db,key,root,source)
+            if prior:
+                w.advance(db,key,'verified','Independent recheck of unchanged edition')
+                return 'browser',dict(version=prior,unchanged=True),0
     w.process(db,job,phase=='draw')
     stage,reason=db.execute('select stage,reason from job where key=?',(key,)).fetchone()
     target=('publish' if stage in w.PUBLICATION else 'held' if stage in ('owner-hold','waiting-owner')
