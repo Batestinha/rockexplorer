@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import {test} from 'node:test'
 import * as core from '../../dist/climbing/record-state.js'
 import {assertClimbingGraph} from '../../dist/climbing/model.js'
+import {emptyRouteStructure} from '../../dist/climbing/roped-model.js'
 import {packet,revise,projectTree,spatialSQL,treePhotoSQL,treeSQL,treeAlias} from './guide-revision.mjs'
 
 const sha=x=>createHash('sha256').update(x).digest('hex')
@@ -142,6 +143,7 @@ test('the owner persists exactly the sealed tree and exposes the new public ance
         await db.query(read(new URL(file,dir),'utf8'))
       await db.query('UPDATE climbing.contract_activation SET active=true WHERE version=2')
       for(const [id,s] of graph)await db.query('INSERT INTO climbing.records(id,revision,state) VALUES($1,1,$2)',[id,s])
+      await checkTreeAudit(db)
       if(process.env.CHECK_SIGNED_TREE==='1'){await signedTree(db,store,url);return}
       const client=await db.connect()
       try{
@@ -158,6 +160,11 @@ test('the owner persists exactly the sealed tree and exposes the new public ance
           unsealed.review=digest(unsealed.plan)
           assert.deepEqual(preview(unsealed).tree,preview(p).tree)
           assert.deepEqual(preview(p).tree,projectTree(before,p,core).tree)
+          const protectedGraph=structuredClone(before)
+          protectedGraph.get(route).corrections.climb=climb
+          const input=JSON.stringify([[unsealed],[...protectedGraph.values()],false,[],{},null])
+          const result=JSON.parse(execFileSync(process.execPath,['/proof/project.mjs','--tree-constraints'],{input,timeout:15000}))
+          assert.deepEqual(result,{treeConstraints:blocked(protectedGraph,unsealed)})
         }
         const expected=structuredClone(changes),grant=uid()
         for(const next of changes.values())assert.deepEqual(await store.normalizeAliases(client,next),next)
@@ -556,8 +563,112 @@ function photoCorrection(){
   return {g,s,events,h:new Map([[route,events]])}
 }
 
+function blocked(g,p,h){
+  const before=structuredClone(g)
+  let report
+  assert.throws(()=>projectTree(g,p,core,h),e=>Boolean(report=e.treeConstraints))
+  assert.deepEqual(g,before)
+  assert.equal(report.review,p.review)
+  assert.deepEqual(Object.keys(report).sort(),['review','rows','total'])
+  return report
+}
+
+test('one unsealed refusal identifies inherited blockers, changed paths and separate protected keys',()=>{
+  const {g,s,h,events}=photoCorrection()
+  const pitch=uid(),second=uid(),third=uid(),unrelated=uid()
+  s.record.kind='ROUTE'
+  s.record.route={...emptyRouteStructure(),pitchIds:[pitch]}
+  events.pop()
+  events.push({field:'treeUserDelta',revision:'2',head:2,changed:['locationHint']})
+  g.set(...state(pitch,'PITCH',rock,{climb:{...climb,routeId:route}}))
+  g.get(pitch).confirmations=[{field:'climb',key:'rockId',actorId:'private'}]
+  g.set(...state(second,'PROBLEM',rock,{climb}))
+  g.get(second).corrections.climb=climb
+  g.set(...state(third,'PROBLEM',rock,{climb}))
+  g.get(third).createdByHuman=true
+  g.set(...state(unrelated,'PROBLEM',other,{climb:{...climb,sectorId:other,rockId:null,ownership:'SECTOR'}}))
+  g.get(unrelated).createdByHuman=true
+  assertClimbingGraph([...g.values()].map(s=>s.record))
+  const p=make(split()),report=blocked(g,p,h)
+  assert.equal(report.total,4)
+  assert.deepEqual(report.rows.map(x=>x.id),[route,pitch,second,third].sort())
+  const row=id=>report.rows.find(x=>x.id===id)
+  for(const item of report.rows)assert.deepEqual(item.changed,['climb.areaId'])
+  assert.deepEqual(row(route),{id:route,revision:2,kind:'ROUTE',changed:['climb.areaId'],
+    code:'HUMAN_CORRECTION',field:'climb',eventRevision:2,keys:['locationHint']})
+  assert.equal(row(pitch).code,'CONFIRMED')
+  assert.deepEqual(row(pitch).keys,['rockId'])
+  assert.equal(row(second).code,'HISTORY_UNAVAILABLE')
+  assert.equal(row(third).code,'HUMAN_OWNED')
+  assert(!JSON.stringify(report).includes('private'))
+  const regionMove=blocked(g,make(relocate),h)
+  assert.equal(regionMove.total,5)
+  assert(regionMove.rows.every(x=>x.changed.join()==='climb.regionId'))
+  p.plan.context.seal=sha('untrusted')
+  p.review=digest(p.plan)
+  assert.throws(()=>revise(g,p,core,h),e=>!e.treeConstraints&&/Human/.test(e.message))
+})
+
+test('stale, unmatched and tampered proof cannot become human attribution or a machine exception',()=>{
+  const {g,h,events}=photoCorrection(),p=make(split())
+  events[1].snapshot.record.name='private'
+  events.push({field:'treeUserDelta',head:1,revision:'2',changed:['areaId']})
+  const report=blocked(g,p,h)
+  assert(!JSON.stringify(report).includes('private'))
+  assert.equal(report.rows[0].code,'MACHINE_PROOF_UNAVAILABLE')
+  assert(!('keys' in report.rows[0]))
+  events[0].head=1
+  assert.equal(blocked(g,p,h).rows[0].code,'HISTORY_UNAVAILABLE')
+  g.get(route).pendingCorrections={climb}
+  assert.throws(()=>projectTree(g,p,core,h),/hold/)
+})
+
+test('reports stop at 128 public records and count omitted blockers without leaking identifiers',()=>{
+  const g=structuredClone(graph)
+  for(let i=0;i<130;i++){
+    const id=uid()
+    g.set(...state(id,'PROBLEM',rock,{climb}))
+    g.get(id).corrections.climb=climb
+  }
+  const p=make(relocate),report=blocked(g,p)
+  assert.equal(report.total,130)
+  assert.equal(report.rows.length,128)
+  assert.deepEqual(report,blocked(new Map([...g].reverse()),p))
+  g.get(route).record.visibility='PRIVATE'
+  assert.throws(()=>projectTree(g,p,core),e=>!e.treeConstraints&&!e.message.includes(route))
+})
+
+async function checkTreeAudit(db){
+  const client=await db.connect()
+  try{
+    await client.query('BEGIN')
+    const {g,s}=photoCorrection(),user=uid()
+    const hint={description:'private',evidenceIds:[uid()]}
+    s.record.climb.locationHint=s.corrections.climb.locationHint=hint
+    await client.query('UPDATE climbing.records SET revision=2,state=$2 WHERE id=$1',[route,s])
+    await client.query(`INSERT INTO climbing.changes(record_id,revision,operation,actor,decision_id,mutation_id,state)
+      VALUES($1,1,'CREATE','service:rockingest','fixture',$2,$3),($1,2,'EDIT',$4,'fixture',$5,$6)`,
+      [route,uid(),graph.get(route),user,uid(),s])
+    const audit=[]
+    for(const sql of [treeSQL,treePhotoSQL])audit.push(...(await client.query(sql,[[route]])).rows)
+    const report=blocked(g,make(split()),new Map([[route,audit]]))
+    assert.equal(report.rows[0].code,'HUMAN_CORRECTION')
+    assert.deepEqual(report.rows[0].keys,['locationHint','processing'])
+    assert(!JSON.stringify(report).includes(user)&&!JSON.stringify(report).includes('private'))
+  }finally{
+    await client.query('ROLLBACK')
+    client.release()
+  }
+}
+
 test('verified media corrections allow copied ancestry only and disclose just changed keys',()=>{
-  const {g,s,h}=photoCorrection()
+  const {g,s,h,events}=photoCorrection()
+  s.corrections.stage=s.record.stage
+  s.record.climb.locationHint=s.corrections.climb.locationHint={description:'Preserve',evidenceIds:[uid()]}
+  s.record.media=s.corrections.media=[{id:uid(),kind:'PHOTO',assetId:uid(),revision:1,problemIds:[route],
+    provider:'ROCKINGEST',sha256:sha('original')}]
+  s.suppressedMediaIds=[sha('media')]
+  Object.assign(events[1],{snapshot:structuredClone(s),digest:digest(s)})
   const p=make(relocate),{changes,tree}=projectTree(g,p,core,h)
   assert.deepEqual(tree.effects.find(x=>x.id===route).preservedPhotoCorrections,[{revision:2,fields:['processing']}])
   assert(!JSON.stringify(tree).includes('snapshot'))

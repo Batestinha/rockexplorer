@@ -1,0 +1,46 @@
+--- a/ops/project.mjs
++++ b/ops/project.mjs
+@@ -52,3 +52,4 @@
+ let tree
++let treeConstraints
+ const approved=[]
+ async function project(payload,batch=false){
+@@ -121,6 +122,12 @@
+     for(const [id,state] of changes)graph.set(id,state)
+   approved.push(payload)
+   }catch(e){
++    if(process.argv[2]==='--tree-constraints'&&!isolate&&!batch&&documents.length===1&&!combined?.length&&
++       payload.plan.subject==='placeTree'&&payload.plan.context.seal===null&&
++       Object.hasOwn(e,'treeConstraints')&&e.treeConstraints.review===payload.review){
++      treeConstraints=e.treeConstraints
++      return
++    }
+     if(!isolate)throw e
+     rows.length=start
+     if(batch)return
+@@ -131,4 +138,5 @@
+ const projected=new Set(rows.map(r=>r.id))
+ for(const payload of documents)if(!projected.has(payload.plan.actions[0].recordId))await project(payload)
++if(treeConstraints)console.log(JSON.stringify({treeConstraints}))
+-console.log(JSON.stringify({records:graph.size,rows,tree,...(isolate?{rejected,approved}:{})}))
++else console.log(JSON.stringify({records:graph.size,rows,tree,...(isolate?{rejected,approved}:{})}))
+ }
+--- a/project.py
++++ b/project.py
+@@ -457,3 +457,16 @@
+      Path('proof/owner.image').read_text().strip(),'/proof/project.mjs']
++constraints=(len(packets)==1 and packets[0].get('plan',{}).get('subject')=='placeTree' and
++             packets[0]['plan']['context']['seal'] is None and Path('operation').read_text()=='preview')
++if constraints:run.append('--tree-constraints')
+ result=json.loads(subprocess.check_output(run,input=encode([packets,list(graph.values()),False,[],history,delivery if reviewing else None]),timeout=90))
++if 'treeConstraints' in result:
++    evidence=result['treeConstraints']
++    check(constraints and set(result)=={'treeConstraints'} and evidence['review']==packets[0]['review']
++          and 0<len(evidence['rows'])<=128 and len(encode(evidence))<=65536,'Invalid tree constraint report')
++    with Path('tree-constraints.json').open('xb') as f:
++        f.write(encode(evidence))
++    first=evidence['rows'][0]
++    raise ValueError('Tree protection '+first['code']+' on '+str(first['id'])+' r'+str(first['revision'])+
++                     ' ('+','.join(first['changed'])+'). Blocked dependencies: '+str(evidence['total'])+
++                     '. Inspect treeConstraints with rock receipt.')
+ if topo:

@@ -12,6 +12,19 @@ Use **placeTree** when the guide or the landscape calls for a different climbing
 4. Read **projection.tree.effects**. Check membership, access, physical ownership, all copied ancestry and every retirement. Change decisions and preview again if needed. Set context.seal to **projection.tree.seal**, recompute review and preview the sealed packet. Publish that identical sealed packet with **rock publish**. An unsealed preview cannot publish. If anything changes, refresh the graph and use a new request and scope. On interruption check the delivery receipt and all recorded revisions before retrying.
 5. Check the public tree and map, siblings, emptied parents, source material, notices, parking and actual routes on foot. Use /library/guide-cartography.md to review points and borders of the old and new branches and the walking network. A new container starts with unknown geometry. Never treat a successful hierarchy transaction as completing its location or boundary review. Work across the catalogue and keep progressing on independent places while evidence is unresolved.
 
+## Inspect a blocked move
+
+If an unsealed `rock preview` stops at tree protection, use `rock receipt <delivery>` with that exact delivery digest. The failed receipt keeps `finished:false` and `changes:[]`. It has no seal. Read `treeConstraints.review` for the effective plan digest after any authorized revision refresh. `total` counts blocked records. `rows` lists the first blocker per record in ID order, limited to 128 records. A null ID means the identifier was withheld because it was not a UUID. An earlier failure such as a hold or stale reference may stop before this check. Older receipts stay unchanged.
+
+Compare each public record's `id`, `kind` and `revision` with fresh readback. `changed` lists the proposed paths, for example `climb.areaId`. `field` identifies the protected field when known. A whole climb correction can block a change even when its historical keys differ from the proposed paths.
+
+* `HUMAN_OWNED` identifies a human-created record. `CONFIRMED` protects a confirmation. For climb confirmations, `keys` lists the known confirmed subfields.
+* `HUMAN_CORRECTION` identifies a user transition of the climb correction. `eventRevision` identifies the event. When available, `keys` lists public climb keys that changed across that event, including removals. An empty list means no visible key changed. It gives no permission to overwrite the correction.
+* `HISTORY_UNAVAILABLE` means missing or stale field history. `MACHINE_PROOF_UNAVAILABLE` means an event lacks sufficient machine evidence. Neither establishes human authorship. Missing keys mean the comparison was unavailable.
+* `PHOTO_SCOPE` means the verified photo history cannot support this particular change. Only copied area and region ancestry can follow an unchanged sector through that proof.
+
+Keep protected records intact. Investigate missing evidence using the delivery, record revision and event revision. Never clear a correction or confirmation to obtain a seal.
+
 ## Decision values
 
 A `to` reference is `{id,revision}` using the destination's revision before the packet, including zero for a new identity. Action order is immaterial.
