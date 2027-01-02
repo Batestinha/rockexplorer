@@ -70,6 +70,22 @@ class FormationIndex(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.verify()
 
+    def test_create_diagnostics_identify_only_the_witness(self):
+        other = str(uuid4())
+        cases = [
+            ({}, self.row, 'No signed index registered for CREATE of witness '),
+            (self.pins, dict(self.row, decision=other), 'CREATE grant differs from registered signed index for '),
+            ({other: self.pin}, dict(self.row, mutation=other), 'Retained index mutation differs from witness CREATE for '),
+        ]
+        for pins, row, reason in cases:
+            with self.subTest(reason=reason):
+                with self.assertRaises(ValueError) as inspection:
+                    index.resolve([row], pins, self.digest, self.source)
+                with self.assertRaises(ValueError) as signing:
+                    index.verify(self.packet, lambda _: [row], pins)
+                for error in (inspection, signing):
+                    self.assertEqual(str(error.exception), reason + self.child)
+
     def test_every_witness(self):
         self.packet['edits'].append(copy.deepcopy(self.packet['edits'][0]))
         with self.assertRaisesRegex(ValueError, 'Duplicate'):
@@ -131,19 +147,28 @@ class FormationIndex(unittest.TestCase):
         self.verify()
         proof = index.resolve([self.row], self.pins, self.digest, self.source)[self.child]
         self.assertEqual(proof['page'], self.digest[:16] + '-32')
-        for pages in ({}, {'0'*64: 32}, {self.evidence: True}, {self.evidence: '32'}):
+        for pages in (None, {}, {'0'*64: 32}, {self.evidence: True}, {self.evidence: '32'},
+                      {self.evidence: 0}, {self.evidence: 1000000}):
             self.pin['bookPages'] = pages
-            with self.assertRaises(ValueError):
+            with self.assertRaisesRegex(ValueError, 'book inventory page proof for ' + self.child):
                 self.verify()
         self.pin['bookPages'] = {self.evidence: 32}
+        draft['climbs'].append(dict(draft['climbs'][0], id=str(uuid4()), evidence='0'*64))
+        write()
+        self.verify()
+        draft['climbs'].pop()
         draft['reader'] = 'another'
         write()
-        with self.assertRaises(ValueError):
+        with self.assertRaisesRegex(ValueError, 'Unverified index format'):
             self.verify()
         draft.pop('reader')
         draft['climbs'][0]['page'] = self.digest[:16]+'-32'
         write()
-        with self.assertRaises(ValueError):
+        with self.assertRaisesRegex(ValueError, 'book inventory page proof for ' + self.child):
+            self.verify()
+        draft['climbs'].clear()
+        write()
+        with self.assertRaisesRegex(ValueError, 'Missing signed listing or contribution for ' + self.child):
             self.verify()
 
     def stage_history(self):

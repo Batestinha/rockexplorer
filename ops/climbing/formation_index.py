@@ -76,11 +76,13 @@ def read_packet(pin):
     if pin.get('format') == 'book-inventory-v1':
         # Page attestations are part of the operator-pinned manifest. Never
         # substitute a user-provided page or synthesize one from a listing ID.
-        pages = pin['bookPages']
+        pages = pin.get('bookPages')
         for rid, entry in tuple(listings.items()):
-            page = pages.get(entry['evidence'])
+            page = pages.get(entry['evidence']) if isinstance(pages, dict) else None
             if type(page) is not int or not 1 <= page <= 999999 or 'page' in entry:
-                del listings[rid]
+                # Distinguish an unattested page from an absent listing without
+                # rejecting other, independently attested rows in this packet.
+                listings[rid] = None
                 continue
             listings[rid] = dict(entry, page=entry['sha256'][:16] + '-' + str(page))
     return key, listings, claims
@@ -215,14 +217,19 @@ def resolve(rows, pins, original, source_id):
     for row in rows:
         rid, mutation = row['id'], row['mutation']
         pin = pins.get(mutation)
-        require(pin and sha((row['decision'] + '\n').encode()) == pin['decisionSha256'],
-                'Missing retained signed index or wrong CREATE grant for ' + rid)
+        require(pin, 'No signed index registered for CREATE of witness ' + rid)
+        require(isinstance(pin, dict) and isinstance(row.get('decision'), str) and
+                sha((row['decision'] + '\n').encode()) == pin.get('decisionSha256'),
+                'CREATE grant differs from registered signed index for ' + rid)
         if mutation not in cache:
             require(len(cache) < 8, 'Too many distinct retained indexes in one inspection')
             cache[mutation] = read_packet(pin)
         key, listings, claims = cache[mutation]
-        entry, claim = listings.get(rid), claims.get(rid)
-        require(key == mutation and entry and claim and claim['key'] == 'guide_index:' + rid and
+        require(key == mutation, 'Retained index mutation differs from witness CREATE for ' + rid)
+        require(rid in listings and rid in claims, 'Missing signed listing or contribution for ' + rid)
+        entry, claim = listings[rid], claims[rid]
+        require(entry is not None, 'Missing or conflicting book inventory page proof for ' + rid)
+        require(entry and claim and claim['key'] == 'guide_index:' + rid and
                 row['claim']['key'] == claim['key'] and row['claim']['revision'] == claim['revision'] == 1 and
                 row['claim']['withdrawn'] is False and claim['withdrawn'] is False and
                 not row['claim'].get('markedReview') and not row['claim'].get('unverified') and
