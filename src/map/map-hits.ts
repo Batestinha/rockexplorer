@@ -2,7 +2,9 @@ import {outdoorPoiCategory,outdoorPoiIcon,isViaFerrata} from './vocabulary.js';
 export type MapHitKind='AUTHORED_TRAIL'|'AUTHORITY_ROUTE'|'PLACE'|'CANDIDATE'|'ROAD'|'TRAIL'|'POI'|'APPROACH'|'PARKING'|'SCAN_CELL'|'BUILDING';
 /** marker: the hit came from a tapped symbol (place, candidate or parking marker), not a line, area or basemap feature. */
 export type MapHit={key:string;kind:MapHitKind;id:string;name:string;objectType:string;stage?:string;context?:string;
-  geometry:GeoJSON.Geometry;properties?:Record<string,unknown>;activate?:()=>void;marker?:boolean};
+  geometry:GeoJSON.Geometry;properties?:Record<string,unknown>;activate?:()=>void;marker?:boolean;
+  /** Only this place's name was hit, not its marker: a name reaches well beyond its own marker and may lie over another one. */
+  label?:boolean};
 export type MapHitCollection={hits:MapHit[];truncated:boolean;coordinate?:[number,number];zoom?:number;contextPlaceId?:string};
 export const MAXIMUM_MAP_HITS=1000;
 export function collectMapHits(hits:readonly MapHit[],options:Omit<MapHitCollection,'hits'|'truncated'>&{truncated?:boolean}={}):MapHitCollection {
@@ -11,17 +13,21 @@ export function collectMapHits(hits:readonly MapHit[],options:Omit<MapHitCollect
     const previous=unique.get(hit.key);
     // A footprint may be encountered before its clustered marker. Preserve
     // that marker hit so marker preference does not drop a cluster member.
-    if(previous){if(hit.marker&&!previous.marker)unique.set(hit.key,{...previous,marker:true});continue;}
+    if(previous){if(hit.marker&&!previous.marker){const {label:_name,...found}=previous;unique.set(hit.key,{...found,marker:true});}continue;}
     if(unique.size>=MAXIMUM_MAP_HITS){truncated=true;break;}unique.set(hit.key,hit);
   }
   return {...options,hits:[...unique.values()].sort((a,b)=>a.name.localeCompare(b.name)||a.key.localeCompare(b.key)),truncated};
 }
 export const markerHit=(hit:MapHit):MapHit=>({...hit,marker:true});
 /** Map apps let a tapped marker win over the road, trail or footprint beneath it: when markers were hit,
- * only they are offered (one marker opens directly), otherwise every hit is. */
+ * only they are offered (one marker opens directly), otherwise every hit is. A marker also wins over the name of
+ * another place that happens to lie across it: a click in the middle of a sector's marker opens that sector and does
+ * not ask which of two places was meant (user, 2027-01-02). Where only names were hit, they are offered. */
 export function preferMarkerHits(collection:MapHitCollection):MapHitCollection {
   const markers=collection.hits.filter(hit=>hit.marker);
-  return markers.length?{...collection,hits:markers}:collection;
+  if(markers.length)return {...collection,hits:markers};
+  const names=collection.hits.filter(hit=>hit.label);
+  return names.length?{...collection,hits:names}:collection;
 }
 export function osmMapHit(kind:'ROAD'|'TRAIL'|'POI'|'BUILDING',id:string,geometry:GeoJSON.Geometry,properties:Record<string,unknown>,activate?:()=>void):MapHit {
   const ferrata=(kind==='ROAD'||kind==='TRAIL')&&isViaFerrata(properties);

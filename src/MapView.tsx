@@ -241,7 +241,10 @@ export function MapView(props:MapViewProps){
           const features=instance.queryRenderedFeatures([[event.point.x-6,event.point.y-6],[event.point.x+6,event.point.y+6]]),hits:MapHit[]=[];
           for(const feature of features.slice(0,2000)){
             if(feature.source==='rockdev-places'&&feature.properties?.id){const p=feature.properties,id=String(p.id);
-              hits.push({key:'place:'+id,id,name:String(p.name),kind:p.kind==='PARKING'?'PARKING':p.kind==='APPROACH'?'APPROACH':'PLACE',objectType:String(p.kind),geometry:feature.geometry,marker:feature.geometry.type==='Point',properties:p});
+              // The search square also meets names, which lie under their own marker and often across a neighbour's.
+              // Only a marker the click itself reached counts as one (the square's 6 px and the pin's own 3).
+              const point=feature.geometry.type==='Point',pin=point&&hitsPin(instance,event.point,feature,9);
+              hits.push({key:'place:'+id,id,name:String(p.name),kind:p.kind==='PARKING'?'PARKING':p.kind==='APPROACH'?'APPROACH':'PLACE',objectType:String(p.kind),geometry:feature.geometry,marker:pin,...(point&&!pin?{label:true}:{}),properties:p});
             }else if(feature.source===ACCESS_SOURCE&&feature.layer.id===ACCESS_PATH_LAYER&&feature.properties?.id){
               const p=feature.properties;hits.push({key:'approach:'+p.id,id:String(p.id),name:String(p.name),kind:'APPROACH',objectType:'Approach path',geometry:feature.geometry,properties:p});
             }else if(feature.source===CONTAINER_SOURCE&&feature.properties?.interactive===true&&feature.properties.id){
