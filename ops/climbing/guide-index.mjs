@@ -63,6 +63,7 @@ const variants=new Map()
 const pitchOwners=new Map()
 function checkProjection(record,fields){
   const projected=resolveClimbingGrade(fields)
+  if(fields.information?.gradeApplications?.[0]?.unconditional===null)projected.grade=null
   assert.equal(record.description,fields.description,'Unexpected projection of listing description')
   for(const k of ['grade','gradeConversion','information','roped','route'])
     assert.deepEqual(record[k],projected[k],'Unexpected projection of '+k)
@@ -130,7 +131,7 @@ for (const input of inputs){
     variants.set(id,v)
   }
   if(roped||problem){
-    if(f.description||f.information?.history?.length||f.information?.equipment?.length||
+    if(f.information?.gradeApplications||f.information?.disciplines||f.description||f.information?.history?.length||f.information?.equipment?.length||
       problem&&f.information?.classifications?.length){
       assert(f.sources[0]?.subjectId===id&&ref.evidence!==ref.sha256,
         'Listing account requires the exact source subject and separate listing evidence')
@@ -138,10 +139,12 @@ for (const input of inputs){
     if(problem&&ref.grade===null&&!branch)assert(f.information?.gradeReadings?.length,'An unset problem grade requires source readings')
     if(ref.grade!==null)assert.deepEqual(z.tuple([z.string().trim().min(1),z.string().trim().min(1)]).parse(ref.grade),ref.grade)
     if(f.information){
+      if(f.information.gradeApplications)
+        assert.deepEqual(f.information.gradeApplications[0]?.baseline,f.grade,'Grade application must match the stated grade')
       // Source observations do not determine the discipline or current protection.
       for(const [key,rows] of Object.entries(f.information)){
         if(key==='schemaVersion')continue
-        assert(['gradeReadings','classifications','history','equipment'].includes(key)&&Array.isArray(rows),
+        assert(['gradeReadings','classifications','history','equipment','gradeApplications','disciplines'].includes(key)&&Array.isArray(rows),
           'Unsupported listing observations')
         for(const row of rows){
           assert.equal(row.sourceId,f.sources[0].sourceId,'Wrong '+key+' source')
@@ -557,7 +560,7 @@ try{
        assert.equal(record.printedLabel,x.label)
        assert.equal(record.climb.rockId,x.rock)
        assert.equal(record.climb.sectorId,x.sector)
-       assert.deepEqual(record.grade,resolveClimbingGrade({kind:x.kind,grade:sourceGrade(x)}).grade)
+       assert.deepEqual(record.grade,fieldsById.get(id)?.information?.gradeApplications?.[0]?.unconditional===null?null:resolveClimbingGrade({kind:x.kind,grade:sourceGrade(x)}).grade)
      }
    }
    assert.deepEqual(await verify(),actor)

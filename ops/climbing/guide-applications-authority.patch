@@ -1,0 +1,30 @@
+--- a/ops/project.mjs
++++ b/ops/project.mjs
+@@ -102,3 +102,10 @@
+       ...(p.edits[i].field==='boulderGrades'||(p.edits[i].field==='ropedFacts'&&
+-          ['grade','gradeReadings','printedLabel','variant'].some(k=>Object.hasOwn(p.edits[i].value,k)))?{[p.edits[i].field]:{
++          ['grade','gradeReadings','printedLabel','variant','gradeApplications','disciplines'].some(k=>Object.hasOwn(p.edits[i].value,k)))?{[p.edits[i].field]:{
++        ...(p.edits[i].value.gradeApplications||p.edits[i].value.disciplines?{
++          previousApplications:graph.get(a.recordId).record.information?.gradeApplications??null,
++          gradeApplications:next.record.information.gradeApplications??null,
++          previousDisciplines:graph.get(a.recordId).record.information?.disciplines??null,
++          disciplines:next.record.information.disciplines??null,
++          originalGrade:next.record.gradeConversion?.source??null,
++          rating:next.record.ratings.grade.value}:{}),
+         ...(p.edits[i].value.variant?{variant:p.edits[i].value.variant,previousBase:p.edits[i].value.previousBase,
+--- a/authorize.py
++++ b/authorize.py
+@@ -47,3 +47,3 @@
+         witnesses = value.get('witnesses')
+-        limit = 66 if 'variant' in value else 65
++        limit = 65 + sum(k in value for k in ('variant', 'gradeApplications', 'disciplines'))
+         require(isinstance(witnesses, list) and 1 <= len(witnesses) <= limit, 'Missing archive evidence')
+@@ -1157,4 +1157,6 @@
+-        if e.get('field')=='ropedFacts' and ('legacy' in e['value'] or 'variant' in e['value']):
++        if e.get('field')=='ropedFacts' and any(
++                k in e['value'] for k in ('legacy', 'variant', 'gradeApplications', 'disciplines')):
+             snapshot,=[x['state'] for x in read(folder/'after.json') if x['state']['record']['id']==rid]
+-            check(digest(snapshot)==projected[rid]['after'],'Route readback changed')
++            check(digest(snapshot)==projected[rid]['after'] and 'ropedFacts' in projected[rid],
++                  'Route facts readback changed')
+             done[-1]['ropedFacts']=projected[rid]['ropedFacts']

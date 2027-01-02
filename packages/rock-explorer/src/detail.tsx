@@ -17,7 +17,7 @@ import { Gallery, PlaceMaps } from './gallery'
 import { accessText } from '@topomare/rockexplorer/climbing/access-text'
 import { FacilityReferences } from './getting-there'
 import { GuideDescription, ApproachFacts, approachKeys, FromParking, GettingThere, SourceLocation, Restrictions, useAccessScope } from './getting-there'
-import { Crumbs, GuideName, Mark } from './entries'
+import { Crumbs, GuideName, Mark, RouteFacts } from './entries'
 import { orderedPitches, pitchCount, pitchTitle, styleChoices } from './pitches'
 import { usePitchDirectory, matchingPitch } from './use-pitch-directory'
 import { Here } from './here'
@@ -40,15 +40,15 @@ function Facts({ ctx, item }: { ctx: Context; item: Item }) {
   const d = item.details, r = d.roped, gym = d.facility
   const isRoped = item.kind === 'ROUTE' || item.kind === 'PITCH'
   const problemReadings = item.kind === 'PROBLEM' && !!d.information?.gradeReadings?.length
-  const unknownGrade = (isRoped || problemReadings) && (!grade(item) || d.gradeDerived)
-  const choices=styleChoices(item)
+  const unknownGrade = !d.routeContext?.noUnconditionalGrade && (isRoped || problemReadings) && (!grade(item) || d.gradeDerived)
+  const choices=d.routeContext?.discipline==='DWS'?[]:styleChoices(item)
   const source = d.gradeConversion?.source
   const activities = gym && [gym.bouldering && label(t,'BOULDERING'), gym.lead && t('Lead','À frente'),
     gym.topRope && 'Top rope', gym.autoBelay && t('Auto belay','Autoassegurador')].filter(Boolean).join(', ')
   const facts: [string, React.ReactNode, string?, string?][] = [
     [t('Canonical grade','Grau confirmado'), unknownGrade ? t('Unknown','Desconhecido') : undefined],
     [t('Derived from pitches','Calculado a partir dos largos'), d.gradeDerived ? grade(item) : undefined],
-    [t('Source grade','Grau na fonte'), source && <>{source.system !== 'UNSPECIFIED' ? source.system + ' ' : ''}{source.value}
+    [d.routeContext?.noUnconditionalGrade?t('Original grade · conditions apply','Grau original · sujeito a condições'):t('Source grade','Grau na fonte'), source && <>{source.system !== 'UNSPECIFIED' ? source.system + ' ' : ''}{source.value}
       {d.gradeConversion?.status === 'UNRESOLVED' && <> · {t('Unconfirmed equivalent','Equivalência por confirmar')}</>}
       {d.gradeConversion?.status === 'CONVERTED' && <> · {t('Approximate conversion','Conversão aproximada')}</>}</>, 'grade'],
     [choices.length?t('Source alternatives','Alternativas da fonte'):t('Protection','Proteção'),
@@ -84,6 +84,7 @@ function Facts({ ctx, item }: { ctx: Context; item: Item }) {
   }
   const visible = facts.filter(([,value]) => value != null && value !== '')
   const info = {
+    disciplines:t('Discipline source','Fonte da modalidade'),gradeApplications:t('Grade applicability','Aplicabilidade do grau'),
     equipment: t('Equipment','Equipamento'),
     descents: t('Descent','Descida'), history: t('History','História'), classifications: t('Style','Estilo'),
     gradeReadings: unknownGrade
@@ -161,18 +162,20 @@ function PitchSummary({pitch,ctx,own,loading}:{pitch:Entry;ctx:Context;own:Item|
   const {t,navigate}=ctx
   const r=pitch.roped
   const readings=own?.details.information?.gradeReadings
-  const difficulty=pitch.grade || (own && !own.details.gradeDerived ? grade(own) : undefined)
+  const context=own?.details.routeContext??pitch.routeContext
+  const difficulty=context?.noUnconditionalGrade?undefined:pitch.grade || (own && !own.details.gradeDerived ? grade(own) : undefined)
   const sources=own?.view?.record?.sources??own?.provenance?.sources
-  const choices=styleChoices(own)
+  const choices=context?.discipline==='DWS'?[]:styleChoices(own)
   return <li>
     <Button flat onClick={()=>navigate('explore',{selected:pitch.id})}>{pitchTitle(own?.name===pitch.name ? own : pitch,own?.view?.record?.printedLabel??pitch.printedLabel) || label(t,'PITCH')}</Button>
     {marked(pitch,'name') && <Mark t={t}/>}
-    {difficulty ? <> · {difficulty}</> : !readings?.length && !loading &&
+    {difficulty ? <> · {difficulty}</> : !context?.noUnconditionalGrade && !readings?.length && !loading &&
       <> · {own ? t('Grade unknown','Grau desconhecido') : t('Grade unavailable','Grau indisponível')}</>}
+    <RouteFacts context={context} entry={own??pitch} t={t}/>
     {marked(pitch,'grade') && <Mark t={t}/>}
     {r?.lengthMetres != null && <> · {metres(r.lengthMetres)}{marked(pitch,'roped','lengthMetres') && <Mark t={t}/>}</>}
     {choices.length>0 ? <> · {choices.map(row=>row.text).join(t(' or ',' ou '))}{own && marked(own,'information','classifications') && <Mark t={t}/>}</>
-      : r?.protectionStyle && <> · {label(t,r.protectionStyle)}{marked(pitch,'roped','protectionStyle') && <Mark t={t}/>}</>}
+      : context?.discipline!=='DWS' && r?.protectionStyle && <> · {label(t,r.protectionStyle)}{marked(pitch,'roped','protectionStyle') && <Mark t={t}/>}</>}
     {r?.boltCount != null && <> · {t('Bolts','Plaquetes')} {r.boltCount}{marked(pitch,'roped','boltCount') && <Mark t={t}/>}</>}
     {r?.aidGrade && <> · {t('Aid','Artificial')} {r.aidGrade}{marked(pitch,'roped','aidGrade') && <Mark t={t}/>}</>}
     {!!readings?.length && <div className="rx-pitch-readings">
@@ -212,7 +215,10 @@ export function Detail({ ctx, item, showMap, guide, restoreScroll }: {
   const related = useRead<PageData>(ctx, checkChildren || (!sector && !view && item.hasChildren)
     ? browsePath('items', new URLSearchParams({related:id, limit:checkChildren ? '5000' : '100'}), access) : null)
   const visible = new Set(related.data?.items.map(c => c.id))
-  const children = view?.children.filter(c => !checkChildren || c.kind !== 'BOULDER' || visible.has(c.id))
+  const children = view?.children.filter(c => !checkChildren || c.kind !== 'BOULDER' || visible.has(c.id)).map(c=>{
+    const routeContext=details.childFacts?.[c.id]?.routeContext
+    return routeContext?{...c,routeContext}:c
+  })
     ?? inventory.data?.items.filter(child=>child.parentId===id) ?? related.data?.items ?? []
   const ids = kind === 'ROUTE' ? details.route?.pitchIds ?? [] : []
   const pitches = orderedPitches(ids,children)
@@ -238,6 +244,7 @@ export function Detail({ ctx, item, showMap, guide, restoreScroll }: {
       {t('Back to guide map','Voltar ao mapa do guia')}</Button>}
     <div><small>{label(t,kind)}{unlocated(item) && <> · {t('Unlocated','Por localizar')}</>}</small>
       <h2><ObjectIcon kind={item.kind} context="heading" mix={item.details.disciplineMix} lang={ctx.lang}/><GuideName item={item} t={t} /> {difficulty && !details.gradeDerived && <span className="rx-grade">{difficulty}{marked(item,'grade') && <Mark t={t} />}</span>}</h2>
+      <RouteFacts context={details.routeContext} entry={item} t={t}/>
       {kind==='ROUTE' && details.route?.variantStatus && <p>{details.route.variantStatus==='PROJECT'
         ? t('Project','Projeto') : details.route.variantStatus==='ESTABLISHED'
           ? t('Established route','Via estabelecida') : t('Status unknown','Estado desconhecido')}</p>}

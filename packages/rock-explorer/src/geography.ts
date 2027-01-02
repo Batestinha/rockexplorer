@@ -43,7 +43,7 @@ export interface AreaBranch {
   areas:SearchArea[]
   id:string
   name:string | null
-  outdoor:Record<Discipline,number>
+  outdoor:Record<Exclude<Discipline,'DWS'>,number>&{DWS?:number}
   matches:number
   scopes?:Map<string,NonNullable<Item['details']['administrativeScopes']>>
   items:Item[]
@@ -137,7 +137,7 @@ export function groupPlaces(items:Item[], locations:ReadonlyMap<string,Administr
     for (const row of leaf===country?[country]:[country,leaf]) {
       if(visited.has(row.id))continue
       visited.add(row.id)
-      if(kind==='places'&&mix)for(const d of Object.keys(row.outdoor) as Discipline[])row.outdoor[d]+=mix[d]
+      if(kind==='places'&&mix)for(const d of Object.keys(mix) as Discipline[])row.outdoor[d]=(row.outdoor[d]??0)+(mix[d]??0)
       row.matches+=matches
       if(counted.has(row.id))continue
       counted.add(row.id)

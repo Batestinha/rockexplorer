@@ -9,7 +9,7 @@ import {isGymGroup} from './hierarchy.js';
 import {drawLead,MARKER_IMAGE_PIXELS,SEARCH_LENS_COLOR,markerGeometry} from './place-artwork.js';
 import {MARKER_FAMILIES,groupComposition,type MarkerFamily} from './marker-collapse.js';
 import type {MapNodeV1} from './hierarchy.js';
-import {type DisciplineMix,mixTotal,mixKey,parseMixKey,sumMixes,type Discipline} from './discipline-mix.js';
+import {type DisciplineMix,mixTotal,mixKey,parseMixKey,sumMixes} from './discipline-mix.js';
 import {containerMarkerImage,type ContainerKind} from './presentation-registry.js';
 
 // Normalize legacy keys before caching a physical place sprite.
@@ -107,7 +107,7 @@ function groupBase(face:GroupFace,steps:DisciplineMix){
   for(const [fill,path] of mixedBoulder){c.fillStyle=fill;c.fill(new Path2D(path));}
   return withMix(c.getImageData(0,0,canvas.width,canvas.height),steps,true);
 }
-export function groupMarkerImage(places:number,opportunities:number,steps:Readonly<Record<Discipline,number>>,face:GroupFace|boolean='PLACE'):ImageData{
+export function groupMarkerImage(places:number,opportunities:number,steps:DisciplineMix,face:GroupFace|boolean='PLACE'):ImageData{
   if(!places)return discoveryGroupImage('OPPORTUNITY',compactCount(opportunities),false);
   const kind=typeof face==='boolean'?(face?'CLIMBING_FACILITY':'PLACE'):face;
   return withCount(groupBase(kind,steps),compactCount(places));

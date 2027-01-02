@@ -41,7 +41,7 @@ export function Filters({ ctx, close }: { ctx: Context; close: () => void }) {
   const gym = get('kind') === 'CLIMBING_FACILITY'
   const discipline = get('discipline')
   const roped = discipline === 'ROPED'
-  const grades = scale(roped)
+  const grades = scale(roped || discipline==='DWS')
   const invalidGrade = get('minimumGrade') && get('maximumGrade') &&
     grades.indexOf(get('minimumGrade')) > grades.indexOf(get('maximumGrade'))
   const invalidPitch = get('minimumPitches') && get('maximumPitches') &&
@@ -52,15 +52,15 @@ export function Filters({ ctx, close }: { ctx: Context; close: () => void }) {
       next.delete('facilityClimbing')
       next.delete('facilityBoard')
       if (value === 'PROBLEM') next.set('discipline','BOULDERING')
-      else if (value === 'ROUTE' || value === 'PITCH') next.set('discipline','ROPED')
+      else if (value === 'ROUTE' || value === 'PITCH') { if(discipline==='BOULDERING')next.delete('discipline') }
       else if (value) next.delete('discipline')
     }
-    if (key === 'discipline') next.delete('kind')
+    if (key === 'discipline' && !(['ROUTE','PITCH'].includes(get('kind')) && value!=='BOULDERING')) next.delete('kind')
     if (key === 'discipline' || (key === 'kind' && value)) {
       for (const k of ['protectionStyle','minimumGrade','maximumGrade','minimumPitches','maximumPitches']) next.delete(k)
     }
     if (key === 'kind' && value && !isClimb(value)) for (const facet of facets) next.delete(facet)
-    if (next.get('discipline') === 'ROPED' || key === 'discipline' && value === 'ROPED') {
+    if (['ROPED','DWS'].includes(key==='discipline'?value:next.get('discipline')??'')) {
       next.delete('landing')
       const traits = next.get('traits')?.split(',').filter(v => !['HIGHBALL','SIT_START','TRAVERSE'].includes(v))
       if (traits?.length) next.set('traits',traits.join(','))
@@ -101,8 +101,9 @@ export function Filters({ ctx, close }: { ctx: Context; close: () => void }) {
         {select('facilityClimbing', t('Climbing','Escalada'), ['BOULDERING','ROPED','BOTH','BOARDS'])}
         {select('facilityBoard', t('Training board','Painel de treino'), ['KILTER','TENSION','TENSION_2','MOON','QUANTUM','SPRAY','OTHER'])}
       </> : <>
-        {select('discipline', t('Discipline','Modalidade'), ['BOULDERING','ROPED'])}
+        {select('discipline', t('Discipline','Modalidade'), ['BOULDERING','ROPED','DWS'])}
         {!discipline && !get('kind') && <small>{t('Choose a discipline to filter by grade.','Escolha uma modalidade para filtrar por grau.')}</small>}
+        {(roped||discipline==='DWS') && <small>{t('A matching grade may apply only under the conditions shown.','Um grau pode aplicar-se apenas nas condições indicadas.')}</small>}
         {discipline && <div>
           {select('minimumGrade', t('Min grade','Grau mínimo'), grades)}
           {select('maximumGrade', t('Max grade','Grau máximo'), grades)}

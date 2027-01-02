@@ -9,7 +9,7 @@ import { Button, DialogPanel, Segmented } from '@topomare/ui'
 import { ChevronLeft, ChevronRight, Expand, ImageOff, Pencil, ZoomIn, ZoomOut } from 'lucide-react'
 import type { Context } from '@rock/contract'
 import { depicted, groupOriginal, type GuideActions } from './guide'
-import { Mark } from './entries'
+import { Mark, RouteFacts } from './entries'
 import { grade, isClimb, label, marked, useRead, type Entry, type Item, type PageData } from './records'
 
 import { climbNotes, legendPath, type Note } from './legend'
@@ -307,7 +307,8 @@ function LegendRow({ctx, image, item, route, note, lookup,highlighted}: {
   const number = image?.layer?.find(l=>l.climbId===id)?.label ?? (image?.rock !== undefined ? route.number : part?.label || route.number)
   const unnamed=record?.kind==='ROUTE' && number && record.name==='Unnamed climb · '+number
   const name=unnamed ? t('Unnamed route','Via sem nome') : record?.name || part?.name || t('Climb','Escalada')
-  const difficulty = part?.grade ?? (record && 'details' in record ? grade(record as Item) : (record as Entry|undefined)?.grade)
+  const context=(record && 'details' in record ? (record as Item).details.routeContext : undefined)??item.details.childFacts?.[id]?.routeContext
+  const difficulty = context?.noUnconditionalGrade?null:part?.grade ?? (record && 'details' in record ? grade(record as Item) : (record as Entry|undefined)?.grade)
   const edit = ctx.development && ctx.access.development && ctx.access.actions.includes('rockdev.curate')
   const editLabel = t('Edit description','Editar descrição') + ' · ' + (number ? number+' · ' : '') + name
   const [expanded,expand]=useState(false)
@@ -317,6 +318,7 @@ function LegendRow({ctx, image, item, route, note, lookup,highlighted}: {
     {selection?.title && selection.active===id && createPortal(<>
       <strong>{number!=null && number+' · '}{name}{entry&&marked(entry,'name')&&<Mark t={t}/>}</strong>
       {difficulty && <strong className="rx-grade">{difficulty}{entry&&marked(entry,'grade')&&<Mark t={t}/>}</strong>}
+      <RouteFacts context={context} entry={entry} t={t}/>
     </>,selection.title)}
     <button className="rx-row" type="button" aria-current={id === item.id || undefined}
       aria-expanded={inline?expanded:undefined}
@@ -336,6 +338,7 @@ function LegendRow({ctx, image, item, route, note, lookup,highlighted}: {
       {number!=null && <strong className="rx-num" style={image?.layer && (highlighted||id===item.id) ? {background:'#fff46b',borderColor:'#161819',color:'#141414'} : {borderColor:route.color}}>{number}</strong>}
       <span className="rx-entry">
         <span className="rx-legend-title"><ObjectIcon context="type" kind={record?.kind ?? 'CLIMB'}/><strong>{name}{entry&&marked(entry,'name')&&<Mark t={t}/>}</strong>{difficulty && <strong className="rx-grade">{difficulty}{entry&&marked(entry,'grade')&&<Mark t={t}/>}</strong>}</span>
+        <RouteFacts context={context} entry={entry} t={t}/>
         {/* A climb's description always reads in its row, also on a record whose directions are withheld: it says how
             the climb goes, not how to get there (user, 2027-01-01). No fold and no second column beside the name. */}
         {record?.description && <span className="rx-description">{record.description}</span>}

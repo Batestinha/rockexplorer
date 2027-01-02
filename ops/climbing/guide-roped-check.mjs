@@ -73,12 +73,68 @@ assert.equal(pitch.record.grade,null)
 assert.equal(pitch.record.gradeConversion.source.value,'6a?')
 assert.equal(confirmed.record.grade.value,'6b')
 const sequence={pitches:[first,last].map(id=>({id,revision:1})),pitchSequenceComplete:true,statedPitchCount:2}
-function amend(value,recordId=id,rev=1,field='ropedFacts'){
+function amend(value,recordId=id,rev=1,field='ropedFacts',assessment=hash('test')){
   const finding=hash(encode([assessment,value]))
   const plan={subject:'climbing',sectorId,comparison:assessment,job:assessment,actions:[{recordId,revision:rev,decision:'correct',finding}]}
   const p={contract:'rockingest.guide-revision.v1',importer,original,plan,review:hash(encode(plan)),request:randomUUID(),scope:randomUUID(),
     operation:'AMEND',guide:book,sourceId,edits:[{field,value,assessment,finding}]}
   return revise(graph,packet(Buffer.from(encode(p))),core).get(recordId)
+}
+{
+  const fresh=hash('assessment with conditions')
+  const decision={id:'difficulty',text:'conditions',sourceId,evidenceIds:[fresh]}
+  const baseline={system:'French',value:'6b'}
+  const options=[{condition:'Variant A',grade:'BASELINE'},{condition:'Variant B',grade:{system:'French',value:'7a'}}]
+  const application={...decision,baseline,unconditional:null,options}
+  const gradeApplications=[application],disciplines=[{...decision,id:'method',kind:'DWS'}]
+  const apply=(value={},rev=1)=>amend({gradeApplications,disciplines,...value},last,rev,'ropedFacts',fresh)
+  const create=(mutate,ok)=>validate(d=>{
+    const f=d.records[2].contribution.fields
+    f.information={schemaVersion:1,gradeApplications:[{...application,evidenceIds:[assessment]}],
+      disciplines:[{...disciplines[0],evidenceIds:[assessment]}]}
+    f.information=structuredClone(f.information)
+    mutate(f.information)
+  },ok)
+  create(()=>{},true)
+  create(i=>i.gradeApplications[0].baseline=null,false)
+  create(i=>i.disciplines[0].sourceId=id,false)
+  create(i=>i.gradeApplications[0].options[1].grade.value='6c?',false)
+  const conditional=apply()
+  assert.equal(conditional.record.grade,null)
+  assert.equal(conditional.record.ratings.grade.baseline,null)
+  assert.deepEqual(conditional.record.gradeConversion.source,baseline)
+  assert.deepEqual(conditional.contributions[0].fields.grade,baseline)
+  assert.deepEqual(conditional.record.information.gradeApplications,gradeApplications)
+  assert.deepEqual(conditional.record.information.disciplines,disciplines)
+  assert.equal(confirmed.record.grade.value,'6b')
+  const rated={...confirmed,ratingAuthority:{gradeEverEstablished:true,qualityEverEstablished:false,
+    grade:{lower:'6c',upper:'6c',voters:8},quality:null}}
+  rated.record={...core.resolveRecordState(rated),revision:1}
+  graph.set(last,rated)
+  const next=apply()
+  assert.equal(next.record.grade,null)
+  assert.deepEqual(next.ratingAuthority,rated.ratingAuthority)
+  assert.equal(next.record.ratings.grade.value.value,'6c')
+  graph.set(last,confirmed)
+  assert.equal(apply({gradeApplications:[{...application,unconditional:'BASELINE',options:options.slice(1)}]}).record.grade.value,'6b')
+  for(const delta of [{sourceId:id},{evidenceIds:[assessment]},{baseline:{...baseline,value:'7a'}},
+    {options:[{condition:' ',grade:'BASELINE'}]},{unconditional:'BASELINE'},{options:[{condition:'A',grade:{...baseline,value:'6a/6c'}}]}])
+    assert.throws(()=>apply({gradeApplications:[{...application,...delta}]}))
+  assert.throws(()=>apply({disciplines:[]}))
+  assert.throws(()=>apply({},5))
+  for(const state of [{reviewHold:{}},{pendingUpdate:{}},{pendingCorrections:{}},{createdByHuman:true},
+    {confirmations:[{}]},{corrections:{grade:null}},{corrections:{information:{}}},{corrections:{sources:[]}},
+    {corrections:{roped:{}}},{record:{...confirmed.record,sourceResolution:{unresolved:['information']}}}]){
+    graph.set(last,{...confirmed,...state})
+    assert.throws(()=>apply())
+  }
+  graph.set(last,conditional)
+  assert.throws(()=>amend({grade:null},last,2),/Reassess/)
+  graph.set(last,confirmed)
+  const raw=amend({gradeApplications:[{...application,baseline:null,options:options.slice(1)}]},id,1,'ropedFacts',fresh)
+  assert.deepEqual(raw.record.information.gradeReadings,information.gradeReadings)
+  assert.deepEqual(raw.record.information.classifications,information.classifications)
+  console.log('PASS explicit route conditions, DWS, baseline snapshots, evidence, holds and independent consensus')
 }
 // A raw source expression is never handed to the boulder grade converter.
 {

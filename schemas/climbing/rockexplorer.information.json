@@ -33,6 +33,14 @@
       "ROUTE",
       "PITCH"
     ],
+    "disciplines": [
+      "ROUTE",
+      "PITCH"
+    ],
+    "gradeApplications": [
+      "ROUTE",
+      "PITCH"
+    ],
     "classifications": [
       "PROBLEM",
       "ROUTE",
@@ -88,6 +96,18 @@
     {
       "schema": "record_information",
       "path": "gradeReadings",
+      "operation": "uniqueBy",
+      "field": "id"
+    },
+    {
+      "schema": "record_information",
+      "path": "disciplines",
+      "operation": "uniqueBy",
+      "field": "id"
+    },
+    {
+      "schema": "record_information",
+      "path": "gradeApplications",
       "operation": "uniqueBy",
       "field": "id"
     },

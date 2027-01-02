@@ -3195,6 +3195,240 @@
                             },
                             "maxItems": 64
                           },
+                          "disciplines": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "text": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 4000
+                                },
+                                "sourceId": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 512
+                                },
+                                "evidenceIds": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 512
+                                  },
+                                  "minItems": 1,
+                                  "maxItems": 64
+                                },
+                                "observedAt": {
+                                  "type": "string",
+                                  "format": "date-time"
+                                },
+                                "sourceDate": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 240
+                                },
+                                "id": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 512
+                                },
+                                "kind": {
+                                  "type": "string",
+                                  "enum": [
+                                    "DWS",
+                                    "ROPED"
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "text",
+                                "sourceId",
+                                "evidenceIds",
+                                "id",
+                                "kind"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "minItems": 1,
+                            "maxItems": 1
+                          },
+                          "gradeApplications": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "text": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 4000
+                                },
+                                "sourceId": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 512
+                                },
+                                "evidenceIds": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 512
+                                  },
+                                  "minItems": 1,
+                                  "maxItems": 64
+                                },
+                                "observedAt": {
+                                  "type": "string",
+                                  "format": "date-time"
+                                },
+                                "sourceDate": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 240
+                                },
+                                "id": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 512
+                                },
+                                "baseline": {
+                                  "anyOf": [
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "system": {
+                                          "type": "string",
+                                          "minLength": 1,
+                                          "maxLength": 100
+                                        },
+                                        "value": {
+                                          "type": "string",
+                                          "minLength": 1,
+                                          "maxLength": 100
+                                        }
+                                      },
+                                      "required": [
+                                        "system",
+                                        "value"
+                                      ],
+                                      "additionalProperties": false
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "unconditional": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string",
+                                      "const": "BASELINE"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "options": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "object",
+                                    "properties": {
+                                      "condition": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 240
+                                      },
+                                      "grade": {
+                                        "anyOf": [
+                                          {
+                                            "type": "string",
+                                            "const": "BASELINE"
+                                          },
+                                          {
+                                            "type": "object",
+                                            "properties": {
+                                              "system": {
+                                                "type": "string",
+                                                "const": "French"
+                                              },
+                                              "value": {
+                                                "type": "string",
+                                                "enum": [
+                                                  "1",
+                                                  "2",
+                                                  "3",
+                                                  "3+",
+                                                  "4a",
+                                                  "4b",
+                                                  "4c",
+                                                  "5a",
+                                                  "5a+",
+                                                  "5b",
+                                                  "5b+",
+                                                  "5c",
+                                                  "5c+",
+                                                  "6a",
+                                                  "6a+",
+                                                  "6b",
+                                                  "6b+",
+                                                  "6c",
+                                                  "6c+",
+                                                  "7a",
+                                                  "7a+",
+                                                  "7b",
+                                                  "7b+",
+                                                  "7c",
+                                                  "7c+",
+                                                  "8a",
+                                                  "8a+",
+                                                  "8b",
+                                                  "8b+",
+                                                  "8c",
+                                                  "8c+",
+                                                  "9a",
+                                                  "9a+",
+                                                  "9b",
+                                                  "9b+",
+                                                  "9c",
+                                                  "9c+"
+                                                ]
+                                              }
+                                            },
+                                            "required": [
+                                              "system",
+                                              "value"
+                                            ],
+                                            "additionalProperties": false
+                                          }
+                                        ]
+                                      }
+                                    },
+                                    "required": [
+                                      "condition",
+                                      "grade"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "maxItems": 64
+                                }
+                              },
+                              "required": [
+                                "text",
+                                "sourceId",
+                                "evidenceIds",
+                                "id",
+                                "baseline",
+                                "unconditional",
+                                "options"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "minItems": 1,
+                            "maxItems": 1
+                          },
                           "classifications": {
                             "type": "array",
                             "items": {
@@ -12479,6 +12713,240 @@
                                   "additionalProperties": false
                                 },
                                 "maxItems": 64
+                              },
+                              "disciplines": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "text": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 4000
+                                    },
+                                    "sourceId": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 512
+                                    },
+                                    "evidenceIds": {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 512
+                                      },
+                                      "minItems": 1,
+                                      "maxItems": 64
+                                    },
+                                    "observedAt": {
+                                      "type": "string",
+                                      "format": "date-time"
+                                    },
+                                    "sourceDate": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 240
+                                    },
+                                    "id": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 512
+                                    },
+                                    "kind": {
+                                      "type": "string",
+                                      "enum": [
+                                        "DWS",
+                                        "ROPED"
+                                      ]
+                                    }
+                                  },
+                                  "required": [
+                                    "text",
+                                    "sourceId",
+                                    "evidenceIds",
+                                    "id",
+                                    "kind"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                "minItems": 1,
+                                "maxItems": 1
+                              },
+                              "gradeApplications": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "text": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 4000
+                                    },
+                                    "sourceId": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 512
+                                    },
+                                    "evidenceIds": {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 512
+                                      },
+                                      "minItems": 1,
+                                      "maxItems": 64
+                                    },
+                                    "observedAt": {
+                                      "type": "string",
+                                      "format": "date-time"
+                                    },
+                                    "sourceDate": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 240
+                                    },
+                                    "id": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 512
+                                    },
+                                    "baseline": {
+                                      "anyOf": [
+                                        {
+                                          "type": "object",
+                                          "properties": {
+                                            "system": {
+                                              "type": "string",
+                                              "minLength": 1,
+                                              "maxLength": 100
+                                            },
+                                            "value": {
+                                              "type": "string",
+                                              "minLength": 1,
+                                              "maxLength": 100
+                                            }
+                                          },
+                                          "required": [
+                                            "system",
+                                            "value"
+                                          ],
+                                          "additionalProperties": false
+                                        },
+                                        {
+                                          "type": "null"
+                                        }
+                                      ]
+                                    },
+                                    "unconditional": {
+                                      "anyOf": [
+                                        {
+                                          "type": "string",
+                                          "const": "BASELINE"
+                                        },
+                                        {
+                                          "type": "null"
+                                        }
+                                      ]
+                                    },
+                                    "options": {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "object",
+                                        "properties": {
+                                          "condition": {
+                                            "type": "string",
+                                            "minLength": 1,
+                                            "maxLength": 240
+                                          },
+                                          "grade": {
+                                            "anyOf": [
+                                              {
+                                                "type": "string",
+                                                "const": "BASELINE"
+                                              },
+                                              {
+                                                "type": "object",
+                                                "properties": {
+                                                  "system": {
+                                                    "type": "string",
+                                                    "const": "French"
+                                                  },
+                                                  "value": {
+                                                    "type": "string",
+                                                    "enum": [
+                                                      "1",
+                                                      "2",
+                                                      "3",
+                                                      "3+",
+                                                      "4a",
+                                                      "4b",
+                                                      "4c",
+                                                      "5a",
+                                                      "5a+",
+                                                      "5b",
+                                                      "5b+",
+                                                      "5c",
+                                                      "5c+",
+                                                      "6a",
+                                                      "6a+",
+                                                      "6b",
+                                                      "6b+",
+                                                      "6c",
+                                                      "6c+",
+                                                      "7a",
+                                                      "7a+",
+                                                      "7b",
+                                                      "7b+",
+                                                      "7c",
+                                                      "7c+",
+                                                      "8a",
+                                                      "8a+",
+                                                      "8b",
+                                                      "8b+",
+                                                      "8c",
+                                                      "8c+",
+                                                      "9a",
+                                                      "9a+",
+                                                      "9b",
+                                                      "9b+",
+                                                      "9c",
+                                                      "9c+"
+                                                    ]
+                                                  }
+                                                },
+                                                "required": [
+                                                  "system",
+                                                  "value"
+                                                ],
+                                                "additionalProperties": false
+                                              }
+                                            ]
+                                          }
+                                        },
+                                        "required": [
+                                          "condition",
+                                          "grade"
+                                        ],
+                                        "additionalProperties": false
+                                      },
+                                      "maxItems": 64
+                                    }
+                                  },
+                                  "required": [
+                                    "text",
+                                    "sourceId",
+                                    "evidenceIds",
+                                    "id",
+                                    "baseline",
+                                    "unconditional",
+                                    "options"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                "minItems": 1,
+                                "maxItems": 1
                               },
                               "classifications": {
                                 "type": "array",

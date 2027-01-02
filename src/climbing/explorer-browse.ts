@@ -79,7 +79,37 @@ export const byMatches=(a:{name:string;id:string;matches:number},b:{name:string;
   b.matches-a.matches||compareNames(a.name,b.name)||(a.id<b.id?-1:a.id>b.id?1:0);
 
 /** What a place's own page needs to order the climbs on it. */
-export type ChildFacts={order?:number;quality?:number;grade?:number};
+export type RouteContext={
+  discipline?:'DWS'|'ROPED';
+  classifications:string[];
+  noUnconditionalGrade:boolean;
+  options:{condition:string;system:string;value:string;basis:'BASELINE'|'EXACT'}[];
+};
+export type ChildFacts={order?:number;quality?:number;grade?:number;routeContext?:RouteContext};
+
+export function routeSearchText(context:RouteContext|undefined){
+  if(!context)return '';
+  return [context.discipline==='DWS'?'DWS deep-water solo deep water solo psicobloc':context.discipline??'',
+    ...context.classifications,...context.options.map(o=>[o.condition,o.system,o.value].join(' '))].join(' ');
+}
+
+/** One and the same published option must satisfy both bounds. Sorting still
+ * uses only an unconditional grade, independent of the current search. */
+export function matchesDifficulty(kind:string,details:Record<string,unknown>,q:{
+  discipline?:string|null|undefined;protectionStyle?:string|null|undefined;
+  minimumGrade?:string|null|undefined;maximumGrade?:string|null|undefined;
+},french:(v:string)=>number|undefined,font:(v:string)=>number|undefined){
+  const route=kind==='ROUTE'||kind==='PITCH',context=details.routeContext as RouteContext|undefined;
+  const dws=route&&context?.discipline==='DWS';
+  if(q.discipline==='BOULDERING'&&kind!=='PROBLEM'||q.discipline==='ROPED'&&(!route||dws)||q.discipline==='DWS'&&!dws)return false;
+  if(q.protectionStyle&&(dws||(details.protectionStyle??(route?'UNKNOWN':undefined))!==q.protectionStyle))return false;
+  if(!q.minimumGrade&&!q.maximumGrade)return true;
+  const rank=route?french:font,lo=q.minimumGrade?rank(q.minimumGrade):-Infinity,hi=q.maximumGrade?rank(q.maximumGrade):Infinity;
+  if(lo===undefined||hi===undefined)return false;
+  const matches=(value:string)=>{const n=rank(value);return n!==undefined&&n>=lo&&n<=hi;};
+  return (!context?.noUnconditionalGrade&&typeof details.gradeValue==='string'&&matches(details.gradeValue))||
+    !!context?.options.some(o=>o.system==='French'&&matches(o.value));
+}
 export type ChildSort='ORDER'|'NAME'|'GRADE'|'QUALITY';
 /** Printed or topo numbers first, as on the rock, and the unnumbered after them by name. */
 export function sortChildren<T extends BrowseNode>(children:readonly T[],facts:Readonly<Record<string,ChildFacts>>,sort:ChildSort):T[]{

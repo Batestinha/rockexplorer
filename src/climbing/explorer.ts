@@ -7,7 +7,7 @@ import {PendingGuideMapsSchema} from './ingestion-preparation.js';
 import {TopoPresentationSchema,type TopoPresentation} from '../model.js';
 import {characteristicReferences} from './characteristics.js';
 import {isClimb,isRopedClimb,ProtectionStyleSchema} from './roped-model.js';
-import {routeSummary,ropedReferences,projectRopedRecord} from './roped-records.js';
+import {routeContext,noUnconditionalGrade,routeSummary,ropedReferences,projectRopedRecord} from './roped-records.js';
 import {frenchRouteRank} from './route-grades.js';
 import {DisplayNameVerificationSchema,fieldVerification,sha256Hex} from './unverified.js';
 import {gradeRank,isProjectGrade} from './grade-normalize.js';
@@ -26,7 +26,7 @@ import {mapSourceIntersectsViewport} from '../map/coverage.js';
 import {lineMetres} from '../map/approach-clip.js';
 import {approachDerived} from './approach-display.js';
 import {accessText,passageTarget,projectPassages} from './access-text.js';
-import {OPENING_GROUPS,browseParent,byMatches,byRelevance,compareNames,explorerSearch,isMachinePlace,matchesBySector,openingGroup,placeNotKnown,statedQuality,type ChildFacts} from './explorer-browse.js';
+import {matchesDifficulty,routeSearchText,type RouteContext,OPENING_GROUPS,browseParent,byMatches,byRelevance,compareNames,explorerSearch,isMachinePlace,matchesBySector,openingGroup,placeNotKnown,statedQuality,type ChildFacts} from './explorer-browse.js';
 import {ClimbingMediaDownloadSchema} from './media.js';
 import {disciplineMixes,EMPTY_MIX,type DisciplineMix} from '../map/discipline-mix.js';
 import {sourceCredits} from '../source-credits.js';
@@ -41,7 +41,7 @@ export const ClimbingExplorerQuerySchema=z.object({
   mode:z.enum(['TREE','FLAT']).default('FLAT'),sort:z.enum(['NAME','UPDATED','GRADE','QUALITY']).default('NAME'),
   limit:z.coerce.number().int().min(1).max(5000).default(100),offset:z.coerce.number().int().min(0).max(1_000_000).default(0),
   facilityClimbing:FacilityClimbingFilterSchema.optional(),facilityBoard:FacilityBoardSchema.optional(),
-  discipline:z.enum(['BOULDERING','ROPED']).optional(),protectionStyle:ProtectionStyleSchema.optional(),
+  discipline:z.enum(['BOULDERING','ROPED','DWS']).optional(),protectionStyle:ProtectionStyleSchema.optional(),
   minimumGrade:z.string().max(100).optional(),maximumGrade:z.string().max(100).optional(),
   minimumPitches:z.coerce.number().int().min(1).max(100).optional(),maximumPitches:z.coerce.number().int().min(1).max(100).optional(),
   // Optional without a default: strict readers of older versions refuse a coverage or query that names them.
@@ -57,7 +57,7 @@ export const ClimbingExplorerQuerySchema=z.object({
   hideEmptyBoulders:BooleanQuery.default(false),bounds:z.string().regex(/^-?[\d.]+,-?[\d.]+,-?[\d.]+,-?[\d.]+$/u).optional(),
 }).strict().superRefine((q,ctx)=>{
   if(q.minimumGrade!==undefined||q.maximumGrade!==undefined){
-    const rank=q.discipline==='ROPED'?frenchRouteRank:gradeRank;
+    const rank=q.discipline!=='BOULDERING'?frenchRouteRank:gradeRank;
     if(!q.discipline||q.minimumGrade!==undefined&&rank(q.minimumGrade)===undefined||q.maximumGrade!==undefined&&rank(q.maximumGrade)===undefined||
       q.minimumGrade!==undefined&&q.maximumGrade!==undefined&&rank(q.minimumGrade)!>rank(q.maximumGrade)!)
       ctx.addIssue({code:'custom',message:'Grade filters need a discipline and an ordered valid range'});
@@ -328,7 +328,7 @@ export class ClimbingExplorerIndex{
     while(pending.length){
       const child=pending.pop()!;if(seen.has(child)||this.history(child))continue;seen.add(child);
       const record=this.records.get(child);if(!record||['ARCHIVED','BUSTED'].includes(record.stage))continue;
-      const style=record.roped?.protectionStyle;
+      const style=record.information?.disciplines?.[0]?.kind==='DWS'?undefined:record.roped?.protectionStyle;
       sport ||= style==='SPORT'||style==='MIXED';trad ||= style==='TRAD'||style==='MIXED';
       if(sport&&trad)return 'MIXED';
       pending.push(...this.children.get(child)??[]);
@@ -406,9 +406,10 @@ export class ClimbingExplorerIndex{
     }
     for(const child of children){
       const printed=/^\s*(\d{1,4})/u.exec(child.printedLabel??'')?.[1],order=topos.get(child.id)??(printed===undefined?undefined:Number(printed));
-      const value=(child.kind==='ROUTE'?routeSummary(child,id=>this.records.get(id)).grade:null)?.value??child.grade?.value;
+      const context=routeContext(child);
+      const value=noUnconditionalGrade(child)?undefined:(child.kind==='ROUTE'?routeSummary(child,id=>this.records.get(id)).grade:null)?.value??child.grade?.value;
       const grade=value===undefined?undefined:isRopedClimb(child.kind)?frenchRouteRank(value):gradeRank(value),quality=statedQuality(child.characteristics);
-      const own={...(order!==undefined?{order}:{}),...(grade!==undefined?{grade}:{}),...(quality!==undefined?{quality}:{})};
+      const own={...(context?{routeContext:context}:{}),...(order!==undefined?{order}:{}),...(grade!==undefined?{grade}:{}),...(quality!==undefined?{quality}:{})};
       if(Object.keys(own).length)facts[child.id]=own;
     }
     return facts;
@@ -440,8 +441,8 @@ export class ClimbingExplorerIndex{
       const active=(r:ClimbingRecord)=>{const seen=new Set<string>();let current:ClimbingRecord|undefined=r;
         while(current){if(seen.has(current.id)||['ARCHIVED','BUSTED'].includes(current.stage))return false;
           seen.add(current.id);current=current.parentId?this.records.get(current.parentId):undefined;}return true;};
-      const add=(id:string,ds:readonly ('BOULDERING'|'SPORT'|'TRAD'|'UNKNOWN')[])=>{
-        const mix={...mixes.get(id)??EMPTY_MIX};for(const d of ds)mix[d]++;mixes.set(id,mix);};
+      const add=(id:string,ds:readonly ('BOULDERING'|'SPORT'|'TRAD'|'UNKNOWN'|'DWS')[])=>{
+        const mix={...mixes.get(id)??EMPTY_MIX};for(const d of ds)mix[d]=(mix[d]??0)+1;mixes.set(id,mix);};
       for(const r of this.records.values()){
         if(this.resolve(r.id)!==r.id||!active(r)||this.history(r.id))continue;
         if(r.kind==='CLIMBING_FACILITY'){
@@ -449,7 +450,7 @@ export class ClimbingExplorerIndex{
           mixes.set(r.id,disciplineMixes([place]).get(r.id)??EMPTY_MIX);continue;
         }
         if(r.kind!=='PROBLEM'&&r.kind!=='ROUTE')continue;
-        const ds=r.kind==='PROBLEM'?['BOULDERING' as const]:r.roped?.protectionStyle==='SPORT'?['SPORT' as const]:
+        const ds=r.kind==='PROBLEM'?['BOULDERING' as const]:r.information?.disciplines?.[0]?.kind==='DWS'?['DWS' as const]:r.roped?.protectionStyle==='SPORT'?['SPORT' as const]:
           r.roped?.protectionStyle==='TRAD'?['TRAD' as const]:r.roped?.protectionStyle==='MIXED'?['SPORT' as const,'TRAD' as const]:['UNKNOWN' as const];
         let parent=r.parentId;const seen=new Set<string>();
         while(parent&&!seen.has(parent)){seen.add(parent);add(parent,ds);parent=this.records.get(parent)?.parentId??null;}
@@ -531,7 +532,7 @@ export class ClimbingExplorerIndex{
     }
     const currentPresentation=(p:TopoPresentation)=>TopoPresentationSchema.parse({...p,routes:p.routes.map(route=>({...route,
       name:fieldVerification(this.records.get(route.problemId),'name')?null:this.records.get(route.problemId)?.name??null,
-      grade:fieldVerification(this.records.get(route.problemId),'grade')?null:this.records.get(route.problemId)?.grade?.value??null}))});
+      grade:noUnconditionalGrade(this.records.get(route.problemId))||fieldVerification(this.records.get(route.problemId),'grade')?null:this.records.get(route.problemId)?.grade?.value??null}))});
     if(!this.counts){const counts=new Map<string,RecordViewV2['counts']>();
       for(const climb of this.records.values()){
         if(!isClimb(climb.kind)||this.history(climb.id)||climb.stage==='ARCHIVED'||this.resolve(climb.id)!==climb.id)continue;
@@ -554,7 +555,8 @@ export class ClimbingExplorerIndex{
       ...(m.publication?{publication:m.publication}:{}),...(m.imageView?{imageView:m.imageView}:{}),...(m.preparation?{preparation:m.preparation}:{}),
       ...(m.documentaryPhoto&&!guideRole(m)?{documentaryPhoto:m.documentaryPhoto}:{}),
       ...(m.presentation?{presentation:currentPresentation(m.presentation)}:{})}));
-    const summary=r.kind==='ROUTE'?routeSummary(r,id=>this.records.get(id)):null,grade=summary?.grade??r.grade;
+    const context=routeContext(r),summary=r.kind==='ROUTE'?routeSummary(r,id=>this.records.get(id)):null;
+    const grade=context?.noUnconditionalGrade?null:summary?.grade??r.grade;
     const history=this.history(id);
     const children=this.children.get(id)??[];
     const link=(key:string)=>{
@@ -566,6 +568,11 @@ export class ClimbingExplorerIndex{
     };
     const variantBase=r.route?.variantOfId?link(r.route.variantOfId)[0]:undefined;
     const variants=(this.variants.get(id)??[]).flatMap(link);
+    const disciplineMix=this.disciplineMix(id);
+    const cliffStyle=r.kind==='CLIFF'?this.cliffProtection(id):undefined;
+    // Keep an explicit cliff style, but do not invent missing protection for
+    // a cliff whose only recorded routes are deep-water solos.
+    const omitUnknown=cliffStyle==='UNKNOWN'&&disciplineMix.DWS&&!disciplineMix.UNKNOWN;
     const historicalRoutes=children.flatMap(key=>{
       const child=this.records.get(key);
       return child?.kind==='ROUTE'&&child.stage!=='ARCHIVED'&&this.resolve(key)===key&&this.history(key)?
@@ -583,7 +590,7 @@ export class ClimbingExplorerIndex{
     });
     const noticeCitations=this.entries.get(r.id)?.noticeCitations??[];
     const direct=children.filter(key=>!this.history(key)||history&&r.kind==='ROUTE'),details:Record<string,unknown>={...(r.searchArea?{searchArea:r.searchArea}:{}),
-      disciplineMix:this.disciplineMix(r.id),
+      disciplineMix,...(context?{routeContext:context}:{}),
       ...(history?{routeHistory:{status:history.status,reason:history.reason,guide:history.guide}}:{}),
       ...(variantBase?{variantBase}:{}),...(!history&&variants.length?{routeVariants:variants}:{}),
       ...(r.kind==='ROUTE'&&r.printedLabel?{printedLabel:r.printedLabel}:{}),
@@ -599,7 +606,7 @@ export class ClimbingExplorerIndex{
       certainty:spatialCertainty(r.spatial),approximate:spatialCertainty(r.spatial)!=='PRECISE',sketch:r.spatial.precision==='SKETCH',veryRough:isVeryRough(r.spatial),horizontalUncertaintyMetres:r.spatial.horizontalUncertaintyMetres,
       grade:grade?.value??null,gradeValue:grade?.value??null,gradeSystem:grade?.system??null,
       ...(r.ratings?{ratings:r.ratings,gradeSource:r.ratings.grade.status,communityVotes:r.ratings.grade.voters,
-        officialGradeValue:r.ratings.grade.baseline?.value??null}:{}),
+        officialGradeValue:context?.noUnconditionalGrade?null:r.ratings.grade.baseline?.value??null}:{}),
       ...(r.facility?{facility:r.facility}:{}),
       ...(administrative?{administrative}:{}),
       ...(mapPresentations?.length?{mapPresentations}:{}),
@@ -612,8 +619,8 @@ export class ClimbingExplorerIndex{
       ...(originalPhotoTopos.length?{originalPhotoTopos}:{}),
       topoPreparation:r.media.flatMap(m=>m.preparation?[m.preparation]:[]),
       ...(r.container?{container:r.container}:{}),
-      ...(r.roped?{roped:r.roped,protectionStyle:r.roped.protectionStyle}:{}),
-      ...(r.kind==='CLIFF'?{protectionStyle:this.cliffProtection(r.id)}:{}),
+      ...(r.roped?{roped:r.roped,...(context?.discipline==='DWS'?{}:{protectionStyle:r.roped.protectionStyle})}:{}),
+      ...(cliffStyle&&!omitUnknown?{protectionStyle:cliffStyle}:{}),
       ...(r.route?{route:r.route}:{}),...(r.pitch?{pitch:r.pitch}:{}),...(r.cliff?{cliff:r.cliff}:{}),
       ...(r.gradeConversion?{gradeConversion:r.gradeConversion}:{}),
       ...(summary?{pitchCount:summary.pitchCount,pitchSequenceComplete:summary.complete,lengthMetres:summary.lengthMetres,
@@ -638,7 +645,7 @@ export class ClimbingExplorerIndex{
         photoId:r.presentation.photoId,documentId:r.presentation.documentId,numberingPending:r.presentation.numberingPending}:{}),
       topoPresentations:Object.fromEntries(resolvedMedia.flatMap(m=>m.presentation?[[m.id,{...m.presentation,
         routes:m.presentation.routes.map(route=>{const problem=this.records.get(route.problemId);return {...route,
-          name:fieldVerification(problem,'name')?null:problem?.name??null,grade:!fieldVerification(problem,'grade')&&problem?.grade?shownGrade(problem.grade):null};})}]]:[])),
+          name:fieldVerification(problem,'name')?null:problem?.name??null,grade:!noUnconditionalGrade(problem)&&!fieldVerification(problem,'grade')&&problem?.grade?shownGrade(problem.grade):null};})}]]:[])),
       ...(isClimb(r.kind)&&topo?{topoId:topo.media.id,number:topo.route.number,
         ...(topo.route.label!==undefined?{label:topo.route.label}:{})}:{}),
     };
@@ -690,7 +697,7 @@ export class ClimbingExplorerIndex{
       ancestors:path.filter(p=>p.id!==r.id).map(p=>({...p,kind:this.records.get(p.id)!.kind})),counts:this.counts.get(r.id)??{climbs:0,problems:0,routes:0,pitches:0},
       ...(viewLocation?{located:this.located(r.id)}:{}),
       children:[...new Set([...direct,...r.route?.pitchIds??[]])].flatMap(id=>{const child=this.records.get(id);
-        return child&&child.stage!=='ARCHIVED'&&this.resolve(id)===id?[{id:child.id,kind:child.kind,name:climbingRecordName(child),grade:child.grade?.value??null,...(child.roped?{roped:child.roped}:{}),
+        return child&&child.stage!=='ARCHIVED'&&this.resolve(id)===id?[{id:child.id,kind:child.kind,name:climbingRecordName(child),grade:noUnconditionalGrade(child)?null:child.grade?.value??null,...(child.roped?{roped:child.roped}:{}),
            ...(child.verification?{verification:child.verification}:{}),
           ...(child.kind==='SECTOR'&&child.container?.guideMaps.status==='PENDING'?{guideMaps:child.container.guideMaps}:{}),
           ...(child.review==='MARKED_PENDING'?{review:child.review}:{}),
@@ -720,7 +727,7 @@ export class ClimbingExplorerIndex{
       const item=this.item(id)!;if(item.details.routeHistory)return [];
       if(!includePath(item,!!search,q.kind))return [];
       if(q.browse&&item.context&&isMachinePlace(item)||q.placeUnknown&&!placeNotKnown(item))return [];
-      if(search){const rank=search(item,`${item.description} ${this.records.get(id)!.climb?.locationHint?.description??''} ${facilitySearchText(this.records.get(id)!.facility)}`);
+      if(search){const rank=search(item,`${routeSearchText(item.details.routeContext as RouteContext|undefined)} ${item.description} ${this.records.get(id)!.climb?.locationHint?.description??''} ${facilitySearchText(this.records.get(id)!.facility)}`);
         if(rank===null)return [];ranks.set(id,rank);}
       if(q.kind&&item.kind!==q.kind||q.source&&item.source!==q.source&&!(q.source==='CLIMBING_INGEST'&&this.records.get(id)!.sources.length))return [];
       if(!accepts(item)||!matchesClimbingFilters(item,q))return [];
@@ -832,13 +839,7 @@ export class ClimbingExplorerIndex{
 /** Shared online/offline filtering; range grades compare by their lower bound. */
 export function matchesClimbingFilters(item:Pick<ClimbingExplorerItem,'kind'|'details'>,q:Pick<z.infer<typeof ClimbingExplorerQuerySchema>,'discipline'|'protectionStyle'|'minimumGrade'|'maximumGrade'|'minimumPitches'|'maximumPitches'|'facilityClimbing'|'facilityBoard'>){
   if(!matchesFacilityFilters(FacilityDetailsSchema.safeParse(item.details.facility).data,q))return false;
-  if(q.discipline==='BOULDERING'&&item.kind!=='PROBLEM'||q.discipline==='ROPED'&&!isRopedClimb(item.kind))return false;
-  // A route with no roped facts at all has no protection recorded either.
-  if(q.protectionStyle&&(item.details.protectionStyle??(isRopedClimb(item.kind)?'UNKNOWN':undefined))!==q.protectionStyle)return false;
-  if(q.minimumGrade!==undefined||q.maximumGrade!==undefined){const rank=q.discipline==='ROPED'?frenchRouteRank:gradeRank;
-    const value=typeof item.details.gradeValue==='string'?rank(item.details.gradeValue):undefined;
-    if(value===undefined||q.minimumGrade!==undefined&&value<rank(q.minimumGrade)!||q.maximumGrade!==undefined&&value>rank(q.maximumGrade)!)return false;
-  }
+  if(!matchesDifficulty(item.kind,item.details,q,frenchRouteRank,gradeRank))return false;
   if(q.minimumPitches!==undefined||q.maximumPitches!==undefined){const count=item.details.pitchCount;
     if(typeof count!=='number'||q.minimumPitches!==undefined&&count<q.minimumPitches||q.maximumPitches!==undefined&&count>q.maximumPitches)return false;
   }

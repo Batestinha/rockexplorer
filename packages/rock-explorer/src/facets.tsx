@@ -31,7 +31,7 @@ export const facetTitle = (t:Translate,key:Facet) => t(titles[key][0],titles[key
 export function ClimbFacets({t,values,change}:{
   t:Translate; values:URLSearchParams; change:(key:Facet,value:string)=>void
 }) {
-  const roped = values.get('discipline') === 'ROPED'
+  const roped = ['ROPED','DWS'].includes(values.get('discipline')??'')
   function select(key:Facet) {
     const options = choices[key].map(value => ({value,label:facetLabel(t,key,value)}))
     if (key === 'rock') options.sort((a,b) => a.label.localeCompare(b.label))

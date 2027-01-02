@@ -19,9 +19,9 @@ export type ObjectIconProps={
 export {leadKey} from './map/lead-artwork.js'
 function Mix({mix,lang}:{mix:DisciplineMix;lang?:string|undefined}){
   const steps=mixSteps(mix)
-  const labels=lang?.startsWith('pt')?['Bloco','Desportiva','Clássica','Proteção desconhecida']:['Bouldering','Sport','Trad','Protection unknown']
+  const labels=lang?.startsWith('pt')?['Bloco','Desportiva','Clássica','Proteção desconhecida','Psicobloc']:['Bouldering','Sport','Trad','Protection unknown','Deep-water solo']
   const description=DISCIPLINES.map((d,i)=>mix[d]?labels[i]+' '+mix[d]:null).filter(Boolean).join(', ')
-  return <svg viewBox="0 0 40 40" data-mix={DISCIPLINES.map(d=>steps[d]).join('/')} role="img" aria-label={description}
+  return <svg viewBox="0 0 40 40" data-mix={DISCIPLINES.filter(d=>d!=='DWS'||steps.DWS).map(d=>steps[d]).join('/')} role="img" aria-label={description}
     style={{position:'absolute',inset:0,width:'100%',height:'100%',pointerEvents:'none'}} fill="none">
     <title>{description}</title>
     <MixRing steps={steps}/>
@@ -33,12 +33,12 @@ export function MixRing({steps,ring=rockFace.ring}:{steps:DisciplineMix;ring?:{r
   const total=mixTotal(steps)
   if(!total)return null
   let cursor=0
-  return <g fill="none" data-ring={DISCIPLINES.map(d=>steps[d]).join('/')}>
+  return <g fill="none" data-ring={DISCIPLINES.filter(d=>d!=='DWS'||steps.DWS).map(d=>steps[d]).join('/')}>
     <circle cx="20" cy="20" r={ring.radius} stroke="#253849" strokeWidth={ring.width+1.9}/>
     <circle cx="20" cy="20" r={ring.radius} stroke="white" strokeWidth={ring.width+1.2}/>
     {DISCIPLINES.map(d=>{
       const at=cursor
-      cursor+=steps[d]
+      cursor+=steps[d]??0
       return steps[d]?<circle key={d} cx="20" cy="20" r={ring.radius} pathLength={total} transform="rotate(-90 20 20)"
         stroke={DISCIPLINE_COLORS[d]} strokeWidth={ring.width} strokeDasharray={steps[d]+' '+total} strokeDashoffset={-at}/>:null
     })}

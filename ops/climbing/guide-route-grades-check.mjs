@@ -44,13 +44,59 @@ const witness={key:'printedLabel',path:['tables',0,'pages',0,0,0],sha256:hash('B
 const base={legacy,printedLabel:'B',gradeReadings:[reading,highlight],witnesses:[witness,
   {...witness,key:'reading:fixture',path:['tables',0,'pages',0,0,1],sha256:hash(reading.text)},
   {key:'reading:alternate',path:['prose',0],sha256:hash(highlight.text)}]}
-function request(value,revision=1){
+function request(value,revision=1,assessment=hash('assessment')){
   const finding=digest([assessment,value])
   const plan={job:hash('job'),comparison:hash('comparison'),sectorId,subject:'climbing',actions:[{recordId:id,revision,decision:'correct',finding}]}
   return packet(Buffer.from(core.canonicalValue({contract:'rockingest.guide-revision.v1',request:randomUUID(),scope:randomUUID(),
     original,operation:'AMEND',importer,sourceId,guide,plan,review:digest(plan),edits:[{field:'ropedFacts',value,assessment,finding}]})))
 }
 const change=(v=base,origin=row,g=graph)=>revise(g,request(v),core,new Map([[id,origin]])).get(id)
+{
+  const fresh=hash('file decision')
+  const grade={system:'French',value:'6b'}
+  const cited={...claim.fields.sources[0],kind:'file',url:null,guide}
+  const prior={schemaVersion:1,gradeReadings:[reading,highlight],classifications:[{...reading,kind:'TYPE'}]}
+  const listing={...claim,fields:{...claim.fields,sources:[cited],grade,information:prior,
+    parentId:sectorId,climb:{...climb,ownership:'SECTOR',rockId:null}}}
+  const head=core.newSourceRecord(id,listing)
+  const records=new Map(graph).set(id,head)
+  const source={...row,entry:{...entry,fields:listing.fields},digest:original,
+    documents:[{sha256:original,sourceDocumentId:doc}]}
+  const binding=gradeBinding(records,id,1,sourceId,original,source)
+  assert.notEqual(binding.subjectId,id)
+  const e={sourceId,id:'condition',text:'Variant',evidenceIds:[fresh]}
+  const gradeApplications=[{...e,baseline:grade,unconditional:null,options:[
+    {condition:'Start A',grade:'BASELINE'},{condition:'Start B',grade:{system:'French',value:'7a'}}]}]
+  const disciplines=[{...e,kind:'DWS'}]
+  const v={legacy:binding,gradeApplications,disciplines}
+  const adjust=(changes={})=>revise(records,request({...v,...changes},1,fresh),core,new Map([[id,source]])).get(id)
+  const amended=adjust()
+  assert.equal(amended.record.grade,null)
+  assert.equal(amended.record.gradeConversion.source.value,'6b')
+  assert.deepEqual(amended.record.information,{...prior,gradeApplications,disciplines})
+  assert.deepEqual(amended.record.sources,[cited])
+  assert.throws(()=>adjust({legacy:{...binding,subjectId:id}}))
+  assert.throws(()=>adjust({gradeApplications:[{...gradeApplications[0],baseline:null}]}))
+  const changed=new Map(records).set(id,amended)
+  assert.equal(gradeBinding(changed,id,2,sourceId,original,{...source,head:2,amended:true}).claimRevision,2)
+  assert.throws(()=>gradeBinding(changed,id,2,sourceId,original,{...source,head:2,amended:false}))
+  assert.throws(()=>change({legacy,disciplines}))
+  assert.equal(change({legacy,disciplines:[{...disciplines[0],evidenceIds:[assessment]}],
+    witnesses:[{...witness,key:'disciplines'}]}).record.information.disciplines[0].kind,'DWS')
+  // A full web packet without a variant has a mark, 64 readings and both decisions.
+  const readings=Array.from({length:64},(_,i)=>({...reading,id:'r'+i}))
+  const full={...base,gradeReadings:readings,disciplines:[{...disciplines[0],evidenceIds:[assessment]}],
+    gradeApplications:[{...gradeApplications[0],baseline:claim.fields.grade,evidenceIds:[assessment]}],
+    witnesses:[witness,...readings.map(r=>({...witness,key:'reading:'+r.id})),
+      {...witness,key:'gradeApplications'},{...witness,key:'disciplines'}]}
+  const all=change(full).record
+  assert.equal(all.grade,null)
+  assert.equal(all.information.gradeReadings.length,64)
+  assert.deepEqual(all.information.gradeApplications,full.gradeApplications)
+  assert.throws(()=>change({...full,witnesses:full.witnesses.slice(0,-1)}))
+  assert.throws(()=>change({...full,witnesses:[...full.witnesses,witness]}))
+  console.log('PASS sealed file route, retained source subject and readings, decision ancestry and web witnesses')
+}
 const keep=change()
 assert.deepEqual(keep.record.information.gradeReadings,[reading,highlight])
 assert.equal(keep.record.printedLabel,'B')
@@ -102,6 +148,23 @@ console.log('PASS web grade roles, separate document and capture, mark collision
   assert.equal(linked.record.route.variantOfId,main)
   assert.equal(linked.record.printedLabel,'B')
   assert.equal(linked.record.grade,null)
+  // The variant and both route decisions share one amendment and one exact witness order.
+  const readings=Array.from({length:64},(_,i)=>({...reading,id:'r'+i}))
+  const cited={id:'decision',text:'Variant',sourceId,evidenceIds:[assessment]}
+  const combined={...v,gradeReadings:readings,disciplines:[{...cited,kind:'DWS'}],
+    gradeApplications:[{...cited,baseline:null,unconditional:null,
+      options:[{condition:'Alternate start',grade:{system:'French',value:'6a'}}]}],
+    witnesses:[v.witnesses[0],witness,...readings.map(r=>({...witness,key:'reading:'+r.id})),
+      {...witness,key:'gradeApplications'},{...witness,key:'disciplines'}]}
+  const amended=change(combined,delivery,face)
+  assert.equal(amended.record.route.variantOfId,main)
+  assert.equal(amended.record.grade,null)
+  assert.deepEqual(amended.record.information.disciplines,combined.disciplines)
+  assert.deepEqual(amended.record.information.gradeApplications,combined.gradeApplications)
+  assert.equal(amended.record.information.gradeReadings.length,64)
+  assert.throws(()=>change({...combined,witnesses:combined.witnesses.slice(1)},delivery,face))
+  assert.throws(()=>change({...combined,witnesses:combined.witnesses.toReversed()},delivery,face))
+  assert.throws(()=>change({...combined,grade:{system:'French',value:'6a'}},delivery,face))
   const updated=new Map(face).set(id,linked)
   assert.equal(gradeBinding(updated,id,2,sourceId,original,{...delivery,head:2,amended:true}).claimRevision,2)
   assert.throws(()=>gradeBinding(updated,id,2,sourceId,original,{...delivery,head:2,amended:false}))
