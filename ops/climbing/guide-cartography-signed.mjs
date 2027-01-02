@@ -8,7 +8,7 @@ import {execFile,execFileSync} from 'node:child_process'
 import {promisify} from 'node:util'
 import {canonicalValue} from '../../dist/climbing/record-state.js'
 import {arrivalUseSQL,accessScopeSQL,accessSQL,gradeDeliverySQL,mapChapterSQL,mapEditionSQL,mapDocumentSQL,mapRepairSQL,inspectSpatialSQL,spatialSQL,retiredPositionSQL,retainedRockSQL,treeSQL,treePhotoSQL} from './guide-revision.mjs'
-import {passageSourceSQL,verifiedPassageSource} from './guide-revision.mjs'
+import {webPassageSQL,bindWebPassage,passageSourceSQL,verifiedPassageSource} from './guide-revision.mjs'
 
 const digest=x=>createHash('sha256').update(canonicalValue(x)).digest('hex')
 export async function signedCartography(db,store,url,packets){
@@ -43,6 +43,8 @@ export async function signedCartography(db,store,url,packets){
         const b=p.edits[0].value.passageSource
         proof.accessScope=(await db.query(accessScopeSQL,[b?.areaId??id,plan.sectorId])).rows[0].scope
         if(b)proof.accessScope.passageSource=verifiedPassageSource((await db.query(passageSourceSQL,[b.sectorId,b.areaId])).rows[0])
+        const web=p.edits[0].value.webPassage
+        if(web)bindWebPassage(proof.accessScope,(await db.query(webPassageSQL,[id])).rows[0],web,p.original)
         proof[id]=(await db.query(accessSQL,[[id]])).rows
       }
       const v=p.edits[0].value
@@ -282,8 +284,13 @@ export async function signedCartography(db,store,url,packets){
             }
           }
           if(target===id){
-            assert.equal(rules.length,3)
-            assert.equal(row.access.pendingPreserved,true)
+            assert.equal(rules.length,v.webPassage?2:3)
+            assert.equal(row.access.pendingPreserved,!v.webPassage)
+            if(v.webPassage){
+              assert.deepEqual(row.access.scope.webPassage,v.webPassage)
+              assert.deepEqual(stored.contributions,old.contributions)
+              assert.equal((await db.query(webPassageSQL,[id])).rows[0].origin.revision,revision+1)
+            }
             assert.equal(row.access.scope.legacy.descriptionSha256,v.withholdPassages.descriptionSha256)
             assert(!reader.item(plan.sectorId).details.accessNotices.some(n=>n.rule?.id===rules.at(-1).id||n.text==='Earlier restrictions'))
           }

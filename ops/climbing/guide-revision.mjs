@@ -1891,6 +1891,94 @@ SELECT jsonb_build_object('id',t.id,'revision',t.revision,'kind',t.kind,'parent'
  AND NOT EXISTS(SELECT FROM context WHERE visibility IS DISTINCT FROM 'PUBLIC')
  AND NOT EXISTS(SELECT FROM needed n LEFT JOIN climbing.records r ON r.id=n.id WHERE r.id IS NULL)`
 
+// A registered capture is a second witness, not a document from the delivery.
+// Trace the entire uninterrupted run of this text, including superseded
+// publications. Only the latest delivery must still be the active head.
+export const webPassageSQL=`WITH target AS (
+ SELECT id,revision,state,state#>>'{record,description}' prose FROM climbing.records
+ WHERE id=$1 AND state#>>'{record,kind}'='AREA' AND 'PUBLIC'=ANY(climbing.record_audiences(id))
+), events AS (
+ SELECT c.*,t.revision head,t.prose,lag(c.state) OVER (ORDER BY c.revision) prior
+ FROM target t JOIN climbing.changes c ON c.record_id=t.id AND c.revision BETWEEN t.revision-511 AND t.revision
+), run AS (
+ SELECT * FROM events WHERE revision>coalesce((SELECT max(revision) FROM events
+   WHERE state#>>'{record,description}' IS DISTINCT FROM prose),0)
+), deliveries AS (
+ SELECT e.revision,d.source_id source,(h.operation='UPSERT' AND h.revision=d.revision AND e.record_id=ANY(h.context_ids)) active,
+ jsonb_build_object('revision',e.revision,'assembly',e.decision_id,'digest',d.payload_sha256,
+   'documents',d.payload->'sources','revisionId',d.revision_id,'evidence',d.proof->>'evidenceSha256') publication
+ FROM run e JOIN climbing.climb_deliveries d ON d.idempotency_key=e.mutation_id
+ LEFT JOIN climbing.climb_heads h ON h.climb_id=d.climb_id AND h.revision_id=d.revision_id AND h.source_id=d.source_id
+ CROSS JOIN LATERAL jsonb_array_elements(d.payload->'records') f
+ CROSS JOIN LATERAL jsonb_array_elements(e.state->'contributions') claim
+ WHERE e.actor='service:rockingest' AND e.operation IN ('CREATE','CLIMB_DELIVERY')
+ AND d.payload->>'contract'='rocksuite.source-contribution.v2' AND d.payload->>'operation'='UPSERT'
+ AND d.payload->>'sourceId'=d.source_id::text AND d.payload->>'idempotencyKey'=e.mutation_id::text
+ AND d.payload->>'revision'=d.revision::text AND d.payload->>'revisionId'=d.revision_id::text AND d.payload->>'climbId'=d.climb_id
+ AND d.receipt->>'contract'='rocksuite.climb-receipt.v1' AND d.receipt->>'payloadSha256'=d.payload_sha256
+ AND d.receipt->>'idempotencyKey'=e.mutation_id::text AND d.receipt->>'revisionId'=d.revision_id::text
+ AND d.receipt->>'operation'='UPSERT' AND d.receipt->>'climbId'=d.climb_id
+ AND d.payload#>>'{sources,0,sha256}'=d.payload->>'sourceSha256'
+ AND d.payload#>>'{sources,0,sourceDocumentId}'=d.payload->>'sourceDocumentId'
+ AND d.proof->>'contract'='rocksuite.climb-seal.v1' AND d.proof->>'payloadSha256'=d.payload_sha256
+ AND d.proof->>'assemblyId'=e.decision_id AND d.payload#>>'{assembly,id}'=e.decision_id
+ AND d.proof->>'idempotencyKey'=e.mutation_id::text AND d.proof->>'evidenceSha256' ~ '^[0-9a-f]{64}$'
+ AND d.proof->>'dependencySha256'=d.payload#>>'{assembly,dependencySha256}'
+ AND coalesce(d.payload#>>'{assembly,humanReview}','NONE')='NONE'
+ AND jsonb_array_length(d.payload->'approvals')>0
+ AND NOT EXISTS (SELECT FROM jsonb_array_elements(d.payload->'approvals') a WHERE a->>'kind' IS DISTINCT FROM 'SYSTEM')
+ AND claim->>'key'='rocksuite:'||d.source_id||':'||e.record_id AND claim->>'withdrawn'='false'
+ AND NOT claim ?| ARRAY['markedReview','unverified','assertedFields'] AND claim->'fields'=f->'fields'
+ AND claim->'claimIds'=f->'evidenceIds' AND jsonb_array_length(f->'evidenceIds')>0 AND claim->'revision'=f->'revision'
+ AND claim->'publicationDate' IS NOT DISTINCT FROM f->'publicationDate'
+ AND f->>'id'=e.record_id AND NOT f ?| ARRAY['referenceRevision','assertedFields','unverified']
+ AND f#>>'{fields,kind}'='AREA' AND f#>>'{fields,description}'=e.prose
+ AND f#>'{fields,sources}'=e.state#>'{record,sources}' AND jsonb_array_length(f#>'{fields,sources}')>0
+ AND NOT EXISTS (SELECT FROM jsonb_array_elements(f#>'{fields,sources}') s
+   WHERE s->>'kind' IS DISTINCT FROM 'web' OR s->>'sourceId' IS DISTINCT FROM d.source_id::text)
+ AND (SELECT count(*)=1 FROM jsonb_array_elements(e.state->'contributions') v WHERE v->>'withdrawn'='false')
+), audit AS (
+ SELECT count(*)=max(e.head)-min(e.revision)+1
+ AND count(*)=count(DISTINCT e.revision)
+ AND min(e.revision)=coalesce((SELECT max(revision) FROM events WHERE state#>>'{record,description}' IS DISTINCT FROM prose),0)+1
+ AND min(e.revision)=min(d.revision) AND count(DISTINCT d.source)=1
+ AND count(*) FILTER(WHERE d.active)=1 AND max(d.revision) FILTER(WHERE d.active)=max(d.revision)
+ AND bool_and(coalesce(
+   e.state#>>'{record,revision}'=e.revision::text AND (e.revision<>e.head OR e.state=t.state)
+   AND e.state#>>'{record,kind}'='AREA' AND e.state#>>'{record,visibility}'='PUBLIC'
+   AND e.state#>>'{record,stage}' NOT IN ('ARCHIVED','BUSTED') AND NOT (e.state->'record') ? 'obsolete'
+   AND coalesce(e.state#>>'{record,review}','ACCEPTED')='ACCEPTED'
+   AND e.state->'createdByHuman'='false'::jsonb AND NOT e.state ?| ARRAY['pendingUpdate','pendingCorrections',
+     'reviewHold','confirmations','pendingCompletion','beforeArchiveStage']
+   AND NOT (e.state->'corrections') ?| ARRAY['description','sources']
+   AND coalesce(e.state#>'{record,sourceResolution,unresolved}','[]')='[]'::jsonb
+   AND coalesce(e.state#>'{record,verification,unverified}','[]')='[]'::jsonb
+   AND (d.revision IS NOT NULL OR (e.state->'contributions'=e.prior->'contributions'
+     AND e.state#>'{record,sources}'=e.prior#>'{record,sources}' AND (
+       (e.actor='service:rockexplorer:outline-reconciler' AND e.operation='EDIT'
+         AND e.decision_id='outline-reconciler:v1' AND m.request->>'operation'='RECONCILE_OUTLINES'
+         AND m.response->>'mutationId'=e.mutation_id::text AND (m.request->'records') ? e.record_id
+         AND e.state->'corrections'=e.prior->'corrections')
+       OR (e.actor='service:rockingest' AND e.operation='EDIT' AND m.request#>>'{grant,id}'=e.decision_id
+         AND m.request#>>'{grant,kind}'='SERVICE' AND m.request#>>'{grant,manifest}'=m.request_sha256
+         AND m.request#>>'{grant,original}'=m.request#>>'{p,original}'
+         AND m.response->>'payloadSha256'=m.request_sha256 AND m.response->>'complete'='true'
+         AND m.request#>>'{p,contract}'='rockingest.guide-revision.v1' AND m.request#>>'{p,request}'=e.mutation_id::text
+         AND m.request#>>'{p,plan,subject}'='placeAccess' AND m.request#>>'{p,edits,0,field}'='independentAccess'
+         AND m.request#>>'{p,plan,actions,0,recordId}'=e.record_id
+         AND m.request#>>'{p,plan,actions,0,revision}'=(e.revision-1)::text
+         AND m.request#>>'{p,edits,0,value,webPassage,delivery,source}'=m.request#>>'{p,sourceId}'
+         AND m.request#>>'{p,edits,0,value,withholdPassages,areaId}'=e.record_id
+         AND m.request#>>'{p,edits,0,value,webPassage,document}'=m.request#>>'{p,original}')))),false)) ok
+ FROM run e CROSS JOIN target t LEFT JOIN deliveries d ON d.revision=e.revision
+ LEFT JOIN climbing.mutations m ON m.actor=e.actor AND m.mutation_id=e.mutation_id
+)
+SELECT jsonb_build_object('source',d.source,'digest',d.publication->>'digest',
+ 'publications',(SELECT jsonb_agg(publication ORDER BY revision) FROM deliveries),
+ 'subjects',t.state#>'{record,sources}','revision',t.revision,
+ 'descriptionSha256',encode(sha256(convert_to(t.prose,'UTF8')),'hex')) origin,t.prose
+ FROM target t CROSS JOIN deliveries d CROSS JOIN audit WHERE d.active AND audit.ok`
+
 // Optional, single public child only. A retired contribution identifies a
 // subject, never the prose. The audited correction supplies the exact words.
 // The private hash inputs below stay inside projection and the locked owner.
@@ -2150,6 +2238,55 @@ function passageRules(area,before,refs,scope,p,assessment,decision,binding){
   return before.map(r=>r===old?rule:r)
 }
 
+// The signer verifies the indexed archive bytes and the two exact text
+// hashes. The transaction reconstructs the delivery under the owner lock.
+export function bindWebPassage(scope,proof,webPassage,original){
+  assert(scope?.kind==='AREA'&&scope.legacy&&!scope.origin&&!scope.pending&&proof?.origin,
+    'Missing continuous published web AREA delivery or conflicting overlay')
+  const {origin}=proof
+  assert(origin.revision===scope.revision&&origin.descriptionSha256===scope.legacy.descriptionSha256,
+    'Web AREA changed during inspection')
+  scope.origin={source:origin.source,digest:origin.digest,original}
+  scope.webPassage={...webPassage,delivery:origin}
+  scope.legacy.cited=true
+}
+
+function checkWebPassage(scope,p,r,value){
+  const {webPassage,withholdPassages}=value
+  assert.deepEqual(webPassage,scope.webPassage,'Reinspect the exact archive and AREA delivery')
+  const {document,url,prose,paragraph,archiveSha256,paragraphSha256,delivery}=webPassage
+  assert.deepEqual(webPassage,{document,url,prose,paragraph,archiveSha256,paragraphSha256,delivery})
+  assert(document===p.original&&url===p.guide&&hex(archiveSha256)&&hex(paragraphSha256)&&
+    Number.isSafeInteger(prose)&&prose>=0&&Number.isSafeInteger(paragraph)&&paragraph>=0&&
+    withholdPassages?.areaId===r.id,'Use one authenticated AREA paragraph')
+  assert.deepEqual(withholdPassages.paragraphs,[paragraph],'Select only the inspected AREA paragraph')
+  const part=r.description.split(/\r?\n[ \t\r\n]*\n/u)[paragraph]
+  assert(part&&sha(part)===paragraphSha256&&delivery.descriptionSha256===sha(r.description)&&
+    delivery.source===p.sourceId&&delivery.revision===r.revision&&
+    delivery.digest===scope.origin.digest&&delivery.publications.at(-1)?.digest===delivery.digest,
+    'Changed published AREA passage or source')
+  assert.deepEqual(delivery.subjects,r.sources,'Changed AREA subjects')
+  const capture=new URL(url)
+  const host=u=>u.hostname.replace(/^www[.]/,'')
+  const secure=u=>u.protocol==='https:'&&!u.username&&!u.password&&!u.port&&!u.search&&!u.hash
+  assert(secure(capture)&&r.sources.length&&r.sources.every(s=>{
+    if(s.kind!=='web'||s.sourceId!==p.sourceId||!s.subjectId)return false
+    const site=new URL(s.url)
+    return secure(site)&&host(site)===host(capture)&&(site.pathname==='/'||site.pathname===capture.pathname)
+  }),'Archive outside the delivered web source')
+  const documents=new Map()
+  for(const entry of delivery.publications){
+    assert(hex(entry.digest)&&hex(entry.evidence)&&uuid(entry.revisionId)&&uuid(entry.assembly)&&
+      entry.documents.length,'Incomplete AREA publication')
+    for(const doc of entry.documents){
+      assert(uuid(doc.sourceDocumentId)&&hex(doc.sha256)&&
+        (!documents.has(doc.sourceDocumentId)||documents.get(doc.sourceDocumentId)===doc.sha256),
+        'Conflicting AREA delivery documents')
+      documents.set(doc.sourceDocumentId,doc.sha256)
+    }
+  }
+}
+
 function independentAccess(graph,p,core,histories){
   assert(p.operation==='AMEND'&&p.edits.length===1,'One independent access decision required')
   const [a]=p.plan.actions,[e]=p.edits,{assessment,value}=e
@@ -2179,7 +2316,13 @@ function independentAccess(graph,p,core,histories){
   const protectedFields=[]
   let patch
   if(r.kind==='AREA'){
-    assert(pendingUpdate&&scope.pending&&sector.parentId===r.id&&parent.kind==='REGION'&&
+    const web=Object.hasOwn(value,'webPassage')
+    assert(web===Object.hasOwn(scope,'webPassage')&&sector.parentId===r.id&&parent.kind==='REGION',
+      'Independent AREA scope or anchor mismatch')
+    if(web){
+      assert(!pendingUpdate&&!scope.pending&&!passageSource&&!repairSource,'Use a published web AREA only')
+      checkWebPassage(scope,p,r,value)
+    }else assert(pendingUpdate&&scope.pending&&
       pendingUpdate.requestId===scope.origin.assembly&&!Object.hasOwn(pendingUpdate.contribution.fields,'information'),
       'Independent notice requires a disjoint machine overlay')
     const {notice,withholdPassages}=value
@@ -2196,7 +2339,7 @@ function independentAccess(graph,p,core,histories){
     }
     let accessRules
     if(withholdPassages){
-      assert.deepEqual(value,{seal,sectorRevision,withholdPassages,...(passageSource?{passageSource}:{})})
+      assert.deepEqual(value,{seal,sectorRevision,withholdPassages,...(web?{webPassage:value.webPassage}:{}),...(passageSource?{passageSource}:{})})
       if(withholdPassages.replaces!=null)
         assert(state.corrections.information&&isDeepStrictEqual(state.corrections.information,r.information),
           'Protected or unresolved passage provenance')
@@ -6055,6 +6198,11 @@ async function run(){
       const area=overlay?overlay.id:binding?binding.areaId:ids[0]
       const {rows}=await query(accessScopeSQL,[area,p.plan.sectorId])
       const scope=rows[0]?.scope
+      if(independent&&Object.hasOwn(p.edits[0].value,'webPassage')){
+        const proof=await query(webPassageSQL,[area])
+        assert(proof.rows.length===1&&grant.original===p.original,'Missing unique authenticated web AREA')
+        bindWebPassage(scope,proof.rows[0],p.edits[0].value.webPassage,grant.original)
+      }
       if(binding){
         assert(scope?.kind==='AREA'&&uuid(binding.sectorId)&&uuid(area),'Missing inspected AREA or child')
         const proof=await query(passageSourceSQL,[binding.sectorId,area])
