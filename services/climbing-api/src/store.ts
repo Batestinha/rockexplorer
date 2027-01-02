@@ -28,6 +28,7 @@ import {ClimbingEvidenceSchema} from '../../../dist/climbing/evidence.js';
 import {ACCESS_REVIEW_ACTOR,ACCESS_REVIEW_OPERATION,confirmedGuideAccess} from './guide-access-review.js';
 import {confirmedGuidePlaces,GuideProofs,reviewGuideChanges} from './guide-confirmations.js';
 import {canonicalHash} from './canonical-hash.js';
+import {traceRevisionLinks} from './trace-revisions.js';
 import {assemblySnapshotTag} from './snapshot-tag.js';
 import {aliasCollisionIsRace,duplicateContainerSameSource,refuseDelivery} from './duplicate-containers.js';
 import {retainedSourceAliases,snapshotRetainedAliasesOn} from './retained-aliases.js';
@@ -101,6 +102,7 @@ export function sameContribution(held:Contribution,claim:Contribution){
   return parsed.success&&canonicalValue(parsed.data)===canonicalValue(held);
 }
 export class ClimbingStore{
+  readonly traceRevisionLinks=traceRevisionLinks;
   private identityThrough:string|undefined;
   private async communityRatingState(client:PoolClient,state:RecordState,additionalIds:readonly string[]=[]):Promise<RecordState>{
     if(!['PROBLEM','ROUTE','PITCH'].includes(state.record.kind))return state;
@@ -664,13 +666,18 @@ export class ClimbingStore{
           WHERE actor='service:rockexplorer:guide-trace' AND mutation_id=ANY($1::uuid[])
           AND request->>'operation'='PUBLISH_OWNER_TRACE'
           ORDER BY created_at DESC,mutation_id DESC`,[versions]);
-        for(const row of traces.rows){
+        const approved=traces.rows.filter(row=>{
           const {trace,inspection,receipt}=row.request.edition;
           if(trace.version!==row.mutation_id||inspection.decision!=='approve'||inspection.original!==trace.original||
             inspection.clean!==trace.clean||trace.clean!==receipt.sha256||trace.render!==inspection.render||
-            canonicalHash(row.request)!==row.request_sha256)continue;
+            canonicalHash(row.request)!==row.request_sha256)return false;
+          return true;
+        });
+        const links=await traceRevisionLinks(client,projected,approved.map(row=>row.request.edition.trace));
+        for(const row of approved){
+          const {trace,receipt}=row.request.edition;
           for(const id of row.request.parents)
-            ownerTraces.set(id,[...ownerTraces.get(id)??[],{...trace,backgroundId:receipt.assetId}]);
+            ownerTraces.set(id,[...ownerTraces.get(id)??[],{...trace,backgroundId:receipt.assetId,revisionLinks:links.get(trace.version)}]);
         }
       }
       return new ClimbingExplorerIndex(projected.map((record,i)=>({record,regionalParking:rows[i]!.regional_parking??undefined,mapPresentations:rows[i]!.map_presentations??undefined,artworkPurposes:rows[i]!.artwork_purposes??undefined,noticeCitations:rows[i]!.notice_citations??undefined,administrative:rows[i]!.administrative??undefined,documentaryPhotos:rows[i]!.documentary_photos??undefined,routeHistory:rows[i]!.route_history??undefined,segments:segments.get(record.id)??[],topoPanels:panels.get(record.id)??[],ownerTraces:ownerTraces.get(record.id)??[],updatedAt:new Date(rows[i]!.updated_at).toISOString(),

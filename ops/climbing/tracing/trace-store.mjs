@@ -183,14 +183,18 @@ export async function traceIndex(client,store,packets,actor,{hash,ClimbingExplor
     WHERE actor=$1 AND mutation_id=ANY($2::uuid[]) AND request->>'operation'='PUBLISH_OWNER_TRACE'`,
   [actor,[...editions.keys()]])
   assert.equal(decisions.rows.length,editions.size,'missing owner trace')
-  const traces=new Map()
+  const traces=new Map(),approved=[]
   for(const {mutation_id,request,request_sha256} of decisions.rows){
     assert.equal(hash(request),request_sha256)
     assert.deepEqual(request.edition,editions.get(mutation_id))
     const {trace,receipt,inspection}=request.edition
     assert.ok(trace.version===mutation_id&&inspection.decision==='approve'&&inspection.original===trace.original&&
       inspection.clean===trace.clean&&receipt.sha256===trace.clean&&inspection.render===trace.render)
-    for(const id of request.parents)traces.set(id,[...traces.get(id)??[],{...trace,backgroundId:receipt.assetId}])
+    approved.push(request)
+  }
+  const links=await store.traceRevisionLinks(client,projected,approved.map(r=>r.edition.trace))
+  for(const {parents,edition:{trace,receipt}} of approved){
+    for(const id of parents)traces.set(id,[...traces.get(id)??[],{...trace,backgroundId:receipt.assetId,revisionLinks:links.get(trace.version)}])
   }
   return new ClimbingExplorerIndex(projected.map((record,i)=>({record,documentaryPhotos:rows[i].documentary??undefined,
     updatedAt:new Date(rows[i].updated_at).toISOString(),ownerTraces:traces.get(record.id)??[]})),new Map(),'trace')
