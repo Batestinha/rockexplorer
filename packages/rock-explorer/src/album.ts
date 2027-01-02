@@ -242,6 +242,12 @@ export function guideAlbum(item: Item, rows: Item[], failed = new Set<string>())
 
 // A guide photo is the immutable annotated crop. Its labels are printed in
 // the pixels and are independent of any editor's rendered topo numbering.
+export function climbPlate(m:Media) {
+  return m.id==='climb-plate:'+m.sha256 && hash(m.sha256) && m.provider==='CATALOG' &&
+    m.kind==='PHOTO' && m.status==='READY' && !m.presentation && !m.publication &&
+    !m.imageView && !m.preparation && !m.documentaryPhoto && !m.source && !m.revisionId
+}
+
 export function printedPhoto(m?:Media) {
   return !!m && m.kind==='PHOTO' && m.provider==='CATALOG' && m.status==='READY'
     && hash(m.sha256) && (m.id==='guide-photo:'+m.sha256 || m.id==='guide-plate:'+m.sha256) && !m.publication && !m.documentaryPhoto
@@ -256,7 +262,7 @@ function sourcePanel(image:Media) {
 }
 
 export function printedMembers(holder: Item | undefined, image: Media) {
-  if (!holder || !printedPhoto(image)) return []
+  if (!holder || (!climbPlate(image)&&!printedPhoto(image))) return []
   const links=holder.view?.media?.filter(m=>m.id===image.id && m.sha256===image.sha256)
   if(links?.length!==1)return []
   const [link]=links
@@ -265,11 +271,16 @@ export function printedMembers(holder: Item | undefined, image: Media) {
       link.kind!=='PHOTO'||link.status!=='READY'||link.documentaryPhoto)return []
   }
   const ids=link.problemIds
+  if(climbPlate(image)){
+    return ids?.length===1&&ids[0]===holder.id&&['ROUTE','PROBLEM'].includes(holder.kind)&&
+      !!image.assetId&&link.assetId===image.assetId&&link.status==='READY'&&link.kind==='PHOTO'&&
+      !link.documentaryPhoto&&!link.versionId&&!link.source?ids:[]
+  }
   return ids && ids.length<=64 && new Set(ids).size===ids.length ? ids : []
 }
 
 export function printedNumber(problem: Item | undefined, parent: string, image: Media, holder?: Item) {
-  if (!problem || !['PROBLEM','ROUTE'].includes(problem.kind) ||
+  if (climbPlate(image) || !problem || !['PROBLEM','ROUTE'].includes(problem.kind) ||
       problem.details.verification?.unverified.some(m=>m.field==='printedLabel')) return
   const ids=printedMembers(problem,image)
   if (!ids.includes(problem.id)) return
@@ -326,7 +337,7 @@ export function fullFrames(item: Item, slides: Slide[], failed: Set<string>) {
   const seen = new Set<string>()
   const result: Slide[] = []
   for (const slide of slides) {
-    const frame = slide.kind === 'PHOTO' && !item.details.uploadedPhotos?.some(u=>u.id===slide.id&&u.sha256===slide.sha256) && !slide.publication && !slide.documentaryPhoto && !printedPhoto(slide)
+    const frame = slide.kind === 'PHOTO' && !item.details.uploadedPhotos?.some(u=>u.id===slide.id&&u.sha256===slide.sha256) && !slide.publication && !slide.documentaryPhoto && !printedPhoto(slide) && !climbPlate(slide)
       && sources.map(ref => ref.frames?.[slide.sha256!]).find(Boolean)
     if (!frame || failed.has(frame.raster)) result.push(slide)
     else if (!seen.has(frame.raster)) {
@@ -404,7 +415,8 @@ function originalPairs(item:Item) {
 function standardPhotos(item: Item, failed: Set<string>): Slide[] {
   item=cited(item)
   const pairs=originalPairs(item)
-  const ready = item.media.filter(m => (eligible(m)||pairs.has(m)) && !failed.has(m.sha256!))
+  const ready = item.media.filter(m => (!m.id.startsWith('climb-plate:')||
+    (climbPlate(m)&&printedMembers(item,m).length===1)) && (eligible(m)||pairs.has(m)) && !failed.has(m.sha256!))
   // The reader can explicitly pair alternate crops with a complete ordered set.
   // Never discard an independent viewpoint or suppress a fallback on failure.
   const sequence=new Map<string,number>(), redundant=new Set<string>()
@@ -437,7 +449,7 @@ function standardPhotos(item: Item, failed: Set<string>): Slide[] {
   for (const m of ready) {
     // Map figures and their source pages have independent identities, even
     // when an image is also referenced as the background for a topo.
-    if (m.id==='guide-plate:'+m.sha256 || m.kind === 'SOURCE_MAP' || m.kind === 'GUIDE_DRAWING' || m.documentaryPhoto) {
+    if (climbPlate(m) || m.id==='guide-plate:'+m.sha256 || m.kind === 'SOURCE_MAP' || m.kind === 'GUIDE_DRAWING' || m.documentaryPhoto) {
       separate.push(m)
       continue
     }
@@ -520,7 +532,7 @@ function standardPhotos(item: Item, failed: Set<string>): Slide[] {
       return item.details.uploadedPhotos.some(u=>u.id===m.id&&u.sha256===m.sha256)
 
     if (redundant.has(m.sha256!) && m.kind==='PHOTO' && !m.documentaryPhoto && !m.publication &&
-      !m.beforeCleanup && !printedPhoto(m)) return false
+      !m.beforeCleanup && !printedPhoto(m) && !climbPlate(m)) return false
     if (!complete || m.kind !== 'PHOTO' || !prepared(m) || m.documentaryPhoto) return true
     const binding = bindings.get(m.id)
     return !(binding?.sha256 === m.sha256 && binding.problemIds?.length && binding.problemIds.every(id=>covered.has(id)))
@@ -949,7 +961,7 @@ function guideViews(item:Item,slides:Slide[],failed:Set<string>) {
       printedMembers(item,v).every(id=>ids.includes(id)))
     if(matches.length===1&&printed.length===1)hidden.add(guide.sha256!)
   }
-  return views.filter(m=>m.id==='guide-plate:'+m.sha256||m.kind!=='PHOTO'||m.documentaryPhoto||!hidden.has(m.sha256!))
+  return views.filter(m=>climbPlate(m)||m.id==='guide-plate:'+m.sha256||m.kind!=='PHOTO'||m.documentaryPhoto||!hidden.has(m.sha256!))
 }
 
 function linesFor(lines:GuideLine[],routes:{climbId:string}[],crop:Panel){

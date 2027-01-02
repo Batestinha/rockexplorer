@@ -45,6 +45,39 @@ class FormationIndex(unittest.TestCase):
     def verify(self, **args):
         index.verify(dict(self.packet, **args), lambda _: [self.row], self.pins)
 
+    def test_direct_plate(self):
+        for step in self.steps:
+            r = step['state']['record']
+            r.update(sources=[self.source_ref], media=[])
+            r['climb'] = dict(r['climb'], drawings=[])
+        self.row['ancestry'] = dict(sector=dict(id=self.sector, revision=3),
+                                    area=dict(id=r['climb']['areaId'], revision=1),
+                                    region=dict(id=r['climb']['regionId'], revision=2))
+        policy = dict(documents=[dict(id=self.digest, authorized=True, edition=dict(title='Shared'))], web={})
+        args = (lambda _: [copy.deepcopy(self.row)], self.pins, policy, [self.digest])
+        proof, audit = index.plate_source(*args, self.digest, self.source, self.child, 2)
+        self.assertEqual(proof['context']['revision'], 3)
+        self.assertEqual(proof['listing']['page'], self.digest[:16]+'-6')
+        self.assertNotIn('changes', str(proof))
+        self.assertIn('changes', audit['rows'][0])
+        panel = dict(hash='a'*64, crop='b'*64, receipt='c'*64, byteSize=100, assetId=str(uuid4()),
+                     page=7, caption='Fixture')
+        asset = dict(sha256=panel['hash'], mimeType='image/jpeg',
+                     **{k: panel[k] for k in ('assetId', 'byteSize', 'receipt')})
+        v = dict(panels=[panel], **{k: proof[k] for k in ('subjectId', 'context', 'listing')})
+        packet = dict(self.packet, operation='AMEND', edits=[dict(field='climbPlate', value=v)],
+                      plan=dict(subject='climbPlate', sectorId=self.sector,
+                                actions=[dict(recordId=self.child, revision=2, decision='enrich')]))
+        verify = lambda **delta: index.verify_plate(packet, *args, {panel['crop']: dict(asset, **delta)})
+        self.assertEqual(verify(), audit)
+        for delta in [dict(receipt='0'*64), dict(assetId=str(uuid4())), dict(web={}), dict(byteSize=1)]:
+            with self.assertRaises(ValueError):
+                verify(**delta)
+        for target, delta in [(policy, dict(held=[self.digest])), (v, dict(subjectId=self.child)),
+                              (v['listing'], dict(manifest='d'*64)), (v['context'], dict(revision=4))]:
+            with patch.dict(target, delta), self.assertRaises(ValueError):
+                verify()
+
     def test_exact(self):
         self.verify()
         proof = index.resolve([self.row], self.pins, self.digest, self.source)[self.child]

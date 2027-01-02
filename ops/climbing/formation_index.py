@@ -140,6 +140,25 @@ def apply_revision(state, step, item, original, source, guide):
                 'Missing sealed parent transition for ' + r['id'])
         return dict(state, record=dict(r, revision=r['revision'] + 1, climb=expected),
                     corrections=dict(state['corrections'], climb=expected))
+    if plan['subject'] == 'climbPlate':
+        # Reconstruct the exact additive operation. A previous plate must
+        # never strand a listing when its physical parent is identified.
+        action, = plan['actions']
+        edit, = p['edits']
+        v = edit['value']
+        require(action['recordId'] == r['id'] and action['revision'] == r['revision']
+                and action['decision'] == 'enrich' and edit['field'] == 'climbPlate'
+                and action['finding'] == edit['finding'] == sha(canonical([edit['assessment'], v]))
+                and v['subjectId'] == r['sources'][0]['subjectId']
+                and v['listing']['beforeEvidence'] == claim['claimIds'][0]
+                and p['review'] == sha(canonical(plan)), 'Unbound listing plate')
+        media = r['media'] + [dict(id='climb-plate:' + m['hash'], assetId=m['assetId'], kind='PHOTO',
+                            provider='CATALOG', status='READY', revision=1, problemIds=[r['id']],
+                            sha256=m['hash'], byteSize=m['byteSize'], mimeType='image/jpeg',
+                            attribution=m['caption'] + ' · ' + guide + ' · PDF p. ' + str(m['page']))
+                            for m in v['panels']]
+        return dict(state, record=dict(r, revision=r['revision'] + 1, media=media),
+                    corrections=dict(state['corrections'], media=media))
     require(plan['subject'] == 'climbing', 'Unsupported witness amendment')
     matches = [(a, e) for a, e in zip(plan['actions'], p['edits']) if a['recordId'] == r['id']]
     require(len(matches) == 1, 'Expected one grade action for the witness')
@@ -341,3 +360,49 @@ def retired_positions(packet, pairs, query, pins, sql):
                 fields['parentId'] == entry['sector'] == packet['plan']['sectorId'],
                 'Different original, source, subject or sector for ' + rid)
     return rows
+
+
+def plate_source(query, pins, policy, authorized, original, source, rid, revision):
+    """Only public references leave the pinned CREATE and change-history check."""
+    docs = [d for d in policy['documents'] if d['id'] == original]
+    require(authorized == [original] and original not in policy['web'] and original not in policy.get('held', [])
+            and len(docs) == 1 and docs[0].get('authorized') is True, 'Use one authorized, unheld index PDF')
+    rows = history(query, {rid: revision})
+    proof = resolve(rows, pins, original, source)[rid]
+    row, = rows
+    record = row['changes'][-1]['state']['record']
+    require(proof['guide'] in [(docs[0].get('edition') or {}).get(k) for k in ('title', 'file')]
+            and record['sources'] == row['claim']['fields']['sources'], 'Changed listing citation')
+    ancestry = row['ancestry']
+    public = dict(original=original, sourceId=source, subjectId=record['sources'][0]['subjectId'],
+                  guide=proof['guide'], sectorId=proof['sectorId'],
+                  context=dict(revision=ancestry['sector']['revision'], area=ancestry['area'], region=ancestry['region']),
+                  listing={k: proof[k] for k in ('manifest', 'beforeEvidence', 'page')},
+                  ownership=record['climb']['ownership'], drawingCount=len(record['climb']['drawings']),
+                  mediaCount=len(record['media']))
+    return public, dict(rows=rows, packets=row.pop('packets'))
+
+
+def verify_plate(packet, query, pins, policy, authorized, assets):
+    require(packet['operation'] == 'AMEND' and packet['plan']['subject'] == 'climbPlate'
+            and len(packet['plan']['actions']) == len(packet['edits']) == 1,
+            'Use a single climbPlate amendment')
+    a, = packet['plan']['actions']
+    e, = packet['edits']
+    v = e['value']
+    proof, audit = plate_source(query, pins, policy, authorized, packet['original'], packet['sourceId'],
+                                a['recordId'], a['revision'])
+    require(e['field'] == 'climbPlate' and a['decision'] == 'enrich'
+            and proof['sectorId'] == packet['plan']['sectorId'] and proof['guide'] == packet['guide']
+            and all(canonical(proof[k]) == canonical(v[k]) for k in ('subjectId', 'context', 'listing')),
+            'Reinspect plateSourceId. Listing evidence, source subject or ancestry changed')
+    panels = v['panels']
+    require(1 <= len(panels) == len(assets) <= 32 and len({m['crop'] for m in panels}) == len(panels),
+            'Stage only the reviewed PDF crops')
+    for panel in panels:
+        asset = assets.get(panel['crop'])
+        require(asset and 'web' not in asset and asset['mimeType'] == 'image/jpeg'
+                and asset['sha256'] == panel['hash']
+                and all(asset[k] == panel[k] for k in ('assetId', 'byteSize', 'receipt')),
+                'Missing or changed plate stage receipt')
+    return audit

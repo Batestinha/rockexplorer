@@ -13,7 +13,7 @@ import { grade, isClimb, label, marked, useRead, type Entry, type Item, type Pag
 
 import { climbNotes, legendPath, type Note } from './legend'
 import { linkedTopo, topoKey, type TopoChoice } from './album'
-import { markedView, guideKey, pairedOriginal, fullFrames, originalFallback, printedPhoto, printedMembers, printedNumber, guideAlbum, guidePlace, placeMapViews, photos, photoPanels, splitPhoto, preferPanels, linkedSheet, coversNumbering, sameNumbering, type Slide, type Sheet } from './album'
+import { climbPlate, markedView, guideKey, pairedOriginal, fullFrames, originalFallback, printedPhoto, printedMembers, printedNumber, guideAlbum, guidePlace, placeMapViews, photos, photoPanels, splitPhoto, preferPanels, linkedSheet, coversNumbering, sameNumbering, type Slide, type Sheet } from './album'
 
 function mapPurpose(image: Slide,t: Context['t']) {
   switch(image.source?.purpose){
@@ -485,7 +485,7 @@ function Photo({ctx,item,rows,guide,album,current,index,stack,setPosition,siblin
     image.reviewed ? 0 : image.layer ? lineLabel(a.climbId)!.localeCompare(lineLabel(b.climbId)!,undefined,{numeric:true}) : a.number-b.number)
   const active=focused??item.id
   const printed=printedPhoto(image)
-  const kind = image.documentaryPhoto ? t('Documentary photo','Fotografia documental') : image.frame || image.beforeCleanup ? t('Guide reference','Referência do guia') : original ? originalLabel : image.id==='guide-plate:'+image.sha256 ? t('Marked illustration','Ilustração marcada') : printed ? t('Guide photo','Foto do guia') : label(t, image.kind)
+  const kind = climbPlate(image) ? t('Marked original · No digital overlay','Original marcado · Sem sobreposição digital') : image.documentaryPhoto ? t('Documentary photo','Fotografia documental') : image.frame || image.beforeCleanup ? t('Guide reference','Referência do guia') : original ? originalLabel : image.id==='guide-plate:'+image.sha256 ? t('Marked illustration','Ilustração marcada') : printed ? t('Guide photo','Foto do guia') : label(t, image.kind)
   const references=guideKey(item,image,rows)
   const mapLinks=image.kind==='SOURCE_MAP' && <>
     <p className="rx-dim">{mapNotice(image,t)}</p>
@@ -501,7 +501,7 @@ function Photo({ctx,item,rows,guide,album,current,index,stack,setPosition,siblin
   </Button>
   const photo = render(picture,kind+' · '+item.name,stack&&!large,Boolean(lighting)&&!natural,active,
     t('Loading topo…','A carregar o croqui…'))
-  const bound=!measuring && !legend && !printed ? depicted(item,image) : []
+  const bound=!measuring && !legend && !printed && !climbPlate(image) ? depicted(item,image) : []
   return <>
     {rock && <Button flat onClick={()=>ctx.navigate('explore',{selected:rock.id})}>{rock.name}</Button>}
     <figure className="rx-gallery">

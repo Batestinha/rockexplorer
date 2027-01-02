@@ -51,6 +51,17 @@ export async function checkAncestry(query,base,commit){
   const audit=new Map([['formation',{rows,packets}]])
   const member={id,revision:3,kind,name,label:'A',page:base.original.slice(0,16)+'-2',
     beforeEvidence:initial.contributions[0].claimIds[0],evidence:digest('reading')}
+  // The listing page and the separately assessed image need not coincide.
+  const hash=digest('plate')
+  const plate=request('climbPlate',id,3,{context:scope,subjectId:direct.record.sources[0].subjectId,
+    listing:{manifest:digest('manifest'),beforeEvidence:member.beforeEvidence,page:member.page},
+    panels:[{page:4,hash,crop:digest('png'),byteSize:90,receipt:digest('stage'),caption:'Fixture',
+      assetId:[hash.slice(0,8),hash.slice(8,12),'5'+hash.slice(13,16),'a'+hash.slice(17,20),hash.slice(20,32)].join('-')}]})
+  delete plate.plan.context
+  plate.plan.actions[0].decision='enrich'
+  plate.review=digest(plate.plan)
+  const illustrated=revise(moved,plate,core,audit).get(id)
+  assert.deepEqual(illustrated.record.climb,direct.record.climb)
   const parent=randomUUID()
   const create=request('physicalParent',parent,0,{name:'Fixture block',kind:'BOULDER',
     stage:'DEVELOPMENT_ADVANCED',members:[member]})
@@ -69,6 +80,22 @@ export async function checkAncestry(query,base,commit){
     const damaged=structuredClone(audit)
     change(damaged.get('formation'))
     assert.throws(()=>revise(moved,create,core,damaged))
+    assert.throws(()=>revise(moved,plate,core,damaged))
+  }
+  if(process.argv[3]==='plate'){
+    await commit(plate)
+    const current=await graph()
+    assert.deepEqual(current.get(id),illustrated)
+    create.edits[0].value.members[0].revision=4
+    create.plan.actions[0].finding=create.edits[0].finding=digest([create.edits[0].assessment,create.edits[0].value])
+    create.review=digest(create.plan)
+    await commit(create)
+    await commit(request('hierarchy',id,4,{mode:'move',from:{id:sectorId,revision:2},to:{id:parent,revision:1}}))
+    const result=(await graph()).get(id).record
+    assert.deepEqual(result.media,illustrated.record.media)
+    assert.equal(result.climb.rockId,parent)
+    console.log('PASS signed reparent, exact plate, later formation and independent move')
+    return
   }
   await commit(create)
   const withParent=await graph()

@@ -775,10 +775,11 @@ export const formationPacketsSQL=`SELECT mutation_id id,request_sha256 digest,re
  AND response->'sectorId'=request#>'{p,plan,sectorId}' AND request->>'after' ~ '^[0-9a-f]{64}$'`
 
 async function loadFormationHistory(query,graph,p,histories){
-  const targets=p.plan.subject==='physicalParent'?p.edits.flatMap(e=>e.value.members.map(m=>m.id)):
+  const plate=p.plan.subject==='climbPlate'
+  const targets=plate?p.plan.actions.map(a=>a.recordId):p.plan.subject==='physicalParent'?p.edits.flatMap(e=>e.value.members.map(m=>m.id)):
     p.plan.actions.filter((a,i)=>p.edits[i].value.mode==='move').map(a=>a.recordId)
   assert(targets.length<=128,'Too many formation dependencies')
-  const ids=targets.filter(id=>graph.get(id)?.corrections.climb)
+  const ids=targets.filter(id=>plate||graph.get(id)?.corrections.climb)
   if(!ids.length)return
   const rows=(await query(formationHistorySQL,[ids])).rows
   const keys=[...new Set(rows.flatMap(r=>r.changes.filter(e=>e.revision>1&&e.actor===actor).map(e=>e.mutation)))]
@@ -796,7 +797,8 @@ function directAncestry(graph,state,p,core,histories){
   const {rows,packets}=histories.get('formation')??{}
   const row=rows?.find(x=>x.id===r.id)
   assert(row?.revision===r.revision&&row.changes.length===r.revision,'Incomplete formation history '+r.id)
-  const {revision,area,region}=p.plan.context
+  const plate=p.plan.subject==='climbPlate'
+  const {revision,area,region}=plate?p.edits[0].value.context:p.plan.context
   assert.deepEqual(row.ancestry,{sector:{id:p.plan.sectorId,revision},area,region},'Stale formation ancestry '+r.id)
   let current=row.changes[0].state
   const claim=row.claim
@@ -823,7 +825,9 @@ function directAncestry(graph,state,p,core,histories){
         g.operation===q.operation&&g.destination==='rockdb'&&g.manifest===digest&&g.importer===q.importer&&
         g.request===q.request&&g.scope===q.scope&&g.original===q.original&&g.sector===q.plan.sectorId&&
         g.actions===q.plan.actions.length&&g.actions===q.edits.length,'Unbound formation amendment '+r.id)
-      if(q.plan.subject==='placeTree'){
+      if(q.plan.subject==='climbPlate'){
+        current=appendPlate(current,q,claim.claimIds[0],core)
+      }else if(q.plan.subject==='placeTree'){
         const {areaId,regionId}=e.state.record.climb
         assert(e.reparent&&hex(q.plan.context.seal)&&!q.plan.actions.some(a=>a.recordId===r.id)&&
           (prev.climb.areaId!==areaId||prev.climb.regionId!==regionId),'Unproven parent edit '+r.id)
@@ -843,10 +847,66 @@ function directAncestry(graph,state,p,core,histories){
     assert(isDeepStrictEqual(current,e.state),'Unexpected formation change '+r.id+' r'+revision)
   }
   assert(isDeepStrictEqual(current,state),'Stale formation proof '+r.id)
-  assert.deepEqual(state.corrections.climb,r.climb,'Unbound ancestry correction')
+  if(!plate||Object.hasOwn(state.corrections,'climb'))assert.deepEqual(state.corrections.climb,r.climb,'Unbound ancestry correction')
   assert.deepEqual({...claim.fields.climb,areaId:r.climb.areaId,regionId:r.climb.regionId},r.climb,
     'Physical ownership changed')
   return claim.claimIds[0]
+}
+
+// A plate belongs only to the assessed listing. The dedicated identity
+// keeps it out of formation albums, tracing intake and tone derivatives.
+// Replay the same narrow transition when checking later ancestry changes.
+function appendPlate(state,p,evidence,core){
+  assert(p.operation==='AMEND'&&p.plan.actions.length===1&&p.edits.length===1,'One listing per plate decision')
+  const [a]=p.plan.actions,[e]=p.edits,{assessment,value}=e
+  assert.deepEqual(e,{field:'climbPlate',assessment,value,finding:a.finding})
+  assert(a.decision==='enrich'&&hex(assessment)&&a.finding===digestValue([assessment,value]),'Unbound plate assessment')
+  const {context,subjectId,listing,panels}=value
+  assert.deepEqual(value,{context,subjectId,listing,panels})
+  const {area,region,revision}=context
+  assert.deepEqual(context,{area,region,revision})
+  const r=available(state),c=r.climb
+  assert(a.recordId===r.id&&a.revision===r.revision&&!r.generated&&['ROUTE','PROBLEM'].includes(r.kind)&&
+    c?.ownership==='SECTOR'&&!c.rockId&&!c.routeId&&c.sectorId===p.plan.sectorId&&r.parentId===c.sectorId&&
+    c.areaId===area.id&&c.regionId===region.id,'Stale or misplaced direct listing')
+  const [source]=r.sources
+  assert(hex(evidence)&&hex(listing.manifest)&&typeof listing.page==='string'&&listing.page.startsWith(p.original.slice(0,16)+'-')&&
+    uuid(subjectId)&&r.sources.length===1&&source.kind==='file'&&!source.url&&source.guide===p.guide&&
+    source.sourceId===p.sourceId&&source.subjectId===subjectId,'Expected exact file, subject and signed listing')
+  assert.deepEqual(listing,{beforeEvidence:evidence,manifest:listing.manifest,page:listing.page})
+  assert(!state.createdByHuman&&!state.confirmations?.length&&!state.routeHistory&&!state.suppressedMediaIds&&
+    !state.providerMedia&&!state.priorEditions&&!r.verification&&!r.sourceResolution?.unresolved.length&&
+    !c.drawings.length&&!r.presentation,'Protected or unresolved listing')
+  assert.deepEqual(state.corrections.media??[],r.media,'Existing media is not a reviewed plate')
+  assert(Array.isArray(panels)&&panels.length>=1&&panels.length<=32,'Use 1–32 ordered marked originals')
+  const seen=new Set(r.media.map(m=>m.assetId))
+  const media=[...r.media]
+  for(const panel of panels){
+    const {hash,page,crop,receipt,assetId,byteSize,caption}=panel
+    assert.deepEqual(panel,{hash,page,crop,receipt,assetId,byteSize,caption})
+    assert(hex(hash)&&hex(crop)&&hex(receipt)&&Number.isSafeInteger(byteSize)&&byteSize>0&&
+      Number.isSafeInteger(page)&&page>0&&typeof caption==='string'&&caption&&caption===caption.trim()&&
+      !seen.has(assetId),'Invalid or duplicate marked plate')
+    assert.equal(assetId,[hash.slice(0,8),hash.slice(8,12),'5'+hash.slice(13,16),
+      'a'+hash.slice(17,20),hash.slice(20,32)].join('-'),'Plate identity differs from staged digest')
+    seen.add(assetId)
+    media.push({id:'climb-plate:'+hash,assetId,kind:'PHOTO',provider:'CATALOG',status:'READY',
+      revision:1,problemIds:[r.id],sha256:hash,byteSize,mimeType:'image/jpeg',
+      attribution:caption+' · '+p.guide+' · PDF p. '+page})
+  }
+  const next={...state,corrections:{...state.corrections,media}}
+  next.record=core.resolveRecordState(next)
+  assert.deepEqual(next.record,{...r,revision:r.revision+1,media},'Climb plate changed unrelated fields')
+  assert.deepEqual(core.RecordStateSchema.parse(next),next)
+  return next
+}
+
+function climbPlate(graph,p,core,histories){
+  const [a]=p.plan.actions,state=graph.get(a.recordId)
+  const sector=available(graph.get(p.plan.sectorId))
+  assert(sector.kind==='SECTOR'&&sector.revision===p.edits[0].value.context.revision,'Stale plate sector')
+  const evidence=directAncestry(graph,state,p,core,histories)
+  return new Map([[a.recordId,appendPlate(state,p,evidence,core)]])
 }
 
 // A physical parent is a sector amendment. Witnesses are read dependencies,
@@ -5786,6 +5846,8 @@ function administrative(graph,p,core){
 }
 
 export function revise(graph,p,core,histories=new Map()){
+  if(p.plan.subject==='climbPlate')return climbPlate(graph,p,core,histories)
+  assert(!p.edits.some(e=>e.field==='climbPlate'),'Use the dedicated climbPlate subject')
   if(p.plan.subject==='administrative')return administrative(graph,p,core)
   assert(!p.edits.some(e=>e.field==='administrative'),'Use the administrative subject')
   if(p.plan.subject==='fixtureRetirement')return retireFixtures(graph,p,core,histories)
@@ -6138,7 +6200,7 @@ async function run(){
       const photos=audited.filter(id=>histories.get(id)?.some(e=>e.field==='climb'&&!e.machine))
       if(photos.length)for(const row of (await query(treePhotoSQL,[photos])).rows)histories.get(row.record_id).push(row)
     }
-    if(formation||repair)await loadFormationHistory(query,graph,p,histories)
+    if(formation||repair||p.plan.subject==='climbPlate')await loadFormationHistory(query,graph,p,histories)
     const beforeAliasesForFormation=formation?await aliases():[]
     assert(!beforeAliasesForFormation.length,'Formation identity already aliased')
     let beforeAliases=repair?await aliases():[]
@@ -6353,7 +6415,7 @@ async function run(){
     // additional grouping, adoption or dependent write in the same transaction.
     const aliasOnly=adopted.size===1
     await store.persistGraph(client,{id:actor,decisionId:grant.id},p.request,graph,changes,adopted,reviewing?'ACCEPT_REVIEW':'EDIT',p.request,
-      decline||independent||spatial||p.plan.subject==='administrative'||(tree&&!aliasOnly)||formation||fixture)
+      decline||p.plan.subject==='climbPlate'||independent||spatial||p.plan.subject==='administrative'||(tree&&!aliasOnly)||formation||fixture)
     if(proofs.length){
       const {ApproachEvidenceLedger}=await import('../services/climbing-api/dist/approach-ledger.js')
       await ApproachEvidenceLedger.markReferenced(client,proofs,p.request)

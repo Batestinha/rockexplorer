@@ -9,11 +9,12 @@ import assert from 'node:assert/strict'
 import pg from 'pg'
 import * as core from '../dist/climbing/record-state.js'
 const access=process.argv[2]==='access'
+const plate=process.argv[2]==='plate'
 const doc=process.argv[2]==='documentary'
 const panel=process.argv[2]==='panel'
 const ancestry=process.argv[2]==='ancestry'
 const variant=process.argv[2]==='variant'
-const {graph,id,p,grant,created,seed,changes}=variant?await import('./guide-variant-check.mjs'):panel?await import('./guide-panel-check.mjs'):doc?await import('./guide-documentary-check.mjs'):access
+const {graph,id,p,grant,created,seed,changes}=plate?await import('./guide-climb-plate-check.mjs'):variant?await import('./guide-variant-check.mjs'):panel?await import('./guide-panel-check.mjs'):doc?await import('./guide-documentary-check.mjs'):access
   ? await import('./guide-access-check.mjs')
   : await import('./guide-parent-check.mjs')
 const connectionString='postgresql://postgres@127.0.0.1/review_fixture'
@@ -87,6 +88,19 @@ try{
   }else assert.deepEqual(after.filter(x=>x.id!==id),before.filter(x=>x.id!==id))
   const actual=after.find(x=>x.id===id).state
   assert.deepEqual(actual,created)
+  if(plate){
+    const {ClimbingStore}=await import('../services/climbing-api/dist/store.js')
+    const pool=new pg.Pool({connectionString,max:2})
+    try{
+      const index=await new ClimbingStore(pool).explorer(['PUBLIC'])
+      const item=index.item(id)
+      assert.deepEqual(item.view.media,created.record.media)
+      assert.deepEqual(item.media.map(m=>m.sha256),created.record.media.map(m=>m.sha256))
+      assert.deepEqual(item.view.record.climb,graph.get(id).record.climb)
+      assert.deepEqual(index.item(item.parentId).media,[])
+      console.log('PASS exact direct owner projection and unchanged sector')
+    }finally{await pool.end()}
+  }
   if(doc){
     const {ClimbingStore}=await import('../services/climbing-api/dist/store.js')
     const pool=new pg.Pool({connectionString,max:2})
@@ -107,7 +121,7 @@ try{
       }
     }finally{await pool.end()}
   }
-  assert.equal((await query('SELECT 1 FROM climbing.changes WHERE record_id=$1',[id])).length,doc?3:access||panel||variant?2:1)
+  assert.equal((await query('SELECT 1 FROM climbing.changes WHERE record_id=$1',[id])).length,doc?3:access||panel||plate||variant?2:1)
   assert.equal((await query('SELECT 1 FROM climbing.aliases')).length,0)
   console.log('PASS locked',p.plan.subject,'rehearsal, late rollback, isolated signed commit, untouched dependencies, no aliases and receipt')
   if(ancestry){

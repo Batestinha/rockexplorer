@@ -1,0 +1,54 @@
+--- a/authorize.py
++++ b/authorize.py
+@@ -337,2 +337,11 @@
+ def preflight(packet,chart,history=None):
++    if packet['plan']['subject']=='climbPlate':
++        from ops.formation_index import verify_plate
++        check(len(read(Path('plans.json'))['packets'])==1,'Use one isolated listing decision')
++        audit=verify_plate(packet,query,read(root/'formation-packets.json'),read(root/'library.json'),
++                           (root/'authorized').read_text().splitlines(),read(Path('assets.json')))
++        check(audit['rows'][0]['changes'][-1]['state']==chart[packet['plan']['actions'][0]['recordId']]['state'],
++              'Listing changed during inspection')
++        if history is not None:history['formation']=audit
++        return
+     if packet['plan']['subject']=='fixtureRetirement':
+@@ -763,1 +772,2 @@
++    check(original['plan']['subject']!='climbPlate','Use receipt lookup and a fresh reviewed plate decision')
+     check(original['plan']['subject']!='sourceMapSpread' or 'webMap' not in original['edits'][0]['value'],
+@@ -998,2 +1008,10 @@
++        if packet['plan']['subject']=='climbPlate':
++            plate=projected[rid]['climbPlate']
++            snapshot,=[x['state'] for x in read(folder/'after.json') if x['state']['record']['id']==rid]
++            check(digest(snapshot)==projected[rid]['after'] and plate['media']==snapshot['record']['media'] and
++                  plate['decision']==e['value'] and plate['assessment']==e['assessment'] and
++                  snapshot['record']['climb']==before[rid]['climb'] and plate['original']==packet['original'],
++                  'Plate readback differs from the signed decision')
++            done[-1]['climbPlate']=plate
+         if packet['plan']['subject']=='documentaryPhoto':
+             photo=projected[rid]['documentaryPhoto']
+--- a/project.py
++++ b/project.py
+@@ -160,2 +160,14 @@
++    if any('plateSourceId' in v for v in p['inspect']):
++        from ops.formation_index import plate_source
++        from authorize import root
++        check(len(rows)==1 and not read(Path('assets.json')),'Inspect a single listing without assets')
++        v,=p['inspect']
++        check(set(v)=={'id','revision','plateSourceId','inspectionId'} and type(v['revision']) is int
++              and all(literal(v[k])=="'"+v[k]+"'" for k in ('id','plateSourceId','inspectionId')),
++              'Use a fresh plate inspection and exact source UUID')
++        rows[0]['plateSource'],_=plate_source(query,read(root/'formation-packets.json'),
++            read(root/'library.json'),(root/'authorized').read_text().splitlines(),p['original'],
++            v['plateSourceId'],v['id'],v['revision'])
++        rows[0]['inspectionId']=v['inspectionId']
+     if any('formationSourceId' in v for v in p['inspect']):
+         from ops.formation_index import history as creation_history, resolve
+--- a/ops/project.mjs
++++ b/ops/project.mjs
+@@ -88,2 +88,6 @@
++      ...(p.plan.subject==='climbPlate'?{climbPlate:{original:p.original,sourceId:p.sourceId,guide:p.guide,
++        request:p.request,assessment:p.edits[i].assessment,decision:p.edits[i].value,media:next.record.media,
++        ownership:next.record.climb.ownership,rockId:next.record.climb.rockId,
++        drawingCount:next.record.climb.drawings.length}}:{}),
+       ...(p.plan.subject==='documentaryPhoto'?{documentaryPhoto:next.documentaryPhotos.find(m=>
+         m.sha256===p.edits[i].value.hash&&m.documentaryPhoto)}:{}),
