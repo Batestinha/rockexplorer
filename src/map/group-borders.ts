@@ -180,6 +180,12 @@ export type GroupBorderIndex={
   bounds(id:string):[number,number,number,number]|undefined;
   /** How many rocks with a position of their own the group holds, at any depth. */
   placed(id:string):number;
+  /** Whether `border` and `wash` answer at once: the shape is worked out already, or there is none to work out. */
+  ready(id:string):boolean;
+  /** Work out one shape on the way to this group's (a group needs those of the groups it holds first), and tell
+   * whether the group is ready now. One call is one shape, a few milliseconds, so a caller can spread a region over
+   * many turns (prepareGroupBorders) instead of holding the page still for all of it. */
+  prepare(id:string):boolean;
 };
 type Shaped={border:GroupBorder;wash:GroupBorder[]};
 const shapes=new Map<string,Shaped>(),SHAPE_CACHE=4000;
@@ -248,7 +254,56 @@ export function groupBorderIndex(places:readonly GroupMember[]):GroupBorderIndex
     }
     making.delete(id);made.set(id,result);return result;
   };
-  return {border,wash:id=>shaped(id)?.wash,bounds:id=>summary(id).box??undefined,placed:id=>summary(id).count};
+  const ready=(id:string)=>{const place=byId.get(id);return made.has(id)||!place||!isGroup(place.kind)||summary(id).count===0;};
+  const prepare=(id:string)=>{
+    if(ready(id))return true;
+    // The deepest group below that still lacks its shape: every call completes exactly one.
+    let at=id;const seen=new Set([id]);
+    for(;;){const next=(groups.get(at)??[]).find(child=>!seen.has(child)&&!ready(child));if(!next)break;seen.add(next);at=next;}
+    shaped(at);
+    return ready(id);
+  };
+  return {border,wash:id=>shaped(id)?.wash,bounds:id=>summary(id).box??undefined,placed:id=>summary(id).count,ready,prepare};
+}
+
+const clock=()=>typeof performance==='undefined'?Date.now():performance.now();
+type Idle={requestIdleCallback?:(run:()=>void,options?:{timeout:number})=>number;cancelIdleCallback?:(handle:number)=>void};
+/** Run when the page has a moment, and soon in any case. Returns how to call it off. */
+function whenFree(run:()=>void):()=>void{
+  const host=globalThis as typeof globalThis&Idle;
+  if(host.requestIdleCallback&&host.cancelIdleCallback){const handle=host.requestIdleCallback(run,{timeout:250});return ()=>host.cancelIdleCallback!(handle);}
+  const handle=setTimeout(run,16);return ()=>clearTimeout(handle);
+}
+/** Work out the shapes of these groups a little at a time, between the page's other work, and call `onReady` when
+ * some of them have become ready (at the end, and now and then on the way).
+ *
+ * Why: the shapes of a region and everything in it take a few hundred milliseconds on a desktop and seconds on a
+ * phone. Worked out in one go when a group is chosen, that held the page still right after the camera arrived, so the
+ * chosen group's marker stayed and what it holds did not appear until the tints were done (user, 2027-01-01: "the
+ * parent remains visible, the drill down is absent"). The markers never wait for a tint: draw only what is `ready`
+ * (shownGroupBorders with `readyOnly`) and let this fill in the rest. Returns how to stop. */
+export function prepareGroupBorders(index:GroupBorderIndex,ids:readonly string[],onReady:()=>void,
+  options:{/** Milliseconds of work a turn; at least one shape is made each turn. */budget?:number;
+    /** Milliseconds between two calls of `onReady` while work remains. */every?:number;
+    defer?:(run:()=>void)=>()=>void}={}):()=>void{
+  const pending=[...new Set(ids)].filter(id=>!index.ready(id));
+  if(!pending.length)return ()=>{};
+  const budget=options.budget??8,every=options.every??300,defer=options.defer??whenFree;
+  let stopped=false,cancel=()=>{},unannounced=false,announced=clock();
+  const turn=()=>{
+    if(stopped)return;
+    const started=clock();
+    while(pending.length){
+      index.prepare(pending[0]!);
+      // A shape made on the way to one group may have been all another one was waiting for.
+      for(let i=pending.length-1;i>=0;i--)if(index.ready(pending[i]!)){pending.splice(i,1);unannounced=true;}
+      if(clock()-started>=budget)break;
+    }
+    if(unannounced&&(!pending.length||clock()-announced>=every)){unannounced=false;announced=clock();onReady();}
+    if(pending.length&&!stopped)cancel=defer(turn);
+  };
+  cancel=defer(turn);
+  return ()=>{stopped=true;cancel();};
 }
 
 type Box=[[number,number],[number,number]];
@@ -284,9 +339,12 @@ export function groupBorderStyle(kind:GroupKind,active:boolean,colors:GroupBorde
   return {color:colors[kind],opacity:Number(opacity.toFixed(3)),order:level*10+(active?2:faded?-1:0)};
 }
 /** What the map's opening rules chose to show (container-footprints.ts `hierarchyContext`), as borders. While
- * browsing, the rules call every innermost open group active; a border is stronger only for a `chosen` group. */
-export function shownGroupBorders(shown:readonly {place:{placeId:string;name:string;kind:string;obsolete?:boolean|undefined};active:boolean;interactive:boolean;faded?:boolean|undefined}[],index:GroupBorderIndex,chosen=true):ShownGroupBorder[]{
+ * browsing, the rules call every innermost open group active; a border is stronger only for a `chosen` group.
+ * With `readyOnly`, a group whose shape is not worked out yet is left out instead of being worked out here: a map
+ * that must stay quick draws these and fills in the rest with prepareGroupBorders. */
+export function shownGroupBorders(shown:readonly {place:{placeId:string;name:string;kind:string;obsolete?:boolean|undefined};active:boolean;interactive:boolean;faded?:boolean|undefined}[],index:GroupBorderIndex,chosen=true,readyOnly=false):ShownGroupBorder[]{
   return shown.flatMap(({place,active,interactive,faded})=>{
+    if(readyOnly&&!index.ready(place.placeId))return [];
     const border=isGroup(place.kind)?index.border(place.placeId):undefined;
     return border?[{placeId:place.placeId,name:place.name,kind:place.kind as GroupKind,border,wash:index.wash(place.placeId),active:chosen&&active,interactive,
       ...(faded?{faded:true}:{}),...(place.obsolete?{obsolete:true}:{})}]:[];

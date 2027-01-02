@@ -1,5 +1,5 @@
 import {describe,it,expect} from 'vitest';
-import {hugPlane,groupBorderIndex,withGroupExtents,groupBorderFeatures,groupBorderStyle,shownGroupBorders,GROUP_BORDER_MARGINS,GROUP_BORDER_FADE,type GroupBorder} from '../src/map/group-borders.js';
+import {hugPlane,groupBorderIndex,withGroupExtents,groupBorderFeatures,groupBorderStyle,shownGroupBorders,prepareGroupBorders,GROUP_BORDER_MARGINS,GROUP_BORDER_FADE,type GroupBorder} from '../src/map/group-borders.js';
 import {containerFootprintGeoJson,updateContainerFootprints,hierarchyContext} from '../src/map/container-footprints.js';
 import {buildMapNodesV1,mapHierarchyExpansion,type HierarchyPlace} from '../src/map/hierarchy.js';
 import {placeSelection} from '../src/map/selection-camera.js';
@@ -304,3 +304,87 @@ describe('choosing a group on the map',()=>{
   });
 });
 
+
+describe('shapes worked out a little at a time',()=>{
+  // A region of two areas, three sectors with rocks and one sector with none: five shapes to work out.
+  const tree=():HierarchyPlace[]=>[place('R','REGION',null),place('A1','AREA','R'),place('A2','AREA','R'),
+    place('S1','SECTOR','A1'),place('S2','SECTOR','A1'),place('S3','SECTOR','A2'),place('S0','SECTOR','A2'),
+    place('k1','BOULDER','S1',at(10,10)),place('k2','BOULDER','S1',at(40,25)),place('k3','BOULDER','S2',at(300,80)),
+    place('k4','BOULDER','S3',at(1500,700)),place('k5','BOULDER','S3',at(1540,720)),place('gym','CLIMBING_FACILITY','R',at(5,5))];
+  const shown=(...ids:string[])=>ids.map(id=>({place:{placeId:id,name:id,kind:id[0]==='R'?'REGION':id[0]==='A'?'AREA':'SECTOR'},active:false,interactive:true}));
+  // Turns run by hand, one at a time, as the page would run them when it has a moment.
+  const turns=()=>{const queue:(()=>void)[]=[];return {queue,defer:(run:()=>void)=>{queue.push(run);return ()=>{const i=queue.indexOf(run);if(i>=0)queue.splice(i,1);};}};};
+
+  it('answers at once only for a group that is worked out, or that has nothing to draw',()=>{
+    const index=groupBorderIndex(tree());
+    expect(['R','A1','A2','S1','S2','S3'].map(index.ready)).toEqual([false,false,false,false,false,false]);
+    // Nothing placed below it, a rock, a gym, an unknown id: no shape to wait for.
+    expect(['S0','k1','gym','nowhere'].map(index.ready)).toEqual([true,true,true,true]);
+    expect(index.border('S1')).toBeDefined();
+    expect(index.ready('S1')).toBe(true);
+    expect(index.ready('A1')).toBe(false);
+  });
+  it('makes one shape a call, the groups a group holds before the group itself',()=>{
+    const index=groupBorderIndex(tree()),order:string[]=[];
+    for(let calls=1;calls<=9;calls++){
+      const before=['S1','S2','S3','A1','A2','R'].filter(index.ready);
+      const done=index.prepare('R');
+      order.push(...['S1','S2','S3','A1','A2','R'].filter(id=>index.ready(id)&&!before.includes(id)));
+      expect(order).toHaveLength(Math.min(calls,6));
+      if(done)break;
+    }
+    expect(order.at(-1)).toBe('R');
+    expect(order.indexOf('S1')).toBeLessThan(order.indexOf('A1'));
+    expect(order.indexOf('S2')).toBeLessThan(order.indexOf('A1'));
+    expect(order.indexOf('S3')).toBeLessThan(order.indexOf('A2'));
+    expect(index.prepare('R')).toBe(true);
+    // The same shapes as when they are asked for in one go.
+    const whole=groupBorderIndex(tree());
+    for(const id of ['R','A1','A2','S1','S2','S3']){expect(index.border(id)).toEqual(whole.border(id));expect(index.wash(id)).toEqual(whole.wash(id));}
+  });
+  it('draws only what is ready when asked to, and never works a shape out on the way',()=>{
+    const index=groupBorderIndex(tree());
+    expect(shownGroupBorders(shown('R','A1','S1'),index,true,true)).toEqual([]);
+    expect(['R','A1','S1'].map(index.ready)).toEqual([false,false,false]);
+    index.prepare('S1');
+    expect(shownGroupBorders(shown('R','A1','S1'),index,true,true).map(border=>border.placeId)).toEqual(['S1']);
+    // Without the flag it answers whole, as before.
+    expect(shownGroupBorders(shown('R','A1','S1'),index).map(border=>border.placeId)).toEqual(['R','A1','S1']);
+  });
+  it('spreads a region over turns and says when the shapes are ready',()=>{
+    const index=groupBorderIndex(tree()),{queue,defer}=turns();let said=0;
+    prepareGroupBorders(index,['R','A1','R'],()=>said++,{budget:0,defer});
+    // Nothing is worked out in the call itself: the page goes on first.
+    expect(queue).toHaveLength(1);
+    expect(index.ready('S1')).toBe(false);
+    let ran=0;
+    while(queue.length){queue.shift()!();ran++;expect(ran).toBeLessThan(20);}
+    // One shape a turn with no budget: three sectors, two areas, the region.
+    expect(ran).toBe(6);
+    expect(['R','A1','A2','S1','S2','S3'].every(index.ready)).toBe(true);
+    expect(said).toBeGreaterThanOrEqual(1);
+    expect(shownGroupBorders(shown('R','A1'),index,true,true)).toHaveLength(2);
+  });
+  it('works through several shapes in one turn while the budget lasts',()=>{
+    const index=groupBorderIndex(tree()),{queue,defer}=turns();let said=0;
+    prepareGroupBorders(index,['R'],()=>said++,{budget:60_000,defer});
+    queue.shift()!();
+    expect(queue).toHaveLength(0);
+    expect(index.ready('R')).toBe(true);
+    expect(said).toBe(1);
+  });
+  it('does nothing when every shape is ready, and stops when told to',()=>{
+    const index=groupBorderIndex(tree()),{queue,defer}=turns();let said=0;
+    index.border('R');
+    prepareGroupBorders(index,['R','S0','nowhere'],()=>said++,{defer});
+    expect(queue).toHaveLength(0);
+    const other=groupBorderIndex(tree());
+    const stop=prepareGroupBorders(other,['R'],()=>said++,{budget:0,defer});
+    queue.shift()!();
+    expect(queue).toHaveLength(1);
+    stop();
+    expect(queue).toHaveLength(0);
+    expect(other.ready('R')).toBe(false);
+    expect(said).toBe(0);
+  });
+});
