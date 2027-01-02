@@ -31,6 +31,10 @@ export async function signedCartography(db,store,url,packets){
   const snapshot=async()=>(await db.query('SELECT state FROM climbing.records ORDER BY id')).rows.map(x=>x.state)
   await new Promise(resolve=>server.listen('/authority/verify.sock',resolve))
   try{
+    if(url.pathname.startsWith('/cartography_')){
+      const {regionalPackets}=await import('./guide-regional-parking.mjs')
+      for(const kind of ['AREA','SECTOR'])packets.push(...await regionalPackets(db,kind))
+    }
     for(const nextPacket of packets){
       const p=typeof nextPacket==='function'?await nextPacket():nextPacket
       const {scope,request,operation,importer,original,plan}=p
@@ -39,7 +43,7 @@ export async function signedCartography(db,store,url,packets){
       const fixture=plan.subject==='fixtureRetirement'
       const proof=fixture?Object.fromEntries(p.edits.map(e=>[e.value.id,e.value])):plan.subject==='sourceMapSpread'
         ? {[p.sourceId]:(await db.query(mapDocumentSQL,[p.sourceId])).rows} : {[id]:history}
-      if(plan.subject==='placeAccess'){
+      if(plan.subject==='placeAccess'&&!p.edits[0].value.regionalParking){
         const b=p.edits[0].value.passageSource
         proof.accessScope=(await db.query(accessScopeSQL,[b?.areaId??id,plan.sectorId])).rows[0].scope
         if(b)proof.accessScope.passageSource=verifiedPassageSource((await db.query(passageSourceSQL,[b.sectorId,b.areaId])).rows[0])
@@ -48,6 +52,11 @@ export async function signedCartography(db,store,url,packets){
         proof[id]=(await db.query(accessSQL,[[id]])).rows
       }
       const v=p.edits[0].value
+      if(v.regionalParking){
+        const {regionalParkingSQL}=await import('./guide-revision.mjs')
+        proof.accessScope=(await db.query(regionalParkingSQL,[id,plan.sectorId,v.regionalParking.targetId])).rows[0].scope
+        proof.arrivalDocuments=(await db.query(mapDocumentSQL,[p.sourceId])).rows
+      }
       if(v.independentArea){
         proof.accessScope=(await db.query(accessScopeSQL,[v.independentArea.id,plan.sectorId])).rows[0].scope
         for(const {value} of p.edits)if(value.proofSha256)proof[value.proofSha256]=(await db.query(
@@ -140,6 +149,11 @@ export async function signedCartography(db,store,url,packets){
       parkingGrants=undefined
       assert.deepEqual((await run('lookup')).actions,plan.actions)
       const after=await snapshot()
+      if(v.regionalParking){
+        assert.deepEqual(after.filter(s=>s.record.id!==id),before.filter(s=>s.record.id!==id))
+        await (await import('./guide-regional-parking.mjs')).checkRegional(db,store,p,before,after,row)
+        continue
+      }
       if(v.independentArea){
         const parent=v.independentArea.id,ids=plan.actions.map(a=>a.recordId)
         const rest=list=>list.filter(s=>!ids.includes(s.record.id))

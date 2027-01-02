@@ -2558,7 +2558,161 @@ function independentAccess(graph,p,core,histories){
   return new Map([[r.id,next]])
 }
 
+// Migrated manual points are not deliveries. Only fill the missing parent
+// and append a separate resident reading. Never rewrite the field observation.
+export const regionalParkingSQL=`WITH RECURSIVE lot AS (
+ SELECT id,revision,state,state#>'{record,sectorIds}' links
+ FROM climbing.records WHERE id=$1 AND state#>>'{record,kind}'='PARKING'
+ AND state#>>'{record,visibility}'='PUBLIC'
+), audit AS (
+ SELECT c.*,l.revision head,l.state current_state,
+ first_value(c.state) OVER (ORDER BY c.revision) initial,
+ min(c.revision) OVER () first_revision
+ FROM lot l JOIN climbing.changes c ON c.record_id=l.id
+ WHERE c.revision>l.revision-512
+), birth AS (
+ SELECT a.revision,i.payload_sha256 digest
+ FROM audit a JOIN climbing.backfills b ON a.mutation_id=b.snapshot_id AND a.decision_id=b.snapshot_sha256
+ JOIN climbing.imported_records i ON i.snapshot_id=b.snapshot_id AND i.record_id=a.record_id
+ AND i.origin='rockdev' AND i.legacy_id='parkings:'||a.record_id
+ WHERE a.revision=a.first_revision AND a.actor='migration:climbing-core' AND a.operation='CREATE'
+ AND a.initial#>'{record,parentId}'='null' AND NOT a.initial ? 'regionalParking'
+ AND i.payload#>>'{data,id}'=a.record_id AND i.payload#>>'{data,tombstoned_at}' IS NULL
+ AND i.payload#>>'{data,provenance,source}'='MANUAL'
+ AND i.payload#>'{data,location}'=a.initial#>'{record,spatial,point}'
+ AND ARRAY(SELECT x.payload#>>'{data,place_id}' FROM climbing.imported_records x
+   WHERE x.record_id=a.record_id AND x.snapshot_id=b.snapshot_id AND x.origin='rockdev'
+   AND x.legacy_id LIKE 'parkingLinks:%' AND x.payload#>>'{data,parking_id}'=a.record_id ORDER BY 1)
+   =ARRAY(SELECT jsonb_array_elements_text(a.initial#>'{record,sectorIds}') ORDER BY 1)
+), lineage AS (
+ SELECT count(*)=max(head)-min(revision)+1 AND bool_and(coalesce(
+  (a.revision<>a.head OR a.state=a.current_state)
+  AND NOT a.state ?| ARRAY['confirmations','pendingCorrections','pendingUpdate','reviewHold','pendingCompletion','beforeArchiveStage']
+  AND (a.state->'corrections')-ARRAY['visibility','parentId']=(a.initial->'corrections')-ARRAY['visibility','parentId']
+  AND a.state#>'{record,sectorIds}'=a.initial#>'{record,sectorIds}'
+  AND a.state#>'{record,spatial}'=a.initial#>'{record,spatial}'
+  AND (a.revision=a.first_revision OR a.operation='EDIT' AND (
+   (a.actor IN ('service:rockexplorer:access-migration','service:rockexplorer:approach-terminals',
+      'service:rockexplorer:public-records','service:contract-v2')
+    AND (a.state#>'{record,parentId}'='null' AND NOT a.state ? 'regionalParking'
+     OR (a.actor='service:rockexplorer:approach-terminals' AND EXISTS (
+       SELECT FROM audit prior WHERE prior.revision=a.revision-1 AND prior.state->'regionalParking'=a.state->'regionalParking'
+       AND (prior.state #- '{record,revision}' #- '{record,parkingRoad}' #- '{derivations,parkingRoad}')=
+           (a.state #- '{record,revision}' #- '{record,parkingRoad}' #- '{derivations,parkingRoad}')))))
+   OR (a.actor='service:rockingest' AND m.request#>>'{grant,id}'=a.decision_id
+    AND m.request#>>'{grant,kind}'='SERVICE' AND m.request#>>'{grant,manifest}'=m.request_sha256
+    AND m.request#>>'{p,request}'=a.mutation_id::text AND m.request#>>'{p,contract}'='rockingest.guide-revision.v1'
+    AND m.request#>>'{p,plan,actions,0,recordId}'=a.record_id
+    AND m.request#>>'{p,edits,0,value,regionalParking,targetId}'=a.state#>>'{regionalParking,targetId}'
+    AND a.state#>>'{regionalParking,request}'=a.mutation_id::text))),false)) ok
+ FROM audit a LEFT JOIN climbing.mutations m USING(actor,mutation_id)
+), affected(id) AS (
+ SELECT record_id FROM climbing.read_dependencies WHERE target_id=$1
+ UNION SELECT d.record_id FROM climbing.read_dependencies d JOIN affected a ON d.target_id=a.id
+), needed(id) AS (
+ SELECT jsonb_array_elements_text(links) FROM lot UNION SELECT $3::text
+ UNION SELECT r.state#>>'{record,parentId}' FROM needed n JOIN climbing.records r ON r.id=n.id
+ WHERE r.state#>>'{record,parentId}' IS NOT NULL
+), deps AS (
+ SELECT r.id,r.revision,r.state#>>'{record,kind}' kind,r.state#>>'{record,parentId}' parent,
+ r.id IN (SELECT id FROM needed) member,
+ CASE WHEN r.state ?| ARRAY['reviewHold','pendingCorrections','pendingUpdate','pendingCompletion','beforeArchiveStage']
+  OR r.state#>>'{record,stage}' IN ('ARCHIVED','BUSTED') OR (r.state->'record') ? 'obsolete'
+  OR coalesce(r.state#>>'{record,review}','ACCEPTED')<>'ACCEPTED' THEN 'PROTECTED' ELSE 'UNCHANGED' END status
+ FROM climbing.records r WHERE r.id IN (SELECT id FROM needed UNION SELECT id FROM affected)
+ AND r.state#>>'{record,visibility}'='PUBLIC'
+)
+SELECT jsonb_build_object('id',l.id,'revision',l.revision,'parent',l.state#>'{record,parentId}',
+ 'links',l.links,'anchor',$2::text,'target',$3::text,'previous',l.state->'regionalParking',
+ 'origin',CASE WHEN (SELECT ok FROM lineage) THEN (SELECT to_jsonb(b) FROM birth b) END,
+ 'dependencies',(SELECT jsonb_agg(d ORDER BY id) FROM deps d),
+ 'inUse',EXISTS(SELECT FROM climbing.records r WHERE r.state#>>'{record,parkingId}'=l.id
+   AND r.state#>>'{record,stage}'<>'ARCHIVED') OR EXISTS(
+   SELECT FROM climbing.projection_references d JOIN climbing.records r ON r.id=d.record_id
+   WHERE d.target_id=l.id AND r.state#>>'{record,stage}'<>'ARCHIVED'),
+ 'aliased',EXISTS(SELECT FROM climbing.aliases a WHERE a.alias<>a.record_id AND a.alias IN (SELECT id FROM needed UNION SELECT l.id))) scope
+ FROM lot l WHERE l.links ? $2::text AND (SELECT count(*) FROM deps) BETWEEN 1 AND 2048
+ AND (SELECT count(*) FROM deps)=(SELECT count(*) FROM (SELECT id FROM needed UNION SELECT id FROM affected) x)`
+
+function regionalParking(graph,p,core,histories){
+  const [a]=p.plan.actions,[e]=p.edits,{assessment,value:v}=e
+  const {seal,sectorRevision,members,regionalParking:reading}=v
+  const {regionId,targetId,witnessId,identity,history,visiting}=reading
+  assert.deepEqual(e,{field:'independentAccess',assessment,value:v,finding:a.finding})
+  assert.deepEqual(v,{seal,sectorRevision,members,regionalParking:{regionId,targetId,witnessId,identity,history,visiting}})
+  assert(p.operation==='AMEND'&&a.decision==='correct'&&p.edits.length===1&&hex(assessment)&&
+    a.finding===digestValue([assessment,v])&&hex(identity)&&[targetId,regionId,witnessId].every(uuid),
+    'Expected one reviewed same-facility decision')
+  // Supplied by the shared parking grant release. No single-anchor fallback.
+  assert(typeof parkingScopes==='function'&&parkingScopes(p).length,'Shared parking grants required')
+  const s=graph.get(a.recordId),r=available(s),scope=histories.get('accessScope')
+  assert(scope?.id===r.id&&scope.revision===r.revision&&r.revision===a.revision&&scope.anchor===p.plan.sectorId&&
+    scope.target===targetId&&scope.parent===r.parentId&&hex(scope.origin?.digest)&&digestValue(scope)===seal,
+    'Refresh regional parking inspection. Missing migration proof, changed head or scope')
+  assert.deepEqual(scope.links,r.sectorIds)
+  assert.deepEqual(scope.previous,s.regionalParking??null)
+  assert(!scope.inUse&&!scope.aliased&&r.kind==='PARKING'&&s.createdByHuman&&!r.generated&&!s.confirmations&&
+    !s.beforeArchiveStage&&!s.contributions.length&&!r.sources.length&&!r.sourceResolution?.unresolved.length&&
+    !r.verification?.unverified?.length&&r.spatial.point&&!r.spatial.footprint&&!r.parkingEstimate&&
+    r.access?.parking?.provenance.source==='MANUAL'&&!r.access.retiredAt&&
+    !r.parkingId&&!r.sectorId&&!r.segmentIds.length&&r.sectorIds.length&&
+    s.corrections.parentId===r.parentId&&isDeepStrictEqual(s.corrections.spatial,r.spatial)&&
+    isDeepStrictEqual(s.corrections.sectorIds,r.sectorIds),'Protected, referenced or unresolved manual parking')
+  assert(s.regionalParking?r.parentId===regionId&&s.regionalParking.targetId===targetId&&
+    s.regionalParking.regionId===regionId&&s.regionalParking.basis===digestValue([r.spatial,r.sectorIds]):r.parentId===null,
+    'Keep the original regional owner and additional association')
+  assert(scope.dependencies.every(x=>x.status==='UNCHANGED'),'Protected parking dependency')
+  const refs=new Map(scope.dependencies.filter(d=>d.member).map(d=>[d.id,d]))
+  const scoped=new Set()
+  function get(id,kind){
+    const ref=refs.get(id),item=available(graph.get(id))
+    assert(item.kind===kind&&item.stage!=='BUSTED'&&ref?.kind===kind&&item.parentId===ref.parent&&
+      item.revision===ref.revision&&!graph.get(id).beforeArchiveStage,'Stale or protected '+kind+' '+id)
+    scoped.add(id)
+    return item
+  }
+  assert(!get(regionId,'REGION').parentId,'Expected a root region')
+  function area(id){
+    assert(get(id,'AREA').parentId===regionId,'Expected common regional owner')
+    return id
+  }
+  assert(r.sectorIds.includes(p.plan.sectorId)&&!r.sectorIds.includes(targetId),'Select one retained anchor and a new facility target')
+  for(const id of r.sectorIds)area(get(id,'SECTOR').parentId)
+  assert(refs.get(p.plan.sectorId).revision===sectorRevision,'Stale parking anchor')
+  const kind=refs.get(targetId)?.kind
+  const targetArea=area(kind==='AREA'?targetId:get(targetId,'SECTOR').parentId)
+  assert([targetId,targetArea].includes(witnessId),'Use the exact target or its area citation')
+  assert.equal(scoped.size,refs.size)
+  assert.deepEqual(members,members.map(({id})=>{
+    assert(scoped.delete(id),'Unexpected facility grant')
+    return {id,revision:refs.get(id).revision}
+  }))
+  assert(!scoped.size,'Include every retained sector, area, target and region grant')
+  const witness=graph.get(witnessId)
+  assert(!witness.corrections.sources&&!witness.record.sourceResolution?.unresolved.length&&
+    witness.record.sources.some(x=>x.sourceId===p.sourceId&&x.guide===p.guide),'Missing exact facility citation')
+  const document=mapDocument(witness,refs.get(witnessId).revision,p.sourceId,p.guide,p.original,histories.get('arrivalDocuments'))
+  assert.deepEqual(visiting,{text:visiting.text,assessment:visiting.assessment,status:'UNKNOWN'})
+  assert.deepEqual(history,{text:history.text,assessment:history.assessment,
+    ...(history.original?{original:history.original,guide:history.guide}:{})})
+  assert(!history.original||hex(history.original)&&history.guide?.trim(),'Use exact historical document')
+  assert(history.assessment!==visiting.assessment&&[history,visiting].every(x=>hex(x.assessment)&&
+    typeof x.text==='string'&&x.text.trim()===x.text&&x.text.length>0&&x.text.length<=4000),
+    'Attribute historical evidence separately from current visiting uncertainty')
+  const revision=r.revision+1
+  const regionalParking={...reading,kind,recordId:r.id,revision,request:p.request,assessment,
+    origin:scope.origin,basis:digestValue([r.spatial,r.sectorIds]),original:p.original,guide:p.guide,
+    sourceId:p.sourceId,documentId:document.sourceDocumentId}
+  const next=core.RecordStateSchema.parse({...s,regionalParking,corrections:{...s.corrections,parentId:regionId},
+    record:{...r,revision,parentId:regionId}})
+  assert.deepEqual(next.regionalParking,regionalParking,'Regional parking reader required')
+  assert.deepEqual({...core.resolveRecordState(next),revision},next.record,'Unrelated manual parking drift')
+  return new Map([[r.id,next]])
+}
+
 function placeAccess(graph,p,core,histories){
+  if(p.edits[0].field==='independentAccess'&&p.edits[0].value.regionalParking)
+    return regionalParking(graph,p,core,histories)
   if(p.edits[0].field==='independentAccess')return independentAccess(graph,p,core,histories)
   const changed=new Map(),sector=available(graph.get(p.plan.sectorId))
   assert(p.operation==='AMEND'&&sector.kind==='SECTOR'&&p.plan.actions.length<=2,'Expected one or two targets in one sector scope')
@@ -6463,7 +6617,12 @@ async function run(){
       histories.set('noticeDelivery',(await query(noticeDeliverySQL,[p.plan.actions[0].recordId])).rows)
     const independent=p.plan.subject==='placeAccess'&&p.edits[0]?.field==='independentAccess'
     const overlay=spatial&&p.edits[0].value.independentArea
-    if(independent||overlay){
+    if(independent&&p.edits[0].value.regionalParking){
+      const {targetId}=p.edits[0].value.regionalParking
+      assert(uuid(targetId),'Expected exact facility target')
+      histories.set('accessScope',(await query(regionalParkingSQL,[ids[0],p.plan.sectorId,targetId])).rows[0]?.scope)
+      histories.set('arrivalDocuments',(await query(mapDocumentSQL,[p.sourceId])).rows)
+    }else if(independent||overlay){
       if(overlay)assert(uuid(overlay.id),'Expected AREA identity')
       const binding=independent&&p.edits[0].value.passageSource
       const area=overlay?overlay.id:binding?binding.areaId:ids[0]

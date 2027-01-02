@@ -15,6 +15,7 @@ import { readSector, type GuideActions } from './guide'
 import { guidePlace } from './album'
 import { Gallery, PlaceMaps } from './gallery'
 import { accessText } from '@topomare/rockexplorer/climbing/access-text'
+import { FacilityReferences } from './getting-there'
 import { GuideDescription, ApproachFacts, approachKeys, FromParking, GettingThere, SourceLocation, Restrictions, useAccessScope } from './getting-there'
 import { Crumbs, GuideName, Mark } from './entries'
 import { orderedPitches, pitchCount, pitchTitle, styleChoices } from './pitches'
@@ -323,6 +324,7 @@ export function Detail({ ctx, item, showMap, guide, restoreScroll }: {
     </section>}
     {details.endsShortMetres != null && <Alert tone="warning" title={t('Approach ends short of the sector','A aproximação termina antes do setor')}
       detail={metres(details.endsShortMetres)} />}
+    {!history && <FacilityReferences ctx={ctx} item={item} />}
     {kind === 'PARKING' && <FromParking key={id} scope={scope} ctx={ctx} item={item} />}
     {!history && <GettingThere scope={scope} key={'access-' + id} ctx={ctx} item={item} />}
     {inventory.loading && !inventory.data && <p role="status">{t('Loading sector…','A carregar setor…')}</p>}

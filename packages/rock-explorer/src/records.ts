@@ -81,6 +81,8 @@ export interface MapPresentation {
 }
 type Facts = {
   mapPresentations?: MapPresentation[]
+  facilityReferences?: Array<{id:string;kind:string;name:string;guide:string;
+    history:{text:string;guide?:string};visiting:{status:'UNKNOWN';text:string}}>
   arrivalEvidence?: boolean
   administrativeScopes?: import('@topomare/rockexplorer/climbing/explorer-administration').AdministrativeScope[]
   administrative?: { version:1; status:'ASSIGNED'|'MIXED'|'UNKNOWN'; recordId:string; revision:number;
