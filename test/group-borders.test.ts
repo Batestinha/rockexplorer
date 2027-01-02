@@ -1,7 +1,9 @@
 import {describe,it,expect} from 'vitest';
 import {hugPlane,groupBorderIndex,withGroupExtents,groupBorderFeatures,groupBorderStyle,shownGroupBorders,GROUP_BORDER_MARGINS,GROUP_BORDER_FADE,type GroupBorder} from '../src/map/group-borders.js';
 import {containerFootprintGeoJson,updateContainerFootprints,hierarchyContext} from '../src/map/container-footprints.js';
-import type {HierarchyPlace} from '../src/map/hierarchy.js';
+import {buildMapNodesV1,mapHierarchyExpansion,type HierarchyPlace} from '../src/map/hierarchy.js';
+import {placeSelection} from '../src/map/selection-camera.js';
+import {containerZoomSteps} from '../src/map/container-zoom.js';
 
 type XY=[number,number];
 const inside=(ring:XY[],[x,y]:XY)=>{let hit=false;for(let i=0,j=ring.length-1;i<ring.length;j=i++){const [xi,yi]=ring[i]!,[xj,yj]=ring[j]!;if((yi>y)!==(yj>y)&&x<(xj-xi)*(y-yi)/(yj-yi)+xi)hit=!hit;}return hit;};
@@ -153,16 +155,16 @@ describe('borders of sectors, areas and regions',()=>{
 describe('the wash',()=>{
   const border:GeoJSON.Polygon={type:'Polygon',coordinates:[[[-9,38],[-8.99,38],[-8.99,38.01],[-9,38]]]};
   it('is fainter at each wider level, a little stronger when chosen, and never a line',()=>{
-    expect(groupBorderStyle('SECTOR',false).opacity).toBe(.1);
-    expect(groupBorderStyle('AREA',false).opacity).toBe(.07);
-    expect(groupBorderStyle('REGION',false).opacity).toBe(.05);
-    expect(groupBorderStyle('SECTOR',true).opacity).toBe(.18);
-    expect(groupBorderStyle('SECTOR',false,undefined,true).opacity).toBe(.04);
+    expect(groupBorderStyle('SECTOR',false).opacity).toBe(.25);
+    expect(groupBorderStyle('AREA',false).opacity).toBe(.19);
+    expect(groupBorderStyle('REGION',false).opacity).toBe(.14);
+    expect(groupBorderStyle('SECTOR',true).opacity).toBe(.36);
+    expect(groupBorderStyle('SECTOR',false,undefined,true).opacity).toBe(.138);
     expect(groupBorderStyle('AREA',false,{REGION:'#111111',AREA:'#222222',SECTOR:'#333333'}).color).toBe('#222222');
     const features=groupBorderFeatures([{placeId:'s',name:'S',kind:'SECTOR',border,active:true,interactive:false},{placeId:'r',name:'R',kind:'REGION',border,active:false,interactive:true}]);
     expect(features.map(f=>f.properties!.placeId)).toEqual(['r','s']);
     expect(features.every(f=>f.properties!.wash===true)).toBe(true);
-    expect(features.map(f=>f.properties!.tint)).toEqual([.05,.18]);
+    expect(features.map(f=>f.properties!.tint)).toEqual([.14,.36]);
     for(const key of ['width','lineOpacity','casing','edge'])expect(Object.keys(features[0]!.properties!)).not.toContain(key);
   });
   it('thins out across the border in steps that add up to the whole tint',()=>{
@@ -176,11 +178,11 @@ describe('the wash',()=>{
     const [shown]=shownGroupBorders([{place:{placeId:'s',name:'S',kind:'SECTOR'},active:true,interactive:true}],index);
     const features=groupBorderFeatures([shown!]);
     expect(features.map(f=>f.id)).toEqual(['s:0','s:1','s:2','s:3']);
-    expect(features.every(f=>f.properties!.id==='s'&&f.properties!.tint===.18)).toBe(true);
+    expect(features.every(f=>f.properties!.id==='s'&&f.properties!.tint===.36)).toBe(true);
     const share=features[0]!.properties!.opacity as number;
-    expect(1-(1-share)**features.length).toBeCloseTo(.18,2);
+    expect(1-(1-share)**features.length).toBeCloseTo(.36,2);
     // A border given without its steps (a printed guide map) is one fill at the whole tint.
-    expect(groupBorderFeatures([{placeId:'p',name:'P',kind:'SECTOR',border,active:false,interactive:false}]).map(f=>f.properties!.opacity)).toEqual([.1]);
+    expect(groupBorderFeatures([{placeId:'p',name:'P',kind:'SECTOR',border,active:false,interactive:false}]).map(f=>f.properties!.opacity)).toEqual([.25]);
   });
   it('is stronger only for a group somebody chose, not for every innermost group while browsing',()=>{
     const index=groupBorderIndex([place('s','SECTOR',null),place('b1','BOULDER','s',at(0,0))]);
@@ -227,3 +229,49 @@ describe('the wash',()=>{
     expect(covers(shown[1]!.border,at(20,0))).toBe(true);
   });
 });
+
+// Live 2027-01-01 (Sierra de Albarracín, Sesimbra): a click on a region moved the camera to where the region's border
+// fits, while the markers still measured the region by the owner's box round its sectors' parkings. That smaller box
+// opens a quarter step closer in, so the chosen region showed no areas; and a chosen group kept its own pin.
+describe('choosing a group on the map',()=>{
+  const SCREEN={width:819,height:752};
+  const raw:HierarchyPlace[]=[
+    // The owner's opening box of the region is the little box round one sector's parking.
+    {...place('r','REGION',null),labelPoint:{coordinates:at(900,400)},openingBounds:[at(880,380),at(1100,520)]},
+    place('a1','AREA','r'),place('a2','AREA','r'),place('s1','SECTOR','a1'),place('s2','SECTOR','a2'),
+    place('b1','BOULDER','s1',at(0,0)),place('b2','BOULDER','s1',at(60,30)),place('b3','BOULDER','s2',at(2600,900)),place('b4','BOULDER','s2',at(2700,980)),
+    // A region with a pin and nothing placed below it has no border.
+    {...place('bare','REGION',null),labelPoint:{coordinates:at(9000,9000)}},place('bare-a','AREA','bare'),
+  ];
+  const index=groupBorderIndex(raw),places=withGroupExtents(raw,index);
+  const view=(zoom:number)=>({west:-10,south:37,east:-8,north:39,containerScreen:SCREEN,zoom});
+  const landing=(id:string,from:readonly HierarchyPlace[])=>{
+    const node=placeSelection(from.find(p=>p.placeId===id)!)!.node;
+    return containerZoomSteps(node.containerBounds!,SCREEN)!.open;
+  };
+  const pins=(from:readonly HierarchyPlace[],selected:string,zoom:number)=>
+    buildMapNodesV1(from,zoom,view(zoom),mapHierarchyExpansion(from,selected),{selectedId:selected}).flatMap(n=>n.kind==='PLACE'?[n.placeId]:n.children.map(c=>c.placeId)).sort();
+  it('opens the chosen region where its camera stops, and shows its areas in place of its pin',()=>{
+    const zoom=landing('r',places);
+    expect(pins(places,'r',zoom)).toEqual(['a1','a2','bare']);
+    // One step further out it is shut again, so the camera lands exactly on the opening step.
+    expect(pins(places,'r',zoom-.25)).toContain('r');
+  });
+  it('documents the fault: markers measured by the owner box stay shut at the border camera',()=>{
+    const zoom=landing('r',places);
+    expect(landing('r',raw)).toBeGreaterThan(zoom);
+    expect(pins(raw,'r',zoom)).toEqual(['bare','r']);
+  });
+  it('opens an area and a sector the same way, down to the rocks',()=>{
+    expect(pins(places,'a2',landing('a2',places))).toEqual(expect.arrayContaining(['s2']));
+    expect(pins(places,'a2',landing('a2',places))).not.toContain('a2');
+    const inside=pins(places,'s2',landing('s2',places));
+    expect(inside).toEqual(expect.arrayContaining(['b3','b4']));expect(inside).not.toContain('s2');
+  });
+  it('keeps the pin of a chosen group that has no border, beside what it holds',()=>{
+    expect(places.find(p=>p.placeId==='bare')!.bordered).toBeUndefined();
+    expect(places.find(p=>p.placeId==='r')!.bordered).toBe(true);
+    expect(pins(places,'bare',12)).toContain('bare');
+  });
+});
+

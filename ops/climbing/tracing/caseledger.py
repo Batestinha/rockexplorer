@@ -91,6 +91,10 @@ def enroll(db,cohort='later'):
                 move(db,key,'held',dict(reason=stage))
         elif phase=='held':
             move(db,key,'inventory',dict(reason='owner observation cleared'))
+    db.execute("""update topo_order set state='resolved' where role in ('owner','binding')
+        and state='open' and key in (select key from topo_case join job using(key)
+        where live and phase!='held' and stage not in ('owner-hold','binding-review')
+        and not exists(select 1 from source_wait s where s.key=topo_case.key))""")
     # A formerly inactive binding may return. Its old acceptance is no longer current.
     for key,phase,live in db.execute("""select key,phase,live from topo_case join job using(key)
              where (live=0 and phase!='superseded') or (live=1 and phase='superseded')""").fetchall():
@@ -143,7 +147,7 @@ def ingest(db,path):
 
 
 def answers(db,key):
-    return [dict(id=i,**json.loads(json.loads(raw)['description'])) for i,raw in db.execute(
+    return [dict(json.loads(json.loads(raw)['description']),id=i) for i,raw in db.execute(
         'select id,detail from topo_reply where key=? and consumed is null order by id',(key,))]
 
 

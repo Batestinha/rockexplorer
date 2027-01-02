@@ -15,6 +15,9 @@ export type HierarchyPlace={placeId:string;parentPlaceId:string|null;name:string
   parkingBounds?:[[number,number],[number,number]]|undefined;
   /** The owner's opening box: outline, sector parkings and every child container's box (container-zoom.ts). */
   openingBounds?:[[number,number],[number,number]]|undefined;
+  /** The group has a border made from what it holds (group-borders.ts withGroupExtents). While it is open its tint
+   * stands for it, as a stored outline did, so it needs no pin of its own among its members. */
+  bordered?:boolean|undefined;
   /** The position is only a guide sketch's arrangement around an anchor: drawn so, but not surveyed. */
   certainty?:import('../climbing/very-rough.js').Certainty|undefined;
   sketch?:boolean|undefined;
@@ -226,9 +229,9 @@ export function buildMapNodesV1(places: readonly HierarchyPlace[], zoom: number,
     const box=geometryBounds(place.footprint),opening=containerOpeningBounds(place),steps=opening&&viewport?.containerScreen&&containerZoomSteps(opening,viewport.containerScreen);
     const threshold=place.kind==='BOULDER'?Infinity:MAP_PLACE_EXPANSION_ZOOMS[place.kind];
     if (place.kind==='PLACE'||descendants.length && branchOpen(place,zoom,levels,opened,viewport,expansion?.selectedBoulder)) {
-      // A boundary keeps an opened selection visible. A point-only selection
+      // A boundary or a border tint keeps an opened selection visible. A point-only selection
       // needs its own pin alongside the children, never a borrowed anchor.
-      if (place.placeId===options.selectedId && physicalContainer(place) && !box) {
+      if (place.placeId===options.selectedId && physicalContainer(place) && !box && !place.bordered) {
         const point=markerPoint(place);
         if(point && inside(point)) nodes.push({kind:'PLACE',key:'place:'+place.placeId,placeId:place.placeId,
           point,bounds:[point,point],...(opening?{containerBounds:opening}:{}),
