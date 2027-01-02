@@ -8,7 +8,7 @@ import {assertClimbingGraph} from '../../dist/climbing/model.js'
 import {assertImportedBoundaries} from '../../dist/climbing/imported-boundaries.js'
 import {projectTree,mapDocumentSQL,mapDocument,packet,revise,checkTrace,inspectSpatialSQL,spatialSQL,retiredPositionSQL,retainedRockSQL} from './guide-revision.mjs'
 import {sectorOutlines} from '../../services/climbing-api/dist/sector-outlines.js'
-import {planApproachTerminals} from '../../services/climbing-api/dist/approach-terminals.js'
+import {planApproachTerminals,rockTargetOutline} from '../../services/climbing-api/dist/approach-terminals.js'
 import {planApproachDerivations} from '../../services/climbing-api/dist/approach-derivations.js'
 import {ClimbingExplorerIndex,setRecordViewLocation} from '../../dist/climbing/explorer.js'
 import {projectAccess} from '../../dist/climbing/access-projection.js'
@@ -375,17 +375,17 @@ const open={basis:'field-verified',status:'OPEN'}
 const journey={scope:'PARTIAL',start:'PARKING',end:'GAP',from:[10,20],to:[10,22]}
 const fragment={...route,...open,journey}
 const sharedPath={...path,...open,direction:'BOTH'}
-function originalClimb(kind='PROBLEM'){
+function originalClimb(kind='PROBLEM',host=rock){
   const id=uid(),subjectId=uid(),previous={...empty,point:{type:'Point',coordinates:[11,21]},
     precision:'PRECISE',horizontalUncertaintyMetres:10,evidenceIds:[uid()]}
-  const fields={...state(id,kind,rock,'Leaf')[1].contributions[0].fields,
+  const fields={...state(id,kind,host,'Leaf')[1].contributions[0].fields,
     sources:[{guide:'Example',sourceId,subjectId,kind:'file'}],spatial:previous,
-    climb:{schemaVersion:1,sectorId,areaId:area,regionId:region,ownership:'ROCK',rockId:rock,routeId:null,omissions:[],drawings:[]}}
+    climb:{schemaVersion:1,sectorId,areaId:area,regionId:region,ownership:'ROCK',rockId:host,routeId:null,omissions:[],drawings:[]}}
   const entry={id,fields,revision:1,evidenceIds:previous.evidenceIds}
   const s=core.RecordStateSchema.parse({record:{...fields,id,revision:1},createdByHuman:false,corrections:{},
     contributions:[{key:'rocksuite:'+sourceId+':'+id,revision:1,fields,withdrawn:false,claimIds:entry.evidenceIds}]})
   s.record={...core.resolveRecordState(s),revision:1}
-  const value={...unknown,kind,placement:'ROCK',rock:{id:rock,revision:1},subjectId,previous}
+  const value={...unknown,kind,placement:'ROCK',rock:{id:host,revision:1},subjectId,previous}
   const proof={id,head:1,field:'placementSource',source:sourceId,delivery:sha('delivery'),document:exampleDocument(),digest:sha('guide'),entry}
   return {id,s,value,proof}
 }
@@ -1008,10 +1008,13 @@ test('the owner persists, reconciles and reads back the precise decision and wal
         packets.push(make('cartography',[[b.id,{kind:'BOULDER',...unknown,withdraw:b.withdraw}]],holder))
         const {sectorRevision,...geometry}={...unknown,withdraw:c.withdraw}
         const tree=make('placeTree',[[c.id,{mode:'locate',kind:'CLIFF',geometry}]],holder)
-        const treeGraph=await store.loadGraph(db)
-        tree.plan.context.seal=projectTree(treeGraph,tree,core).tree.seal
-        tree.review=digest(tree.plan)
-        packets.push(tree)
+        // Earlier signed packets in this fixture also revise the parent area.
+        packets.push(async()=>{
+          const treeGraph=await store.loadGraph(db)
+          tree.plan.context.seal=projectTree(treeGraph,tree,core).tree.seal
+          tree.review=digest(tree.plan)
+          return tree
+        })
         packets.push(()=>signedRetiredFixture(db,store))
         const independent=await independentPackets(db,id)
         packets.unshift(...independent.packets,...await chapterPackets(db,region))
@@ -1086,6 +1089,145 @@ for(const kind of ['CLIFF','BOULDER'])test('explicit source-bound position withd
   const tree=make('placeTree',[[id,{mode:'locate',kind,geometry}]])
   assert.deepEqual(projectTree(g,tree,core).changes.get(id).record.spatial,next.record.spatial)
   assert.throws(()=>projectTree(new Map(g).set(id,{...s,confirmations:[{field:'spatial'}]}),tree,core),/Human/)
+})
+
+for(const kind of ['BOULDER','CLIFF'])test('withdrawal preserves unresolved source evidence on '+kind,()=>{
+  const {id,s,withdraw}=rockExample(kind)
+  const alternate={...withdraw.previous,point:{type:'Point',coordinates:[11,20]}}
+  for(const [field,value,alternateWins] of [
+    ['spatial',alternate,false],['spatial',alternate,true],
+    ['parentId',other],['sources',[{...s.record.sources[0],subjectId:uid()}]],['name','Second name']
+  ]){
+    const disputed=structuredClone(s),first=disputed.contributions[0],second=structuredClone(first)
+    // Resolve both source orders without a prior point breaking the tie.
+    const low='guide_index:10000000-0000-4000-8000-000000000000'
+    const high='guide_index:20000000-0000-4000-8000-000000000000'
+    first.key=alternateWins?high:low
+    second.key=alternateWins?low:high
+    if(field==='spatial')disputed.record.spatial=empty
+    second.fields[field]=value
+    disputed.contributions.push(second)
+    disputed.record={...core.resolveRecordState(disputed),revision:1}
+    assert.deepEqual(disputed.record.sourceResolution.unresolved,[field])
+    const g=new Map(graph).set(id,disputed),before=structuredClone(disputed)
+    const check=(previous,error)=>{
+      const observation={...withdraw,previous}
+      const {sectorRevision,...geometry}={...unknown,withdraw:observation}
+      const cartography=amend([[id,{kind,...unknown,withdraw:observation}]])
+      const tree=make('placeTree',[[id,{mode:'locate',kind,geometry}]])
+      for(const run of [()=>revise(g,cartography,core),()=>projectTree(g,tree,core).changes]){
+        if(error)assert.throws(run,error)
+        else assert.deepEqual(run().get(id).record.sourceResolution.unresolved,[field])
+        assert.deepEqual(g.get(id),before)
+      }
+    }
+    const current=disputed.record.spatial
+    if(field==='spatial'){
+      assert.deepEqual(current,alternateWins?alternate:withdraw.previous)
+      check(alternateWins?withdraw.previous:alternate,/Refresh the exact former rock observation/)
+    }
+    check(current,field==='name'?null:new RegExp('Unresolved rock '+field+' on '+id+' at revision 1'))
+  }
+})
+
+test('withdrawing a position seals the branch, dependent climbs and named walk without rewriting them',()=>{
+  const {id,s,withdraw}=rockExample('BOULDER')
+  const {sectorRevision,...geometry}={...unknown,withdraw}
+  const p=make('placeTree',[[id,{mode:'locate',kind:'BOULDER',geometry}]])
+  const baseGraph=new Map(graph).set(id,s)
+  const child=originalClimb('PROBLEM',id)
+  const problem=child.s.record
+  baseGraph.set(problem.id,child.s)
+  const approach={...fragment,toward:[{id,revision:1}]}
+  const g=new Map([...baseGraph,...revise(baseGraph,network({...parking,...open},sharedPath,approach),core,histories)])
+  assertClimbingGraph([...g.values()].map(s=>s.record))
+  const before=structuredClone(g)
+  p.plan.context.seal=projectTree(g,p,core).tree.seal
+  p.review=digest(p.plan)
+  const sealed=packet(Buffer.from(JSON.stringify(p)))
+  for(const key of [area,region,problem.id,walk,edge,lot]){
+    const changed=structuredClone(g)
+    changed.get(key).record.revision++
+    assert.throws(()=>revise(changed,sealed,core),/changed since preview/)
+  }
+  const held=structuredClone(g)
+  held.get(edge).record.visibility='PRIVATE'
+  held.get(edge).reviewHold={}
+  assert.throws(()=>revise(held,sealed,core),e=>e.message.includes('held')&&!e.message.includes(edge))
+  const sibling=structuredClone(g)
+  sibling.get(other).record.revision++
+  const changes=revise(sibling,sealed,core)
+  assert.deepEqual([...changes.keys()],[id])
+  const index=viewer(new Map([...sibling,...changes]))
+  assert.equal(index.item(walk).details.journey.navigation,false)
+  assert.deepEqual(index.item(walk).geometry,line)
+  assert.deepEqual(index.item(problem.id).view.record.spatial,problem.spatial)
+  assert.deepEqual(g,before)
+})
+
+test('a withdrawal can move a formation and its problem only into the sealed destination',()=>{
+  const {id,s,withdraw}=rockExample('BOULDER'),child=originalClimb('PROBLEM',id)
+  const g=new Map(graph).set(id,s).set(child.id,child.s)
+  const {sectorRevision,...geometry}={...unknown,withdraw}
+  const to={id:other,revision:1}
+  const p=make('placeTree',[[id,{mode:'move',kind:'BOULDER',to,geometry}]])
+  assert.throws(()=>projectTree(g,p,core),/second signed/)
+  p.plan.context.destination={sectorId:other,revision:1,scope:uid(),request:uid(),
+    area:{id:area,revision:1},region:{id:region,revision:1}}
+  p.plan.context.seal=projectTree(g,p,core).tree.seal
+  p.review=digest(p.plan)
+  const sealed=packet(Buffer.from(JSON.stringify(p)))
+  const drift=structuredClone(g)
+  drift.get(other).record.revision++
+  assert.throws(()=>revise(drift,sealed,core),/Stale destination/)
+  const changes=revise(g,sealed,core)
+  assert.equal(changes.get(id).record.parentId,other)
+  assert.equal(changes.get(id).record.spatial.point,null)
+  assert.deepEqual(changes.get(child.id).record.climb,{...child.s.record.climb,sectorId:other})
+  assert.deepEqual(changes.get(child.id).record.spatial,child.s.record.spatial)
+  assertClimbingGraph([...new Map([...g,...changes]).values()].map(s=>s.record))
+})
+
+test('coincident source points in sibling sectors remain independent across both origin scopes',()=>{
+  const first=rockExample('BOULDER'),second=rockExample('BOULDER',other)
+  const g=new Map(graph).set(first.id,first.s).set(second.id,second.s)
+  const row=({id,withdraw})=>[id,{mode:'locate',kind:'BOULDER',geometry:{
+    withdraw,basis:'unknown',precision:'UNKNOWN',point:null,footprint:null,horizontalUncertaintyMetres:null}}]
+  const wrong=make('placeTree',[row(first),row(second)])
+  wrong.plan.context.destination={sectorId:other,revision:1,scope:uid(),request:uid(),
+    area:{id:area,revision:1},region:{id:region,revision:1}}
+  wrong.review=digest(wrong.plan)
+  assert.throws(()=>projectTree(g,packet(Buffer.from(JSON.stringify(wrong))),core),/source branch/)
+  const target=r=>({rockIds:[r.id]})
+  const bounded=index=>index.page({bounds:'9.9,19.9,10.1,20.1'}).items.map(x=>x.id)
+  const changes=revise(g,amend([[first.id,{kind:'BOULDER',...unknown,withdraw:first.withdraw}]]),core)
+  assert.deepEqual([...changes.keys()],[first.id])
+  const half=new Map([...g,...changes]),partial=viewer(half)
+  assert(!bounded(partial).includes(first.id))
+  assert(bounded(partial).includes(second.id))
+  assert.equal(rockTargetOutline(target(first),half),undefined)
+  assert(rockTargetOutline(target(second),half))
+  assert.equal(partial.item(sectorId).details.openingBounds,undefined)
+  assert(partial.item(other).details.openingBounds)
+  const tree=make('placeTree',[row(second)],other)
+  tree.plan.context.seal=projectTree(half,tree,core).tree.seal
+  tree.review=digest(tree.plan)
+  const sealed=packet(Buffer.from(JSON.stringify(tree)))
+  const final=new Map([...half,...projectTree(half,sealed,core).changes]),index=viewer(final)
+  assert.throws(()=>projectTree(final,sealed,core))
+  for(const {id,s} of [first,second]){
+    assert.deepEqual(final.get(id).contributions,s.contributions)
+    assert.equal(rockTargetOutline({rockIds:[id]},final),undefined)
+    for(const item of [index.item(id),index.snapshot({within:area}).items.find(x=>x.id===id),
+        index.exportPage({within:area}).items.find(x=>x.id===id)]){
+      assert.equal(item.geometry,null)
+      assert.equal(item.extent,null)
+      assert.equal(item.view.record.spatial.point,null)
+      assert.equal(item.view.ancestors.at(-1).id,s.record.parentId)
+      assert.deepEqual(item.view.record.sources,s.record.sources)
+    }
+  }
+  for(const id of [sectorId,other,area,region])assert.equal(index.item(id).details.openingBounds,undefined)
 })
 
 function exampleDocument(){
