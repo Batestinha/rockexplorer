@@ -21,13 +21,14 @@ export function LocationFilters(props:Props){
   const path=browsePath('items',new URLSearchParams({mode:'TREE',outline:'true',limit:'500',offset:'0'}),ctx.access)
   const load=useMemo(()=>async (_key:string,read:(url:string)=>Promise<PageData>)=>{
     const roots=await readRoots(path,read)
-    return {rows:roots.items,areas:await locationsOf(roots.items,lang)}
+    return {rows:roots.items,...await locationsOf(roots.items,lang)}
   },[path,lang])
   const roots=useRead<Awaited<ReturnType<typeof load>>,PageData>(ctx,needed?path+'#'+lang:null,{load})
   return <fieldset className="rx-locations">
     <legend>{t('Location','Localização')}</legend>
     <small>{t('Matches any selected place and its contents.','Inclui qualquer local selecionado e o que contém.')}</small>
     {roots.failed&&<Button flat type="button" onClick={roots.retry}>{t('Could not load places. Retry','Erro ao carregar locais. Tentar de novo')}</Button>}
+    {roots.data?.incomplete&&<small role="status">{t('Some boundaries are unavailable. Location options may be incomplete.','Alguns limites estão indisponíveis. As opções de localização podem estar incompletas.')}</small>}
     {levels.map(level=><LocationLevel key={level} {...props} level={level} roots={roots.data} unavailable={roots.failed} expanded={open===level}
       onExpand={()=>setOpen(open===level?undefined:level)}/>)}
   </fieldset>
@@ -35,7 +36,7 @@ export function LocationFilters(props:Props){
 
 function LocationLevel({ctx,values,change,level,expanded,onExpand,roots,unavailable}:Props&{
   level:Level;expanded:boolean;onExpand:()=>void;unavailable?:boolean
-  roots?:{rows:PageData['items'];areas:Awaited<ReturnType<typeof locationsOf>>}
+  roots?:{rows:PageData['items']}&Awaited<ReturnType<typeof locationsOf>>
 }){
   const {t,lang}=ctx
   const [text,search]=useState('')

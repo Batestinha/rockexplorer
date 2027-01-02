@@ -1,4 +1,5 @@
 import type {AdministrativeCountryRecord,AdministrativeRegionRecord} from '@topomare/administrative-areas';
+import type {RegionLabel} from './administrative-directory.js';
 
 /** Plans/marker-collapse-pipeline.md, step 5 (user decision, 2026-11-12): at far zooms every marker collapses into its
  * first statistical region (NUTS 2 in Europe, the first-level division elsewhere), and further out into its country.
@@ -57,7 +58,7 @@ const named=(record:{name:string;names?:{en?:string|null;pt?:string|null}|undefi
 function countryRef(country:AdministrativeCountryRecord,language:string):AdministrativeAreaRef{
   return {id:'country:'+country.id,level:0,name:named(country,language),label:country.label,openBounds:country.mainBounds};
 }
-function regionRef(region:AdministrativeRegionRecord,language:string):AdministrativeAreaRef{
+function regionRef(region:RegionLabel,language:string):AdministrativeAreaRef{
   return {id:'region:'+region.id,level:1,name:named(region,language),label:region.label,openBounds:region.bounds};
 }
 
@@ -91,15 +92,24 @@ export async function locateAdministrativeAreas(points:ReadonlyMap<string,Point>
 }
 export async function administrativeAttribution():Promise<string>{return (await loadData()).attribution;}
 
+// The offline shell installs the label directory. Polygon modules are optional
+// and only needed to locate points. Keep the parent in the key so a conflicting
+// subdivision can never move a record to another country.
+let labels:Promise<Map<string,RegionLabel>>|undefined;
+function loadLabels(){
+  return labels??=import('./administrative-directory.js').then(({directory})=>
+    new Map(directory.map(row=>[row.country+'/region:'+row.id,row])));
+}
+
 /** Resolve server-assigned identities without locating aggregate centroids, which can lie outside their region. */
 export async function resolveAdministrativeAreas(identities:ReadonlyMap<string,{country:string|null;region:string|null}>,language='en'):Promise<Map<string,AdministrativeAssignment>>{
-  const source=await loadData(),result=new Map<string,AdministrativeAssignment>();
-  const countries=[...new Set([...identities.values()].flatMap(item=>item.country?[item.country.replace(/^country:/u,'')]:[]))];
-  const loaded=new Map(await Promise.all(countries.map(async id=>[id,await loadRegions(source,id)] as const)));
+  const needsLabels=[...identities.values()].some(item=>item.country&&item.region);
+  const [source,directory]=await Promise.all([loadData(),needsLabels?loadLabels():undefined]);
+  const result=new Map<string,AdministrativeAssignment>();
   for(const [key,item] of identities){
     const id=item.country?.replace(/^country:/u,''),country=id&&source.countries.get(id);if(!country)continue;
-    const region=loaded.get(id!)?.find(r=>'region:'+r.record.id===item.region);
-    result.set(key,{country:countryRef(country,language),region:region?regionRef(region.record,language):null});
+    const region=item.region&&directory?.get(country.id+'/'+item.region);
+    result.set(key,{country:countryRef(country,language),region:region?regionRef(region,language):null});
   }
   return result;
 }

@@ -1,5 +1,5 @@
 import { usePitchDirectory, matchingPitch } from './use-pitch-directory'
-import {useBrowsePage,readUnrecorded} from './LocationScope'
+import {useBrowsePage,readUnrecorded,useLocationScope} from './LocationScope'
 import {levels} from './location-filter'
 import {useExplorationSettings} from './exploration'
 import {useGeographicIndex,useSearchAreas,type Visibility} from './geographic-index'
@@ -53,6 +53,7 @@ export function Results({ ctx, query, choose, reset, branches, setBranches, loca
   const { tree, geographic, opening, climbs, sectors, limit, request } = listing(params, query)
   const path = browsePath('items', request, ctx.access)
   const result = useBrowsePage(ctx,path,{ acrossRefresh: true, load:geographic ? readRoots : undefined })
+  const locations=useLocationScope()
   const data = result.data
   const pitches=usePitchDirectory(ctx,tree?[]:data?.items??[])
   const geographicQuery=query.toString()
@@ -116,6 +117,7 @@ export function Results({ ctx, query, choose, reset, branches, setBranches, loca
       </Button>)}
     </div>}
     {result.loading && <LoadingIndicator label={t('Searching…','A pesquisar…')} />}
+    {locations?.data?.incomplete&&<p className="rx-hint" role="status">{t('Some boundaries are unavailable. Location results may be incomplete.','Alguns limites estão indisponíveis. Os resultados por localização podem estar incompletos.')}</p>}
     {result.failed && <AdwaitaStatusPage title={t('Could not load places','Não foi possível carregar os locais')}
       action={<Button onClick={result.retry}>{t('Try again','Tentar novamente')}</Button>} />}
     {data && (found || missing ? <>
