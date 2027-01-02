@@ -72,6 +72,52 @@ test('a computed time no walker could match is left out',()=>{
 })
 
 import { approachMode, fragment, linkedParking, parkingWalks } from '../src/access.ts'
+test('junctions stay distinct from gaps and override cached directions',()=>{
+  const cached={legs:[{instruction:'FOLLOW',metres:250}]}
+  for(const status of ['OPEN','WITHHELD'])for(const end of ['GAP','NETWORK_JUNCTION']){
+    const r=walk('branch','s',null,{segmentIds:['leg'],spatial:{evidenceIds:['rockingest:walk:v1',
+      'access:'+status,'basis:field-verified','scope:PARTIAL','start:NETWORK_JUNCTION','end:'+end]}})
+    const info=fragment(r)
+    assert(info.startJunction&&!info.startGap)
+    assert.equal(info.endJunction,end==='NETWORK_JUNCTION')
+    assert.equal(info.endGap,end==='GAP')
+    assert.equal(approachMode(r,cached),'partial')
+    assert.equal(linkedParking(r,[parking('p',['s'])]),undefined)
+  }
+})
+test('a saved junction never inherits a trailhead or a target from conflicting tags', () => {
+  const tags = ['rockingest:walk:v1','scope:PARTIAL','start:TRAILHEAD','end:GAP','toward:rock:1']
+  const record = {spatial:{evidenceIds:tags}}
+  const journey = {reviewed:true,scope:'PARTIAL',start:'NETWORK_JUNCTION',end:'NETWORK_JUNCTION',status:'WITHHELD'}
+  const updated = fragment(record,journey)
+  assert(updated.startJunction && updated.endJunction && !updated.trailhead)
+  assert.deepEqual(updated.targets,[])
+  const mixed = fragment(record,{...journey,start:'TRAILHEAD'})
+  assert(mixed.trailhead && mixed.endJunction && !mixed.startJunction)
+  tags.push('start:NETWORK_JUNCTION','end:NETWORK_JUNCTION')
+  const ambiguous = fragment(record)
+  assert(!ambiguous.trailhead && !ambiguous.startJunction && !ambiguous.endJunction && ambiguous.endGap)
+  assert.deepEqual(ambiguous.targets,[])
+})
+test('reviewed junctions replace stale gap tags as a pair even in sparse saved details', () => {
+  const old = walk('a','s',null,{segmentIds:['leg'],spatial:{evidenceIds:[
+    'rockingest:walk:v1','scope:PARTIAL','start:GAP','end:DESTINATION','access:OPEN']}})
+  const cached = {legs:[{instruction:'FOLLOW',metres:250}]}
+  for (const [start,end] of [['NETWORK_JUNCTION','NETWORK_JUNCTION'],['NETWORK_JUNCTION','GAP'],['GAP','NETWORK_JUNCTION']]) {
+    const journey = {reviewed:true,start,end,scope:'PARTIAL',status:'WITHHELD',blocked:true,navigation:false}
+    const info = fragment(old,journey)
+    assert.equal(info.startJunction,start==='NETWORK_JUNCTION')
+    assert.equal(info.endJunction,end==='NETWORK_JUNCTION')
+    assert.equal(info.startGap,start==='GAP')
+    assert.equal(info.endGap,end==='GAP')
+    assert.equal(info.status,'WITHHELD')
+    assert.deepEqual(fragment(undefined,journey),info)
+    const gap = {...old,spatial:{evidenceIds:['rockingest:walk:v1','end:GAP','toward:rock:1']}}
+    assert.deepEqual(fragment(gap,journey).targets,end==='GAP' ? ['rock'] : [])
+    assert.equal(approachMode(old,cached,undefined,journey),'partial')
+  }
+})
+
 test('written access never uses source geometry, cached walks or parking as a mapped path', () => {
   const lot = parking('P',['s'])
   const source = {sectorId:'s',description:'Access: Along the track', parkingId:'P', segmentIds:[], sourceAccess:{originalLine:[[1,2],[3,4]]}}

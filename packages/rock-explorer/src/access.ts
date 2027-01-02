@@ -47,18 +47,25 @@ export function fragment(record?: AccessRecord, journey?: Journey) {
   const ids = record?.spatial?.evidenceIds ?? []
   const tags = ids.includes('rockingest:walk:v1') ? ids : []
   const reviewed = journey?.reviewed ? journey : undefined
-  const targets = tags.filter(t => t.startsWith('toward:')).map(t => t.split(':')[1]!)
   // Never combine two different snapshots into a new pair of endpoints.
+  const starts = tags.filter(t => t.startsWith('start:'))
+  const ends = tags.filter(t => t.startsWith('end:'))
+  const start = reviewed ? reviewed.start : starts.length === 1 ? starts[0]!.slice(6) : undefined
+  const end = reviewed ? reviewed.end : ends.length === 1 ? ends[0]!.slice(4) : undefined
+  const trailhead = !record?.parkingId && start === 'TRAILHEAD'
+  const startJunction = start === 'NETWORK_JUNCTION'
+  const endJunction = end === 'NETWORK_JUNCTION'
+  // A stale gap target must not extend a reviewed junction to a rock.
+  const hideTargets = reviewed ? end !== 'GAP' : ends.includes('end:NETWORK_JUNCTION')
+  const targets = hideTargets ? [] :
+    tags.filter(t => t.startsWith('toward:')).map(t => t.split(':')[1]!)
   const startGap = reviewed ? reviewed.start === 'GAP' : tags.includes('start:GAP')
   const endGap = reviewed ? reviewed.end === 'GAP' : tags.includes('end:GAP')
   const unknown = reviewed ? reviewed.scope === 'UNKNOWN' : tags.includes('scope:UNKNOWN')
   const partial = reviewed ? reviewed.scope === 'PARTIAL' : tags.includes('scope:PARTIAL')
-  if (!targets.length && !startGap && !endGap && !unknown && !partial) return
+  if (!targets.length && !startGap && !endGap && !startJunction && !endJunction && !unknown && !partial) return
   const status = reviewed?.status ?? tags.find(t => t.startsWith('access:'))?.slice(7)
-  const starts = tags.filter(t => t.startsWith('start:'))
-  const trailhead = !record?.parkingId && (reviewed ? reviewed.start === 'TRAILHEAD' :
-    starts.length === 1 && starts[0] === 'start:TRAILHEAD')
-  return { targets, status, startGap, endGap, unknown, trailhead, uncertainty: record?.spatial?.horizontalUncertaintyMetres }
+  return { targets, status, startGap, endGap, startJunction, endJunction, unknown, trailhead, uncertainty: record?.spatial?.horizontalUncertaintyMetres }
 }
 export interface Place { id: string; kind: string; name: string }
 export interface Walk { record: AccessRecord; mode: ApproachMode; preferred: boolean; seconds: number | null; metres: number | null }

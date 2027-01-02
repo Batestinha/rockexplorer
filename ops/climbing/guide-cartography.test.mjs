@@ -560,6 +560,82 @@ test('shared reverse traversal is explicit and never reverses the underlying sou
   all.get(edge).reviewHold=true
   assert.throws(()=>add(all,back),/hold/)
 })
+test('junction alternatives bind exact vertices without traversing or modifying the connected path',()=>{
+  const all=compared(),before=structuredClone(all),proofs=new Map(histories)
+  const branches=[0,1].map(vertex=>{
+    const id=uid(),leg=uid(),from=[9,20+vertex],to=line.coordinates[vertex],trace=[from,to]
+    const proof=sha(leg)
+    proofs.set(proof,{...row,request:{trace},proof_sha256:proof})
+    const path={...sharedPath,line:{...line,coordinates:trace},proofSha256:proof,status:'WITHHELD'}
+    const startJunction={assessment:sha(id+' start')}
+    const endJunction={assessment:sha(id+' end'),segment:{id:edge,revision:1,vertex}}
+    const value={...fragment,parking:null,status:'WITHHELD',segments:[{id:leg,revision:0}],
+      journey:{scope:'PARTIAL',start:'NETWORK_JUNCTION',end:'NETWORK_JUNCTION',from,to,startJunction,endJunction}}
+    return {id,leg,path,value}
+  })
+  const publish=(rows,g=all,anchor=sectorId)=>revise(g,make('walkingNetwork',rows,anchor),core,proofs)
+  const added=publish(branches.flatMap(({id,leg,path,value})=>[[id,value,0],[leg,path,0]]))
+  assert.deepEqual(all,before)
+  assert.equal(added.size,4)
+  const ready=new Map([...all,...added]),index=viewer(ready),saved=index.snapshot({within:sectorId}).items
+  assertClimbingGraph([...ready.values()].map(s=>s.record))
+  assert.deepEqual(index.item(walk).geometry,line)
+  for(const {id,leg,path,value} of branches){
+    for(const entry of [index.item(id),saved.find(x=>x.id===id)]){
+      const {journey:j}=entry.details
+      assert.equal(j.navigation,false)
+      assert.equal(j.blocked,true)
+      assert.equal(j.start,'NETWORK_JUNCTION')
+      assert.equal(j.end,'NETWORK_JUNCTION')
+      assert.deepEqual(j.startJunction,value.journey.startJunction)
+      assert.deepEqual(j.endJunction,{...value.journey.endJunction,segment:{
+        ...value.journey.endJunction.segment,current:true,shared:false,name:all.get(edge).record.name}})
+      assert.deepEqual(entry.geometry,path.line)
+      assert.deepEqual(entry.view.record.segmentIds,[leg])
+      assert.equal(entry.view.record.parkingId,null)
+      assert(!entry.view.record.rockIds?.length)
+      assert.deepEqual(entry.view.walks[id].legs.map(l=>l.instruction),['UNVERIFIED'])
+    }
+  }
+  const {id,leg,value,path}=branches[1]
+  const changed=structuredClone(ready)
+  changed.get(edge).record.revision++
+  const stale=viewer(changed).item(id)
+  assert.equal(stale.details.journey.endJunction.segment.current,false)
+  assert.equal(stale.details.journey.endJunction.segment.name,undefined)
+  assert.deepEqual(stale.geometry,path.line)
+  const alt=uid(),reverse={...value,segments:[{id:leg,revision:1,reverse:true,shared:true}],
+    journey:{scope:'PARTIAL',start:'NETWORK_JUNCTION',end:'GAP',from:value.journey.to,to:value.journey.from,
+      startJunction:{assessment:sha(alt),segment:{id:edge,revision:1,vertex:1,shared:true}}}}
+  const sibling=new Map([...ready,...publish([[alt,reverse,0]],ready,other)])
+  const item=viewer(sibling).item(alt)
+  assert.equal(item.details.journey.startJunction.segment.current,true)
+  assert.equal(item.details.journey.end,'GAP')
+  assert.equal(item.details.journey.navigation,false)
+  assert.deepEqual(item.geometry.coordinates,path.line.coordinates.slice().reverse())
+  for(const mutate of [j=>delete j.startJunction,j=>j.endJunction.assessment='invalid',
+    j=>j.endJunction.segment.vertex=0,j=>j.endJunction.segment.vertex=1.5,j=>j.endJunction.segment.vertex=3,
+    j=>j.endJunction.segment.revision++,j=>j.endJunction.segment.shared=true,j=>j.endJunction.segment.id=leg,
+    j=>j.endJunction.segment.id=rock,j=>j.end='DESTINATION',j=>j.start='GAP',j=>j.scope='COMPLETE',
+    j=>j.to=[10,21.00000001],j=>j.startJunction.permission=true]){
+    const copy=structuredClone(value);mutate(copy.journey)
+    assert.throws(()=>publish([[id,copy,0],[leg,path,0]]))
+  }
+  for(const patch of [{parking:{id:lot,revision:1}},{destinations:[{id:rock,revision:1}]},
+    {toward:[{id:rock,revision:1}]}])assert.throws(()=>publish([[id,{...value,...patch},0],[leg,path,0]]))
+  const held=structuredClone(all)
+  held.get(edge).reviewHold=true
+  assert.throws(()=>publish([[id,value,0],[leg,path,0]],held),/hold/)
+  const foreign=structuredClone(all)
+  foreign.get(edge).record.spatial.evidenceIds=foreign.get(edge).record.spatial.evidenceIds.filter(k=>k!==sha('guide'))
+  assert.throws(()=>publish([[id,value,0],[leg,path,0]],foreign),/Unresolved segment source/)
+  // Even an OPEN, field-verified branch has no authority for onward directions.
+  const opened=publish([[id,{...value,status:'OPEN'},0],[leg,{...path,status:'OPEN'},0]])
+  const exposed=viewer(new Map([...all,...opened])).item(id)
+  assert.equal(exposed.details.journey.blocked,false)
+  assert.equal(exposed.details.journey.navigation,false)
+  assert.deepEqual(exposed.view.walks[id].legs.map(l=>l.instruction),['UNVERIFIED'])
+})
 test('a pinned split serves a sibling partial walk without moving the original or recording arrival',()=>{
   const all=structuredClone(compared()),part=uid(),alt=uid(),target=uid(),another=uid()
   all.set(...state(target,'CLIFF',other,'A'))
@@ -847,6 +923,10 @@ test('the owner persists, reconciles and reads back the precise decision and wal
           [prefixProof,sourceId,{trace:prefix},graphSha256])
         packets.push(make('walkingNetwork',[[part,{...legValue,proofSha256:prefixProof,line:{...line,coordinates:prefix},
           splitFrom:{id:leg,revision:1,first:0,last:1}},0]]))
+        packets.push(make('walkingNetwork',[[uid(),{...fragment,status:'WITHHELD',sectorRevision:legValue.sectorRevision,
+          parking:null,segments:[{id:part,revision:1}],journey:{...journey,start:'NETWORK_JUNCTION',end:'NETWORK_JUNCTION',
+            startJunction:{assessment:sha('external')},to:prefix[1],
+            endJunction:{assessment:sha('interior'),segment:{id:leg,revision:1,vertex:1}}}},0]]))
         const {id,s,value,proof}=originalClimb()
         await db.query('INSERT INTO climbing.records(id,revision,state) VALUES($1,1,$2)',[id,s])
         await db.query("INSERT INTO climbing.changes(record_id,revision,state,operation,actor,mutation_id,decision_id) VALUES($1,1,$2,'CLIMB_DELIVERY','service:rockingest',$3,$4)",[id,s,uid(),uid()])

@@ -3970,6 +3970,41 @@ function geographyAmendment(graph,p,core,histories,independent){
       'Unresolved segment source')
     return path
   }
+  // A junction is a point observation on the walk, never another traversal.
+  // External networks may have no catalogue line. When one is cited, pin
+  // its stored orientation and revision independently of the walked legs.
+  function junctionEvidence(side,journey,segments){
+    const ref=journey[side+'Junction']
+    if(journey[side]!=='NETWORK_JUNCTION'){
+      assert(ref===undefined,'Unexpected '+side+' junction evidence')
+      return
+    }
+    assert(journey.scope==='PARTIAL'&&hex(ref?.assessment),'Use a partial walk and assessed '+side+' junction')
+    const {assessment,segment}=ref
+    assert.deepEqual(ref,{assessment,...(segment!==undefined?{segment}:{})})
+    const tags=['junction',side,assessment]
+    if(segment!==undefined){
+      assert(uuid(segment?.id),'Expected a junction segment UUID')
+      const {id,revision,vertex,shared}=segment
+      assert.deepEqual(segment,{id,revision,vertex,...(shared===true?{shared}:{})})
+      assert(!actions.some(a=>a.recordId===id)&&!segments.some(s=>s.id===id),
+        'Junction must reference a separate unchanged path')
+      const state=graph.get(id),path=comparedSegment(state),e=path.spatial.evidenceIds
+      assert(path.revision===revision,'Stale junction segment '+id)
+      assert(!path.generated&&!state.createdByHuman&&!path.sourceResolution?.unresolved?.length&&
+        e.includes('rockingest:walk:v1')&&e.some(k=>k.startsWith('valhalla:')&&hex(k.slice(9)))&&
+        e.some(k=>k.startsWith('graph:')&&hex(k.slice(6)))&&
+        (shared?!e.includes('sector:'+sectorId):e.includes('sector:'+sectorId)),
+        'Use a reviewed comparison and explicit sharing for a junction outside this sector')
+      const points=path.line.coordinates
+      assert(Number.isSafeInteger(vertex)&&vertex>=0&&vertex<points.length,'Invalid junction vertex on '+id)
+      assert.deepEqual(points[vertex],side==='start'?journey.from:journey.to,
+        'The '+side+' junction differs from vertex '+vertex+' on '+id)
+      tags.push(id,revision,vertex)
+      if(shared)tags.push('shared')
+    }
+    return tags.join(':')
+  }
   const changes=new Map()
   for(const [i,a] of actions.entries()){
     const item=p.edits[i],{assessment,value}=item,id=a.recordId,state=graph.get(id)
@@ -4166,6 +4201,7 @@ function geographyAmendment(graph,p,core,histories,independent){
       }else{
         const {parking,segments}=value
         assert(kind==='APPROACH'&&(!r||r.sectorId===sectorId),'Outside the walking sector')
+        assert(Array.isArray(segments)&&segments.length&&new Set(segments.map(s=>s.id)).size===segments.length,'Expected an ordered walk')
         if(value.toward!==undefined){
           const refs=value.toward
           assert(journey?.scope==='PARTIAL'&&journey.end==='GAP'&&value.destinations===undefined&&
@@ -4183,9 +4219,18 @@ function geographyAmendment(graph,p,core,histories,independent){
         }else assert(!r?.spatial.evidenceIds.some(k=>k.startsWith('toward:')),'Bind existing partial targets')
         if(journey!==undefined){
           const {scope,start,end,from,to}=journey
-          assert.deepEqual(journey,{scope,start,end,from,to})
+          const junctions={}
+          for(const side of ['start','end']){
+            const tag=junctionEvidence(side,journey,segments)
+            if(tag){
+              junctions[side+'Junction']=journey[side+'Junction']
+              evidenceIds.push(tag)
+            }
+          }
+          assert.deepEqual(journey,{scope,start,end,from,to,...junctions})
           assert(status&&['COMPLETE','PARTIAL','UNKNOWN'].includes(scope)&&
-            ['PARKING','TRAILHEAD','GAP','UNKNOWN'].includes(start)&&['DESTINATION','GAP','UNKNOWN'].includes(end)&&
+            ['PARKING','TRAILHEAD','GAP','UNKNOWN','NETWORK_JUNCTION'].includes(start)&&
+            ['DESTINATION','GAP','UNKNOWN','NETWORK_JUNCTION'].includes(end)&&
             (start==='PARKING')===(parking!==null),'Invalid walking scope or endpoint type')
           assert(scope!=='COMPLETE'||end==='DESTINATION'&&['PARKING','TRAILHEAD'].includes(start),
             'A complete walk requires a known start and destination')
@@ -4213,7 +4258,6 @@ function geographyAmendment(graph,p,core,histories,independent){
           }
         }else assert(!status,'Specify walking scope and endpoints')
         assert.deepEqual(value,{...common,parking,segments})
-        assert(Array.isArray(segments)&&segments.length&&new Set(segments.map(s=>s.id)).size===segments.length,'Expected an ordered walk')
         patch.parkingId=parking?.id??null
         patch.segmentIds=segments.map(s=>s.id)
       }

@@ -134,7 +134,7 @@ Use the walkingNetwork AMEND envelope above. Include status OPEN, CLOSED, WITHHE
 
 For PATH_SEGMENT also supply direction FORWARD or BOTH relative to the compared line. A reverse traversal uses reverse true on a BOTH reference. Use shared true only for an existing compared leg in another sector under the same parent with the same active original. Omit false flags. Reuse UUIDs and current before revisions. A shared leg stays in its original orientation. To change one use independently, create a separately compared replacement and change that walk's references.
 
-For APPROACH add journey. Choose scope COMPLETE, PARTIAL or UNKNOWN, start PARKING, TRAILHEAD, GAP or UNKNOWN, and end DESTINATION, GAP or UNKNOWN. Supply exact longitude and latitude pairs in from and to. The first vertex is the trailhead when chosen. Only PARKING takes a parking reference. COMPLETE requires a known start and DESTINATION. Use one ordered continuous walk per alternative or fragment. Stop at each gap and start a separate partial record on the far side. A sector owns a fragment even when the fragment ends short. The separate CLIMBING_APPROACH_ROCKS reader gate must be active before a formation can be named. If preview reports the gate is off, leave that decision pending. Do not substitute a sector arrival. With the gate active, for a reached formation include destinations, an array of 1–32 current BOULDER or CLIFF references in the anchor sector. Retain all existing links. Omit destinations for a sector arrival or a gap.
+For APPROACH add journey. Choose scope COMPLETE, PARTIAL or UNKNOWN, start PARKING, TRAILHEAD, NETWORK_JUNCTION, GAP or UNKNOWN, and end DESTINATION, NETWORK_JUNCTION, GAP or UNKNOWN. Supply exact longitude and latitude pairs in from and to. The first vertex is the trailhead when chosen. Only PARKING takes a parking reference. COMPLETE requires a known start and DESTINATION. Use one ordered continuous walk per alternative or fragment. Stop at each gap and start a separate partial record on the far side. A sector owns a fragment even when the fragment ends short. The separate CLIMBING_APPROACH_ROCKS reader gate must be active before a formation can be named. If preview reports the gate is off, leave that decision pending. Do not substitute a sector arrival. With the gate active, for a reached formation include destinations, an array of 1–32 current BOULDER or CLIFF references in the anchor sector. Retain all existing links. Omit destinations for a sector arrival or a gap.
 
 Synthetic APPROACH value for a gap follows. Replace all identifiers, coordinates, revisions, names and evidence with independently verified decisions.
 
@@ -143,6 +143,20 @@ Synthetic APPROACH value for a gap follows. Replace all identifiers, coordinates
 ```
 
 Check projection.rows[].geography for spatial.evidenceIds, line, sectorId, parkingId, segmentIds and any rockIds. Compare joined coordinates against each leg in traversal order. After the signed receipt check the owner revision with rock record, then inspect Explorer details.journey and view.walks where available and verify each app and saved guide. Older walkingNetwork packets without status remain evidence only. Instructions require a continuous complete walk, field-verified OPEN decisions for the walk, legs and linked parking, and no blocking closure or withholding. UNVERIFIED legs carry the trace without turns. Legacy derived scores can remain in raw revision history. The compatibility geometry editor lists partial and reversed walks as unmapped.
+
+### Geographic network junctions
+
+Use a PARTIAL APPROACH for each alternative. For a NETWORK_JUNCTION endpoint include the matching startJunction or endJunction in journey. Supply the SHA256 of the independent junction assessment. For an external network without a catalogue line the assessment and reviewed from or to coordinate suffice. To record contact with an existing PATH_SEGMENT include segment as below.
+
+```json
+{"scope":"PARTIAL","start":"NETWORK_JUNCTION","end":"NETWORK_JUNCTION","from":[9,21],"to":[10,21],"startJunction":{"assessment":"<assessment SHA256>"},"endJunction":{"assessment":"<assessment SHA256>","segment":{"id":"11111111-1111-4111-8111-111111111111","revision":4,"vertex":1}}}
+```
+
+Set parking to null for a junction start. Use WITHHELD when withholding directions. Each endpoint must equal the corresponding vertex of the traversed line. A linked endpoint must also equal the zero-based vertex of the separate compared path in its stored order. Use its current revision, same parent, source, guide and original. Add shared true on that segment reference only for a path outside the anchor sector. Keep that path unchanged across the delivery. Omit segment only when making no catalogue link. A gap on the opposite end stays GAP. A junction end has no destinations or toward.
+
+Contact adds no traversed vertices, parking, arrival, permission or instructions. To traverse part of a line separately, use splitFrom with a new comparison. Never snap to a nearby vertex. For corrections submit the full reviewed journey including retained links.
+
+Compare projection.rows[].geography.spatial.evidenceIds and the signed walkingNetwork.junctions receipt with rock record. Each junction tag contains the side and assessment, optionally followed by segment UUID, revision, vertex and the shared marker. In Explorer check details.journey, geometry and the unverified legs for every alternative, then repeat on a fresh download. A changed or unavailable path is never substituted. Inspect the original reference and current record separately before any new decision.
 
 ## Comparing owner and display geometry
 

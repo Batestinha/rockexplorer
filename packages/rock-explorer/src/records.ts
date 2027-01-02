@@ -5,6 +5,10 @@ import type { Context } from '@rock/contract'
 import { isMachinePlace, placeNotKnown, type ChildFacts } from '@topomare/rockexplorer/climbing/explorer-browse'
 
 export type Translate = Context['t']
+export interface WalkJunction {
+  assessment: string
+  segment?: { id: string; revision: number; vertex: number; shared: boolean; current: boolean; name?: string }
+}
 export type Point = [number, number]
 export type Shape =
   | { type: 'Point'; coordinates: Point }
@@ -118,8 +122,10 @@ type Facts = {
   journey?: {
     reviewed: boolean
     scope: 'PARTIAL' | 'UNKNOWN' | 'COMPLETE'
-    start: 'GAP' | 'UNKNOWN' | 'PARKING' | 'TRAILHEAD'
-    end: 'GAP' | 'UNKNOWN' | 'DESTINATION'
+    start: 'GAP' | 'UNKNOWN' | 'PARKING' | 'TRAILHEAD' | 'NETWORK_JUNCTION'
+    end: 'GAP' | 'UNKNOWN' | 'DESTINATION' | 'NETWORK_JUNCTION'
+    startJunction?: WalkJunction
+    endJunction?: WalkJunction
     status: 'WITHHELD' | 'OPEN' | 'CLOSED' | 'UNKNOWN'
     blocked: boolean
     navigation: boolean
