@@ -623,9 +623,12 @@ export class ClimbingStore{
       const versions=[...new Set(projected.flatMap(r=>r.media.flatMap(m=>
         m.id==='guide-frame:'+m.sha256&&m.versionId&&/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(m.versionId)?[m.versionId]:[])))];
       if(versions.length){
+        // A corrected background has its own frame. Keep older editions as
+        // fallbacks, but present the newest valid owner decision first.
         const traces=await client.query(`SELECT mutation_id,request,request_sha256 FROM climbing.mutations
           WHERE actor='service:rockexplorer:guide-trace' AND mutation_id=ANY($1::uuid[])
-          AND request->>'operation'='PUBLISH_OWNER_TRACE'`,[versions]);
+          AND request->>'operation'='PUBLISH_OWNER_TRACE'
+          ORDER BY created_at DESC,mutation_id DESC`,[versions]);
         for(const row of traces.rows){
           const {trace,inspection,receipt}=row.request.edition;
           if(trace.version!==row.mutation_id||inspection.decision!=='approve'||inspection.original!==trace.original||

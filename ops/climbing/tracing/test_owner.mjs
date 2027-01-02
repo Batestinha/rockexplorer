@@ -237,6 +237,24 @@ try{
   assert.equal(next.find(i=>i.id==='two').details.ownerTraces[0].lines.length,2)
   for(const page of next)assert.deepEqual(photos(page).map(m=>m.layer?.length),[2])
   console.log('Passed incremental rehearsal, fallback, readback and extension')
+  // Replacing the background adds a second valid frame for the same routes.
+  // The actual album must choose the correction even with both frames present.
+  const prior=trace.clean
+  trace.version=randomUUID()
+  trace.clean=hash('repaired background')
+  trace.render=hash('repaired overlay')
+  const {receiptSha256,...fields}=edition.receipt
+  Object.assign(fields,{assetId:'corrected',sha256:trace.clean})
+  edition.receipt={...fields,receiptSha256:hash(fields)}
+  Object.assign(edition.inspection,{clean:trace.clean,render:trace.render})
+  for(const page of issue()){
+    assert.ok(page.details.ownerTraces.some(t=>t.clean===prior))
+    const slides=photos(page)
+    assert.deepEqual(slides.map(m=>m.background?.sha256),[trace.clean])
+    assert.equal(slides[0].revisionId,trace.version)
+    assert.equal(pairedOriginal(slides[0]).sha256,source.photo)
+  }
+  console.log('Passed current background selection on holder and both member pages')
   await pool.query(`UPDATE climbing.records SET state=jsonb_set(state,'{record,stage}','"ARCHIVED"') WHERE id='area'`)
   run('verify',a,/AssertionError/)
   run('view',a,/AssertionError/)
