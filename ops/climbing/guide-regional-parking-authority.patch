@@ -82,8 +82,8 @@
 +                          'Shared parking readback drift')
 +                    done[-1]['independentAccess'].update(members=v['members'],status=v['status'],
 +                        sourceId=packet['sourceId'],subjectId=v['subjectId'],assessment=e['assessment'])
-             if b:=e['value'].get('passageSource'):
-                 check(new[b['areaId']].get('pendingUpdate')==old[b['areaId']]['pendingUpdate'],
+             if web:=e['value'].get('webPassage'):
+                 check(projected[rid]['access']['scope']['webPassage']==web and
 --- a/project.py
 +++ b/project.py
 @@ -71,4 +71,18 @@
