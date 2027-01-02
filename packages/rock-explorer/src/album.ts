@@ -358,6 +358,28 @@ export function pairedOriginal(slide: Slide | undefined): Slide | undefined {
     ...(slide.crop?{crop:slide.crop,size:slide.size}:{}),...(slide.rock!==undefined?{rock:slide.rock}:{})}
 }
 
+// Carry only a reference across the drawer remount. The destination must
+// independently supply the slide, its climb binding and any original.
+export function topoKey(slide:Slide) {
+  return JSON.stringify([slide.id,slide.sha256,slide.revisionId,slide.background?.sha256,slide.crop])
+}
+
+export type TopoChoice = {target:string;key:string;original?:string}
+
+export function linkedTopo(item:Item, media:Slide[], choice?:TopoChoice) {
+  if (!choice || choice.target!==item.id || item.kind!=='ROUTE') return
+  const matches=media.filter(m=>topoKey(m)===choice.key && markedView(item,m))
+  if (matches.length!==1) return
+  const slide=matches[0]
+  if (choice.original) {
+    const source=slide.originals
+      ? slide.originals.find(v=>v.photo.sha256===choice.original && v.climbIds.includes(item.id))?.photo
+      : slide.originalPhoto
+    if (!source || source.sha256!==choice.original || source.documentaryPhoto) return
+  }
+  return {index:media.indexOf(slide),original:choice.original}
+}
+
 // These are verified rendered photographs, never guide sheets. Recheck
 // the owner's exact pair on offline reads before selecting either version.
 function originalPairs(item:Item) {

@@ -2,7 +2,7 @@ import {ObjectIcon} from '@topomare/rockexplorer/ObjectIcon'
 import {GuideOverlay} from './GuideOverlay'
 import {mapGroups} from './map-groups'
 import {toneQuery} from './photo-tone'
-import { createContext, useContext, useState } from 'react'
+import { createContext, useContext, useLayoutEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Button, DialogPanel, Segmented } from '@topomare/ui'
 import { ChevronLeft, ChevronRight, Expand, ImageOff, Pencil, ZoomIn, ZoomOut } from 'lucide-react'
@@ -12,6 +12,7 @@ import { Mark } from './entries'
 import { grade, isClimb, label, marked, useRead, type Entry, type Item, type PageData } from './records'
 
 import { climbNotes, legendPath, type Note } from './legend'
+import { linkedTopo, topoKey, type TopoChoice } from './album'
 import { markedView, guideKey, pairedOriginal, fullFrames, originalFallback, printedPhoto, printedMembers, printedNumber, guideAlbum, guidePlace, placeMapViews, photos, photoPanels, splitPhoto, preferPanels, linkedSheet, coversNumbering, sameNumbering, type Slide, type Sheet } from './album'
 
 function mapPurpose(image: Slide,t: Context['t']) {
@@ -260,10 +261,21 @@ export function Cover({item,fallback}:{item:Item;fallback:React.ReactNode}) {
 
 type Route = {climbId:string; number?:string|number; color:string}
 
+const TopoNavigation=createContext<{choice:TopoChoice|undefined;choose:(choice:TopoChoice)=>void}|null>(null)
+
+export function TopoNavigationScope({selected,scope,children}:{selected:string|null;scope:string;children:React.ReactNode}) {
+  const [choice,setChoice]=useState<TopoChoice & {scope:string}>()
+  useLayoutEffect(()=>{
+    setChoice(current=>current?.target===selected && current.scope===scope?current:undefined)
+  },[selected,scope])
+  return <TopoNavigation.Provider value={{choice:choice?.scope===scope?choice:undefined,
+    choose:next=>setChoice({...next,scope})}}>{children}</TopoNavigation.Provider>
+}
+
 // The mounted inline row owns resolution of the exact mark and climb. Only
 // mirror its text in this figure's dialog. Never duplicate controls or fetch
 // a second legend, and drop the selection if that row leaves the current view.
-const FigureSelection=createContext<{active:string;focus:(id?:string)=>void;title:HTMLSpanElement|null}|null>(null)
+const FigureSelection=createContext<{active:string;focus:(id?:string)=>void;title:HTMLSpanElement|null;follow:(target:string)=>void}|null>(null)
 
 function LegendRow({ctx, image, item, route, note, lookup,highlighted}: {
   ctx: Context; image?: Slide; item: Item; route: Route; note?: Note | undefined; lookup: boolean; highlighted?:boolean
@@ -293,7 +305,13 @@ function LegendRow({ctx, image, item, route, note, lookup,highlighted}: {
     <button className="rx-row" type="button" aria-current={id === item.id || undefined}
       aria-expanded={inline?expanded:undefined}
       onClick={event => {
-        if(!inline){if(id!==item.id)navigate('explore',{selected:id});return}
+        if(!inline){
+          if(id!==item.id){
+            selection?.follow(id)
+            navigate('explore',{selected:id})
+          }
+          return
+        }
         if(expanded && event.currentTarget.parentElement?.querySelector('[data-unsaved=true]') &&
            !window.confirm(t('Discard unsaved changes?', 'Descartar alterações por guardar?')))return
         selection?.focus(expanded?undefined:id)
@@ -355,7 +373,8 @@ export function Gallery({ctx,item,rows=[],panels,overview,guide,childrenHere}:Ga
   const original = !isClimb(item.kind) && !album.documentary.length && ctx.openOriginal && ctx.originalPreview ? originalFallback(item,media) : undefined
   const preview = original?.raster && original.raster !== broken && ctx.originalPreview?.(original.raster)
   const showingOriginal = !!preview && (!showPhotos || !media.length) && (!panels || !media.length)
-  const [position,setPosition]=useState(0)
+  const incoming=linkedTopo(item,media,useContext(TopoNavigation)?.choice)
+  const [position,setPosition]=useState(incoming?.index??0)
   const index=Math.min(position,media.length-1)
   const linked=new Set(showingOriginal?[]:media.flatMap(m=>depicted(item,m)))
   const parent=isClimb(item.kind)?item.parentId:item.id
@@ -398,14 +417,17 @@ export function Gallery({ctx,item,rows=[],panels,overview,guide,childrenHere}:Ga
       <Button onClick={()=>{setBroken(undefined);retry()}}>{t('Retry','Repetir')}</Button>
     </div>}
     {(stack?media:media.slice(index,index+1)).map(current=>
-      <Photo key={stack?JSON.stringify([current.id,current.sha256,current.background?.sha256,current.crop]):section} {...{ctx,item,rows,guide,album,current,index,stack,setPosition,siblings,count:media.length}}/>)}
+      <Photo key={stack?JSON.stringify([current.id,current.sha256,current.background?.sha256,current.crop]):section}
+        initialOriginal={incoming?.index===index?incoming.original:undefined}
+        {...{ctx,item,rows,guide,album,current,index,stack,setPosition,siblings,count:media.length}}/>)}
     {unmatched}
     {album.documentary.map(current=><Photo key={'documentary-'+current.id}
       {...{ctx,item,rows,guide,album,current,index:0,stack:true,setPosition,siblings,count:1}} />)}
   </>
 }
 
-function Photo({ctx,item,rows,guide,album,current,index,stack,setPosition,siblings,count}:{
+function Photo({ctx,item,rows,guide,album,current,index,stack,setPosition,siblings,count,initialOriginal}:{
+  initialOriginal?:string|undefined
   ctx:Context;item:Item;rows:Item[];guide?:GuideActions;album:ReturnType<typeof useAlbum>
   current:Slide;index:number;count:number;stack:boolean;setPosition:(n:number)=>void;siblings:ReturnType<typeof useRead<PageData>>
 }){
@@ -420,7 +442,7 @@ function Photo({ctx,item,rows,guide,album,current,index,stack,setPosition,siblin
     ? photos(child.data,failed).find(m=>m.cleaned && m.publication?.photoSha256 === link.sha256 && coversNumbering(current,m))
     : undefined
   const sheet = replacement && sheets.get(replacement.sha256!)
-  const [raw,setRaw]=useState<string>()
+  const navigation=useContext(TopoNavigation)
   const [natural,setNatural]=useState(false)
   const selected = replacement && sheet
     ? splitPhoto(item,replacement,sheet).find(m=>sameNumbering(m,current)) ?? current
@@ -428,7 +450,8 @@ function Photo({ctx,item,rows,guide,album,current,index,stack,setPosition,siblin
   const [focused,setFocused]=useState<string>()
   const [title,setTitle]=useState<HTMLSpanElement|null>(null)
   const key=JSON.stringify([item.id,selected.sha256,selected.background?.sha256,selected.crop])
-  const [ink,setInk]=useState<{key:string;sha:string}>()
+  const [raw,setRaw]=useState<string|undefined>(initialOriginal?key:undefined)
+  const [ink,setInk]=useState<{key:string;sha:string}|undefined>(initialOriginal?{key,sha:initialOriginal}:undefined)
   const variant=selected.originals?.find(v=>v.photo.sha256===(ink?.key===key?ink.sha:selected.originalPhoto?.sha256))
   const marked=variant?{...selected,originalPhoto:variant.photo}:selected
   const pair=(!selected.crop||selected.size)&&!failed.has(marked.originalPhoto?.sha256??'') ? pairedOriginal(marked) : undefined
@@ -491,7 +514,9 @@ function Photo({ctx,item,rows,guide,album,current,index,stack,setPosition,siblin
       </div>
       {(picture.attribution||image.attribution) && <small>{mapAttribution(image,picture.attribution||image.attribution)}</small>}
       {!large && mapLinks}
-      <FigureSelection.Provider value={{active,focus:setFocused,title:large && image.kind!=='SOURCE_MAP' && !image.documentaryPhoto ? title : null}}>
+      <FigureSelection.Provider value={{active,focus:setFocused,
+        follow:target=>navigation?.choose({target,key:topoKey(selected),...(original&&picture.sha256?{original:picture.sha256}:{})}),
+        title:large && image.kind!=='SOURCE_MAP' && !image.documentaryPhoto ? title : null}}>
       {bound.length>0 && <ol className="rx-group">{bound.map(id=><LegendRow key={id} ctx={ctx} item={item}
         image={image} route={{climbId:id,color:'currentColor'}} note={notes.get(id)} lookup={!siblings.loading && !siblings.failed}/>)}</ol>}
       {printed && <PrintedLegend ctx={ctx} item={item} image={image} />}

@@ -2,6 +2,7 @@ const { test } = process.env.VITEST ? await import('vitest') : await import('nod
 import assert from 'node:assert/strict'
 import {depicted} from '../src/guide.ts'
 import {toneQuery} from '../src/photo-tone.ts'
+import {linkedTopo,topoKey} from '../src/album.ts'
 import {markedView,guideKey,pairedOriginal,fullFrames,originalFallback,guideAlbum,placeMapViews,printedMembers,printedNumber,printedPhoto,photos,photoPanels,splitPhoto,preferPanels,linkedSheet,sameNumbering,coversNumbering} from '../src/album.ts'
 
 const raw='a'.repeat(64), output='b'.repeat(64), published='c'.repeat(64)
@@ -542,6 +543,30 @@ test('three ink variants share one digital slide even when the default is the mi
     assert.equal(slides[0].layer.length,3)
     assert.equal(pairedOriginal(slides[0]).sha256,l.originalSha256)
     assert.deepEqual(slides[0].originals.map(v=>v.climbIds),[[l.climbId]])
+  }
+})
+
+test('a legend landing can resume only its exact authorized route slide and original',()=>{
+  const ids=['a','b','c']
+  const plate={...original,id:'guide-plate:'+raw,problemIds:ids}
+  const frame={...original,id:'guide-frame:'+output,sha256:output,revisionId:'trace'}
+  const lines=ids.map((climbId,i)=>({climbId,label:String(i+1),points:[{x:0,y:0},{x:1,y:1}]}))
+  const trace={contract:'rockexplorer.trace.v2',version:'trace',origin:plate.id,original:raw,clean:output,size:[400,300],lines}
+  const cliff={kind:'CLIFF',id:'wall',media:[plate,frame],view:{media:[plate]},details:{ownerTraces:[trace]}}
+  const key=topoKey(photos(cliff)[0])
+  for(const id of ids){
+    const route={...cliff,kind:'ROUTE',id,parentId:cliff.id}
+    const [slide]=photos(route)
+    const choice={key,target:id,original:raw}
+    const resolve=(...slides)=>linkedTopo(route,slides,choice)
+    assert.deepEqual(resolve(original,slide),{index:1,original:raw})
+    assert.equal(linkedTopo(route,[slide],{key,target:id}).index,0)
+    assert.equal(resolve(slide,slide),undefined)
+    assert.equal(linkedTopo({...route,id:'elsewhere'},[slide],choice),undefined)
+    assert.equal(linkedTopo({...route,kind:'PITCH'},[slide],choice),undefined)
+    for(const delta of [{layer:lines.filter(l=>l.climbId!==id)},{documentaryPhoto:{}},{revisionId:'changed'},
+      {crop:{...slide.crop,width:0.5}},{background:original},{originalPhoto:frame},{originalPhoto:undefined},
+      {originals:[{photo:original,climbIds:['elsewhere']}]}])assert.equal(resolve({...slide,...delta}),undefined)
   }
 })
 
