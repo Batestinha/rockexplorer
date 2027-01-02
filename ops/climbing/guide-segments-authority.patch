@@ -1,0 +1,119 @@
+--- a/authorize.py
++++ b/authorize.py
+@@ -336,2 +336,22 @@
+ def preflight(packet,chart,history=None):
++    if packet['plan']['subject']=='segmentTopo':
++        from ops.web_gallery import resolve
++        chapter=packet['original']
++        check(len(read(Path('plans.json'))['packets'])==len(packet['edits'])==1 and
++              packet['operation']=='AMEND' and packet['edits'][0]['field']=='segmentTopo' and
++              (root/'authorized').read_text().splitlines()==[chapter] and not read(Path('assets.json')),
++              'Use one authorized segment review without new media')
++        value=packet['edits'][0]['value']
++        check(1<=len(value['sources'])<=16,'Expected bounded archive references')
++        page=Path(read(root/'source-paths.json')[chapter])
++        for ref in value['sources']:
++            raw,web=resolve(page,root,chapter,{k:ref[k] for k in ('gallery','entry','variant')})
++            check(web['url']==value['capture'] and hashlib.sha256(raw).hexdigest()==ref['sha256'],
++                  'Segment evidence differs from the authorized gallery member')
++            for frame in value['frames']:
++                if frame['source']!=ref['sha256']:continue
++                for route in frame['routes']:
++                    photos=chart[route['id']]['state']['record']['media']
++                    check(any(m.get('sha256')==frame['source'] and m.get('assetId')==frame['assetId'] and
++                              m.get('byteSize')==len(raw) for m in photos),'Segment asset differs from the archive')
+     if packet['plan']['subject']=='fixtureRetirement':
+@@ -605,2 +625,13 @@
+ def snapshot(p,after=False,*,planned=frozenset()):
++    if p['plan']['subject']=='segmentTopo':
++        check(len(p['edits'])==len(p['plan']['actions'])==1,'Use one segment review')
++        ids={p['plan']['sectorId'],p['plan']['actions'][0]['recordId']}
++        for frame in p['edits'][0]['value']['frames']:
++            ids.update(r['id'] for r in frame['routes'])
++            ids.update(b['pitch']['id'] for s in frame['segments'] for b in s['bindings'] if b['pitch'])
++        check(1<=len(ids)<=258,'Expected bounded segment references')
++        visible=query("SELECT json_agg(id) FROM climbing.readable_ids(ARRAY['PUBLIC']::text[]) WHERE id IN ("+
++                      ','.join(map(literal,ids))+")")
++        check(set(visible or [])==ids,'Protected segment dependency')
++        return public_graph(ids)
+     if p['plan']['subject']=='topoRevision':return panel_graph(p)
+@@ -763,2 +794,3 @@
+           'Reconcile the archived map ticket and receipt before a fresh reviewed operation')
++    check(original['plan']['subject']!='segmentTopo','Check the segment receipt before a fresh review')
+     check(original['edits'][0].get('field')!='guideGallery','Use receipt lookup and a fresh reviewed request')
+@@ -885,2 +917,7 @@
+                          revision=after[rid]['revision'],decision=a['decision']))
++        if packet['plan']['subject']=='segmentTopo':
++            check(after[rid]==dict(before[rid],revision=a['revision']+1) and
++                  all(after[k]==v for k,v in before.items() if k!=rid) and
++                  projected[rid]['segmentTopo']==e['value'],'Segment revision changed protected records')
++            done[-1].update(segmentVersion=packet['request'],segmentTopo=e['value'])
+         if packet['plan']['subject']=='placeTree' and e['value']['mode']=='alias':
+--- a/project.py
++++ b/project.py
+@@ -353 +353,52 @@
++if any(p.get('plan',{}).get('subject')=='segmentTopo' or 'segmentPhoto' in p.get('inspectTopo',{}) for p in packets):
++    check(len(packets)==1 and not read(Path('assets.json')),'One segment operation')
++    p=packets[0]
++    inspect_segments='inspectTopo' in p
++    holder=p['inspectTopo']['id'] if inspect_segments else p['plan']['actions'][0]['recordId']
++    sql=spatial_template('segmentHeadsSQL').replace('$1',literal(holder))
++    history['segments']=query("SELECT coalesce(json_agg(h),'[]') FROM ("+sql+") h")
++    from authorize import public_graph,root
++    if not inspect_segments:
++        # Include dependencies removed by a replacement, even when omitted from new frames.
++        replacing={f['source'] for f in p['edits'][0]['value']['frames']}
++        prior_ids=set()
++        for head in history['segments']:
++            if head['photo'] not in replacing:continue
++            frame=head['frame']
++            prior_ids.update(route['id'] for route in frame['routes'])
++            prior_ids.update(b['pitch']['id'] for s in frame['segments'] for b in s['bindings'] if b['pitch'])
++        if prior_ids:
++            check(len(prior_ids)<=256,'Use fewer exposure replacements')
++            visible=query("SELECT json_agg(id) FROM climbing.readable_ids(ARRAY['PUBLIC']::text[]) WHERE id IN ("+
++                          ','.join(map(literal,prior_ids))+")")
++            check(set(visible or [])==prior_ids,'Protected prior segment dependency')
++            for row in public_graph(prior_ids):
++                graph[row['state']['record']['id']]=row['state']
++    else:
++        from ops.web_gallery import resolve
++        v=p['inspectTopo']
++        check(set(p)=={'original','sectorId','guide','sourceId','inspectTopo'} and Path('operation').read_text()=='preview'
++              and set(v)=={'id','revision','segmentPhoto','inspectionId'} and literal(v['inspectionId'])=="'"+v['inspectionId']+"'"
++              and type(v['revision']) is int,'Dedicated segment inspection only')
++        chapter=p['original']
++        check((root/'authorized').read_text().splitlines()==[chapter],'Use the authorized exposure')
++        visible=query("SELECT json_agg(id) FROM climbing.readable_ids(ARRAY['PUBLIC']::text[]) WHERE id IN ("+literal(holder)+","+literal(p['sectorId'])+")")
++        check(set(visible or [])=={holder,p['sectorId']},'Protected segment holder')
++        raw,web=resolve(Path(read(root/'source-paths.json')[chapter]),root,chapter,v['segmentPhoto'])
++        photo=sha256(raw).hexdigest()
++        r=next(x['state']['record'] for x in public_graph({holder}) if x['state']['record']['id']==holder)
++        check(r['kind']=='CLIFF' and r['parentId']==p['sectorId'] and r['revision']==v['revision'],'Stale segment holder')
++        prior=next((x for x in history['segments'] if x['photo']==photo),None)
++        if prior:
++            check(prior['original']==chapter and prior['source_id']==p['sourceId'] and prior['guide']==p['guide'] and
++                  prior['sector_id']==p['sectorId'] and prior['capture']==web['url'],'Different segment source')
++            frame=prior['frame']
++            ids={holder,p['sectorId'],*(r['id'] for r in frame['routes']),
++                 *(b['pitch']['id'] for s in frame['segments'] for b in s['bindings'] if b['pitch'])}
++            visible=query("SELECT json_agg(id) FROM climbing.readable_ids(ARRAY['PUBLIC']::text[]) WHERE id IN ("+
++                          ','.join(map(literal,ids))+")")
++            check(set(visible or [])==ids,'Protected segment history')
++        with Path('projection.json').open('xb') as f:
++            f.write(encode(dict(readOnly=True,inspectionId=v['inspectionId'],target=v,photo=photo,committed=prior)))
++        sys.exit(0)
+ topo=any('inspectTopo' in p for p in packets)
+--- a/ops/project.mjs
++++ b/ops/project.mjs
+@@ -63,3 +63,5 @@
+   if(projectedTree)tree=projectedTree.tree
+-  const changes=projectedTree?.changes??revise(graph,p,p.plan.subject==='topoRevision'?mediaCore:core,origins)
++  const segments=p.plan.subject==='segmentTopo'?await import('/workspace/dist/climbing/segment-topo.js'):null
++  const changes=projectedTree?.changes??revise(graph,p,segments??(p.plan.subject==='topoRevision'?mediaCore:core),origins)
++  const segmentFrames=segments?(await import('/proof/guide-revision.mjs')).segmentReview(graph,p,segments,origins):null
+   for(const [i,a] of p.plan.actions.entries()){
+@@ -67,2 +69,3 @@
+     rows.push({id:a.recordId,manifest:createHash('sha256').update(bytes).digest('hex'),decision:a.decision,
++      ...(segments?{segmentTopo:p.edits[i].value,segmentFrames}:{}),
+       ...(p.plan.subject==='fixtureRetirement'?{retirement:{previous:graph.get(a.recordId).record.stage,

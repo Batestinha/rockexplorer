@@ -1,3 +1,4 @@
+import {SegmentLegend,SegmentOverlay} from './SegmentTopo'
 import {ObjectIcon} from '@topomare/rockexplorer/ObjectIcon'
 import {GuideOverlay} from './GuideOverlay'
 import {mapGroups} from './map-groups'
@@ -54,9 +55,9 @@ function inspect(img: HTMLImageElement, image: Slide): Sheet {
 
 // Key this component by the requested URL. A cover, a lazy panel and a
 // lightbox can share bytes without sharing a loaded, decoded image element.
-function GuideArtwork({image,loadingLabel,onFailure,children}:{
+function GuideArtwork({image,loadingLabel,onFailure,onDecoded,children}:{
   image:React.ImgHTMLAttributes<HTMLImageElement>;loadingLabel?:string
-  onFailure:()=>void;children:React.ReactNode
+  onFailure:()=>void;onDecoded?:(img:HTMLImageElement)=>void;children:React.ReactNode
 }){
   const [ready,setReady]=useState(false)
   async function loaded(img:HTMLImageElement){
@@ -71,6 +72,7 @@ function GuideArtwork({image,loadingLabel,onFailure,children}:{
       onFailure()
       return
     }
+    onDecoded?.(img)
     setReady(true)
   }
   return <>
@@ -105,6 +107,7 @@ function useAlbum(item: Item, rows?: Item[], preview?: Context['originalPreview'
     const sheet = m.inspect && sheets.get(m.sha256!)
     return sheet ? splitPhoto(item,m,sheet) : [m]
   })).map(m=>unloaded.has(m.sha256!) ? pairedOriginal(m) ?? m : m)
+  const [measured,setMeasured]=useState<Map<string,[number,number]>>(()=>new Map())
   const [unavailable,setUnavailable]=useState<Set<string>>(()=>new Set())
   function tone(image:Slide){
     // Detect panel boundaries and route positions only on the source pixels.
@@ -116,7 +119,9 @@ function useAlbum(item: Item, rows?: Item[], preview?: Context['originalPreview'
     const layer=image.layer && image.crop && image.size && image.background && !failed.has(image.background.sha256!) ? image.layer : undefined
     const src=layer?image.background!.sha256!:hash
     const pending=image.inspect && !sheet
-    const box=image.crop
+    const dimensions=measured.get(hash)
+    const registered=image.segmentFrame&&dimensions&&dimensions[0]===image.segmentFrame.size[0]&&dimensions[1]===image.segmentFrame.size[1]
+    const box=image.segmentFrame&&dimensions&&!registered?undefined:image.crop
     const raster=image.frame?.raster
     const query=enhanced&&!layer?tone(image):''
     const url=raster && preview ? preview(raster) : '/api/v1/explorer/media/'+src+query
@@ -133,7 +138,7 @@ function useAlbum(item: Item, rows?: Item[], preview?: Context['originalPreview'
         return
       }
       const original=image.originalPhoto?.sha256
-      if(original && !raster)setUnloaded(current=>new Map(current).set(hash,original))
+      if(original && original!==hash && !raster)setUnloaded(current=>new Map(current).set(hash,original))
       else setFailed(current=>new Set(current).add(raster ?? hash))
     }
     const img=<img key={raster ?? src+query} {...attributes} onError={onFailure}
@@ -141,15 +146,22 @@ function useAlbum(item: Item, rows?: Item[], preview?: Context['originalPreview'
         const measured=inspect(event.currentTarget,image)
         setSheets(current=>new Map(current).set(hash,measured))
       }:undefined} />
+    if(image.segmentFrame&&dimensions&&!registered)return <span data-segment-mismatch="true">{img}</span>
     if (!box || !sheet) return img
     const ratio=sheet.width*box.width/(sheet.height*box.height)
     return <span className="rx-frame" style={{aspectRatio:ratio,maxWidth:'min(100%, calc(var(--rx-fit-height, 60dvh) * '+ratio+'))'}}>
       {layer ? <GuideArtwork key={url} image={attributes} loadingLabel={loadingLabel} onFailure={onFailure}>
         <GuideOverlay lines={layer} crop={box} size={image.size!} active={active}/>
-      </GuideArtwork> : img}
+      </GuideArtwork> : image.segmentFrame ?
+        <GuideArtwork key={url} image={attributes} loadingLabel={loadingLabel} onFailure={onFailure}
+          onDecoded={img=>{
+            if(!dimensions)setMeasured(current=>new Map(current).set(hash,[img.naturalWidth,img.naturalHeight]))
+          }}>
+          {registered && <SegmentOverlay frame={image.segmentFrame} active={active}/>}
+        </GuideArtwork> : img}
     </span>
   }
-  return {documentary,media,render,tone,failed:new Set([...failed,...unloaded.keys()]),sheets,retry:()=>{setUnavailable(new Set());setFailed(new Set());setUnloaded(new Map())}}
+  return {documentary,media,render,tone,measured,failed:new Set([...failed,...unloaded.keys()]),sheets,retry:()=>{setUnavailable(new Set());setFailed(new Set());setUnloaded(new Map())}}
 }
 
 // Reader links are book entry points and may open on a different formation.
@@ -354,7 +366,7 @@ function PrintedLegend({ctx,item,image}:{ctx:Context;item:Item;image:Slide}) {
   const holder=image.rock && image.rock!==item.id ? owner.data : item
   if (owner.failed) return <Button flat onClick={owner.retry}>{ctx.t('Retry photo','Repetir foto')}</Button>
   if (!rock || !holder || (image.rock && image.rock!==item.id && (holder.id!==rock || holder.parentId!==item.id))) return null
-  const ids=printedMembers(holder,image)
+  const ids=printedMembers(holder,image).filter(id=>!image.segmentFrame?.routes.includes(id))
   return ids.length ? <ol className="rx-group">{ids.map(id=>
     <PrintedProblem key={id} ctx={ctx} item={item} holder={holder} image={image} rock={rock} id={id} />)}</ol> : null
 }
@@ -421,7 +433,7 @@ export function Gallery({ctx,item,rows=[],panels,overview,guide,childrenHere}:Ga
       <Button onClick={()=>{setBroken(undefined);retry()}}>{t('Retry','Repetir')}</Button>
     </div>}
     {(stack?media:media.slice(index,index+1)).map(current=>
-      <Photo key={stack?JSON.stringify([current.id,current.sha256,current.background?.sha256,current.crop]):section}
+      <Photo key={stack?JSON.stringify([current.id,current.sha256,current.background?.sha256,current.crop,current.segmentFrame?.version,current.rock]):section}
         initialOriginal={incoming?.index===index?incoming.original:undefined}
         {...{ctx,item,rows,guide,album,current,index,stack,setPosition,siblings,count:media.length}}/>)}
     {unmatched}
@@ -453,15 +465,17 @@ function Photo({ctx,item,rows,guide,album,current,index,stack,setPosition,siblin
     : replacement ?? current
   const [focused,setFocused]=useState<string>()
   const [title,setTitle]=useState<HTMLSpanElement|null>(null)
-  const key=JSON.stringify([item.id,selected.sha256,selected.background?.sha256,selected.crop])
+  const key=JSON.stringify([item.id,selected.sha256,selected.background?.sha256,selected.crop,selected.segmentFrame?.version])
   const [raw,setRaw]=useState<string|undefined>(initialOriginal?key:undefined)
   const [ink,setInk]=useState<{key:string;sha:string}|undefined>(initialOriginal?{key,sha:initialOriginal}:undefined)
   const variant=selected.originals?.find(v=>v.photo.sha256===(ink?.key===key?ink.sha:selected.originalPhoto?.sha256))
+  const dimensions=album.measured.get(selected.sha256!)
+  const mismatch=selected.segmentFrame&&dimensions&&selected.segmentFrame.size.some((n,i)=>n!==dimensions[i])
   const marked=variant?{...selected,originalPhoto:variant.photo}:selected
-  const pair=(!selected.crop||selected.size)&&!failed.has(marked.originalPhoto?.sha256??'') ? pairedOriginal(marked) : undefined
+  const pair=!mismatch&&(!selected.crop||selected.size)&&!failed.has(marked.originalPhoto?.sha256??'') ? pairedOriginal(marked) : undefined
   const original=!!pair && raw===key
   const picture=original?pair:selected
-  const image=original&&!selected.layer?picture:selected
+  const image=original&&!selected.layer&&!selected.segmentFrame?picture:selected
   const versions=pair && <><Segmented<'digital'|'original'> size="small"
     aria-label={t('Topo version','Versão do croqui')} value={original?'original':'digital'}
     options={[{value:'digital',label:t('Digital topo','Croqui digital')},{value:'original',label:t('Original','Original')}]}
@@ -474,7 +488,7 @@ function Photo({ctx,item,rows,guide,album,current,index,stack,setPosition,siblin
     </label>}</>
   const notes = climbNotes(item, rows.length ? rows : siblings.data?.items ?? [], child.data)
   const rock=image.rock && image.rock!==item.id && notes.get(image.rock)
-  const change = (step: number) => { setNatural(false); setRaw(undefined); setPosition((index + step + count) % count); setZoom(false) }
+  const change = (step: number) => { setFocused(undefined); setNatural(false); setRaw(undefined); setPosition((index + step + count) % count); setZoom(false) }
   const pager = !stack && count > 1 && <>
     <Button flat icon={<ChevronLeft />} onClick={() => change(-1)} aria-label={t('Previous image','Imagem anterior')} />
     <span aria-live="polite">{index + 1} / {count}</span>
@@ -488,6 +502,8 @@ function Photo({ctx,item,rows,guide,album,current,index,stack,setPosition,siblin
     !original||!variant||variant.climbIds.includes(r.climbId)).sort((a,b) =>
     image.reviewed ? 0 : image.layer ? lineLabel(a.climbId)!.localeCompare(lineLabel(b.climbId)!,undefined,{numeric:true}) : a.number-b.number)
   const active=focused??item.id
+  const follow=(target:string,segment?:string)=>navigation?.choose({target,key:topoKey(selected),
+    ...(segment?{segment}:{}),...(original&&picture.sha256?{original:picture.sha256}:{})})
   const printed=printedPhoto(image)
   const kind = climbPlate(image) ? t('Marked original · No digital overlay','Original marcado · Sem sobreposição digital') : image.documentaryPhoto ? t('Documentary photo','Fotografia documental') : image.frame || image.beforeCleanup ? t('Guide reference','Referência do guia') : original ? originalLabel : image.id==='guide-plate:'+image.sha256 ? t('Marked illustration','Ilustração marcada') : printed ? t('Guide photo','Foto do guia') : label(t, image.kind)
   const references=guideKey(item,image,rows)
@@ -498,7 +514,7 @@ function Photo({ctx,item,rows,guide,album,current,index,stack,setPosition,siblin
       onClick={()=>{setLarge(false);if(!guide?.jump.current?.(ref.id))ctx.navigate('explore',{selected:ref.id,search:null,guideMap:item.id+'/'+image.sha256})}}>{ref.number}</Button>)}
   </nav>}
   </>
-  const lighting=selected.layer?'':album.tone(picture)
+  const lighting=selected.layer||selected.segmentFrame?'':album.tone(picture)
   const adjustment=lighting && <Button flat size="small"
     onClick={()=>setNatural(value=>!value)}>
     {natural?t('Auto brightness','Brilho automático'):t('Original lighting','Luz original')}
@@ -518,11 +534,13 @@ function Photo({ctx,item,rows,guide,album,current,index,stack,setPosition,siblin
       </div>
       {(picture.attribution||image.attribution) && <small>{mapAttribution(image,picture.attribution||image.attribution)}</small>}
       {!large && mapLinks}
-      <FigureSelection.Provider value={{active,focus:setFocused,
-        follow:target=>navigation?.choose({target,key:topoKey(selected),...(original&&picture.sha256?{original:picture.sha256}:{})}),
+      <FigureSelection.Provider value={{active,focus:setFocused,follow,
         title:large && image.kind!=='SOURCE_MAP' && !image.documentaryPhoto ? title : null}}>
       {bound.length>0 && <ol className="rx-group">{bound.map(id=><LegendRow key={id} ctx={ctx} item={item}
         image={image} route={{climbId:id,color:'currentColor'}} note={notes.get(id)} lookup={!siblings.loading && !siblings.failed}/>)}</ol>}
+      {mismatch && <p role="status">{t('Photo dimensions changed. Only the original is available.',
+        'As dimensões da foto mudaram. Só está disponível o original.')}</p>}
+      {image.segmentFrame && !mismatch && <SegmentLegend ctx={ctx} frame={image.segmentFrame} active={active} title={title} focus={setFocused} follow={follow}/>}
       {printed && <PrintedLegend ctx={ctx} item={item} image={image} />}
       {legend && <ol className="rx-group">{legend.map(route =>
         <LegendRow key={route.climbId} ctx={ctx} item={item} image={image} route={route} highlighted={route.climbId===active}

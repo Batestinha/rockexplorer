@@ -73,6 +73,16 @@ export type OriginalFrame = {raster:string;title:string}
 export type GuidePlacement=PointOnPhoto & {point?:number;via?:PointOnPhoto[]}
 export type GuideLine={climbId:string; label:string; originalSha256?:string; points:PointOnPhoto[];members?:string[];gaps?:number[];placement?:GuidePlacement}
 type PointOnPhoto={x:number;y:number}
+export type SegmentFrame={
+  version:string; source:string; origin:string; assetId:string; size:Point; routes:string[]
+  sources:Array<{sha256:string;gallery:number;entry:number;variant:'image'|'original'}>
+  stance:PointOnPhoto & {id:string}
+  segments:Array<{id:string;side:'ENTRY'|'EXIT';optional:boolean;mark:string;uncertainty:string|null
+    bindings:Array<{id:string;routeId:string;name:string}>
+    readings:Array<{source:string;mark:string|null;grade:string|null;uncertainty:string|null}>
+    points:PointOnPhoto[];placement:GuidePlacement}>
+  connections:Array<{entry:string;exit:string;uncertainty:string|null}>
+}
 export interface MapPresentation {
   recordId:string; revision:number; mapId:string; finding:string
   references:Array<{id:string;assetId:string;revision:number;hash:string;source:NonNullable<Media['source']>}>
@@ -83,6 +93,7 @@ type Facts = {
   mapPresentations?: MapPresentation[]
   facilityReferences?: Array<{id:string;kind:string;name:string;guide:string;
     history:{text:string;guide?:string};visiting:{status:'UNKNOWN';text:string}}>
+  segmentFrames?:SegmentFrame[]
   arrivalEvidence?: boolean
   administrativeScopes?: import('@topomare/rockexplorer/climbing/explorer-administration').AdministrativeScope[]
   administrative?: { version:1; status:'ASSIGNED'|'MIXED'|'UNKNOWN'; recordId:string; revision:number;

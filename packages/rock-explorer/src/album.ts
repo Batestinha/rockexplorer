@@ -5,6 +5,7 @@ export interface Panel { x: number; y: number; width: number; height: number }
 export interface Sheet { width: number; height: number; panels: Panel[] }
 type Comparison = NonNullable<NonNullable<Item['details']['ownerTraces']>[number]['equivalents']>[number]
 export type Slide = Media & {
+  segmentFrame?:import('./records').SegmentFrame
   mapDisplay?: {finding:string;preferred:boolean;folio?:number;verifiedRendition?:boolean}
   compared?:Comparison[]; sourceRender?:string; originals?:Array<{photo:Media;climbIds:string[];labels:string[]}>; originalPhoto?: Media; background?: Media; layer?: GuideLine[]; reviewed?:boolean; size?: Point; replaces?:string[]; frame?: OriginalFrame; beforeCleanup?: boolean; crop?: Panel; inspect?: boolean; cleaned?: boolean; rock?: string | null; pages?: number[] }
 
@@ -257,7 +258,7 @@ export function guideAlbum(item: Item, rows: Item[], failed = new Set<string>())
   const seen=new Set<string>()
   function add(m: Slide) {
     // Several distinct views can belong to the same signed sheet.
-    const key = m.documentaryPhoto ? m.id : m.layer ? JSON.stringify([m.sha256,m.background?.sha256,m.crop]) : m.sha256!
+    const key = m.segmentFrame ? JSON.stringify([m.rock,m.sha256,m.segmentFrame.version]) : m.documentaryPhoto ? m.id : m.layer ? JSON.stringify([m.sha256,m.background?.sha256,m.crop]) : m.sha256!
     if (!seen.has(key)) { frames.push(m); seen.add(key) }
   }
   const preferred=(m:Slide)=>Number(decisions.get(m.source?.mapId??'')?.display.preferredFigure===m.id)
@@ -270,7 +271,7 @@ export function guideAlbum(item: Item, rows: Item[], failed = new Set<string>())
     const printed=pages.every(p=>p.source!.printedPage!==undefined)
     add({...m,pages:pages.map(p=>printed ? p.source!.printedPage! : p.source!.page!)})
   }
-  const show=(m:Slide)=>m.kind!=='SOURCE_MAP' && !hidden.has(m.sha256!) && !covered.has(m.sha256!)
+  const show=(m:Slide)=>!!m.segmentFrame||m.kind!=='SOURCE_MAP' && !hidden.has(m.sha256!) && !covered.has(m.sha256!)
     && !hidden.has(m.publication?.originalSha256 ?? m.imageView?.originalSha256 ?? '')
   for (const m of standardPhotos(item,failed).filter(m=>m.documentaryPhoto||show(m))) add(m)
   const byRock=new Map<string,Slide[]>()
@@ -366,6 +367,8 @@ export function markedView(item: Item, image: Slide) {
   const holder = item.kind === 'BOULDER' || item.kind === 'CLIFF'
   const depicts = (ids: string[]) => holder ? ids.length > 0 : ids.includes(item.id)
   if (image.documentaryPhoto)return false
+  if (image.segmentFrame) return holder||image.segmentFrame.routes.includes(item.id)||
+    image.segmentFrame.segments.some(s=>s.bindings.some(b=>b.id===item.id))
   if (image.layer) return depicts(image.layer.map(l=>l.climbId))
   if (image.publication) return depicts(image.publication.routes.map(r => r.climbId))
   if (image.kind === 'GUIDE_DRAWING') {
@@ -429,14 +432,17 @@ export function pairedOriginal(slide: Slide | undefined): Slide | undefined {
 // Carry only a reference across the drawer remount. The destination must
 // independently supply the slide, its climb binding and any original.
 export function topoKey(slide:Slide) {
-  return JSON.stringify([slide.id,slide.sha256,slide.revisionId,slide.background?.sha256,slide.crop])
+  return JSON.stringify([slide.id,slide.sha256,slide.revisionId,slide.background?.sha256,slide.crop,
+    slide.segmentFrame?.version,slide.segmentFrame?.assetId])
 }
 
-export type TopoChoice = {target:string;key:string;original?:string}
+export type TopoChoice = {target:string;key:string;original?:string;segment?:string}
 
 export function linkedTopo(item:Item, media:Slide[], choice?:TopoChoice) {
-  if (!choice || choice.target!==item.id || item.kind!=='ROUTE') return
-  const matches=media.filter(m=>topoKey(m)===choice.key && markedView(item,m))
+  if (!choice || choice.target!==item.id || !(item.kind==='ROUTE'||item.kind==='PITCH'&&choice.segment)) return
+  const matches=media.filter(m=>topoKey(m)===choice.key && markedView(item,m) &&
+    (!choice.segment || m.segmentFrame?.segments.some(s=>s.id===choice.segment &&
+      s.bindings.some(b=>b.id===item.id && (b.id===b.routeId?'ROUTE':'PITCH')===item.kind))))
   if (matches.length!==1) return
   const slide=matches[0]
   if (choice.original) {
@@ -467,6 +473,11 @@ function originalPairs(item:Item) {
        pub.expectedClimbIds?.length&&completeRender(render,[]))pairs.set(render,photo)
   }
   return pairs
+}
+
+function exposure(item:Item,slide:Slide){
+  return printedPhoto(slide)&&slide.assetId ? item.details.segmentFrames?.find(f=>
+    f.source===slide.sha256&&f.origin===slide.id&&f.assetId===slide.assetId) : undefined
 }
 
 function standardPhotos(item: Item, failed: Set<string>): Slide[] {
@@ -599,6 +610,9 @@ function standardPhotos(item: Item, failed: Set<string>): Slide[] {
   // associations and failed backgrounds leave the original and its legend.
   const resolved=guideViews(item,visible,failed).map((slide):Slide=>{
     if(!printedPhoto(slide))return slide
+    const segmentFrame=exposure(item,slide)
+    if(segmentFrame)return {...slide,segmentFrame,originalPhoto:slide,
+      inspect:false,size:segmentFrame.size,crop:{x:0,y:0,width:1,height:1}}
     const trace=item.details.ownerTraces?.find(t=>t.contract==='rockexplorer.trace.v2'&&
       t.origin===slide.id&&t.original===slide.sha256&&t.clean!==slide.sha256&&hash(t.clean))
     if(!trace||failed.has(trace.clean))return slide
@@ -627,7 +641,7 @@ function standardPhotos(item: Item, failed: Set<string>): Slide[] {
       if('origin' in same){
         const copy=resolved.find(m=>m.id===same.origin&&m.sha256===same.photo&&
           (printedPhoto(m)||printedPhoto(m.originalPhoto)))
-        if(chosen&&copy&&copy!==chosen&&!replaced.has(chosen)){
+        if(chosen&&copy&&!copy.segmentFrame&&copy!==chosen&&!replaced.has(chosen)){
           // When both reviewed copies are available, keep the first one
           // in the existing gallery order. Never remove the last usable view.
           replaced.add(copy.layer&&resolved.indexOf(copy)<resolved.indexOf(chosen)?chosen:copy)
@@ -658,7 +672,7 @@ function standardPhotos(item: Item, failed: Set<string>): Slide[] {
         if(raw&&failed.has(same.render)&&item.media.some(m=>eligible(m)&&matches(m)))replaced.add(raw)
       }else if(previous&&failed.has(trace.clean)&&previous.originalPhoto?.sha256===same.photo){
         const printed=resolved.find(m=>printedPhoto(m)&&m.id===trace.origin&&m.sha256===trace.original)
-        if(printed)replaced.add(printed)
+        if(printed&&!printed.segmentFrame)replaced.add(printed)
       }
     }
   }
@@ -1018,7 +1032,7 @@ function guideViews(item:Item,slides:Slide[],failed:Set<string>) {
       printedMembers(item,v).every(id=>ids.includes(id)))
     if(matches.length===1&&printed.length===1)hidden.add(guide.sha256!)
   }
-  return views.filter(m=>climbPlate(m)||m.id==='guide-plate:'+m.sha256||m.kind!=='PHOTO'||m.documentaryPhoto||!hidden.has(m.sha256!))
+  return views.filter(m=>climbPlate(m)||exposure(item,m)||m.id==='guide-plate:'+m.sha256||m.kind!=='PHOTO'||m.documentaryPhoto||!hidden.has(m.sha256!))
 }
 
 function linesFor(lines:GuideLine[],routes:{climbId:string}[],crop:Panel){
