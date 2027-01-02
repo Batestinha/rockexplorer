@@ -1,0 +1,29 @@
+--- a/authorize.py
++++ b/authorize.py
+@@ -93,3 +93,26 @@
+         if p['plan']['subject']=='placeTree':
++            if 'listing' in p['plan']['context']:
++                listing=p['plan']['context']['listing']
++                obs=read(root/'observation.json')
++                body=read(Path('input.json'))
++                original,=body['packets']
++                check(set(body)=={'factual','packets'} and permitted==[body['factual']]
++                      and body['factual']==digest(obs)==p['original']==p['plan']['comparison']
++                      and p==dict(original,request=p['request'],scope=p['scope'])
++                      and obs['contract']=='rockingest.factual-place.v1'
++                      and obs['decision']['sha256']==p['plan']['job']
++                      and not read(Path('assets.json')), 'One exact factual listing without assets')
++                if 'retire' in listing:
++                    check(listing['retire']==obs['creation'] and obs['disposition']
++                          and all(e['value']['mode']=='retireListing' for e in p['edits']),
++                          'Expected a separate disposition for the unchanged creation')
++                else:
++                    members=obs['places']+obs['roster']
++                    check(obs['roster'] and listing['origins']==[dict(url=o['url'],observed=o['observed'])
++                          for o in obs['origins'] if o['use']=='public-facts-only']
++                          and listing['notice']==obs.get('notice')
++                          and [m['id'] for m in members]==[a['recordId'] for a in p['plan']['actions']]
++                          and [m['value'] for m in members]==[e['value'] for e in p['edits']],
++                          'Roster differs from the exact observation')
+             seal=p['plan']['context']['seal']
+             tree=read(Path('projection.json'))['tree']
