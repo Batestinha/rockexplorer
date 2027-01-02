@@ -74,7 +74,7 @@ export async function signedCartography(db,store,url,packets){
       if(v.edition)proof.mapEdition=(await db.query(mapEditionSQL,[p.sourceId,p.original])).rows
       const chapter=v.chapter??v.witness?.chapter
       if(chapter)proof.mapChapter=(await db.query(mapChapterSQL,[chapter.binding.witnessId])).rows
-      if(v.assembly||v.replacePage||v.sharePages||v.webMap||v.edition||v.chapter||v.mapPresentation)proof.mapRepair=(await db.query(mapRepairSQL,[id])).rows
+      if(v.initialPurpose||v.artwork||v.assembly||v.replacePage||v.sharePages||v.webMap||v.edition||v.chapter||v.mapPresentation)proof.mapRepair=(await db.query(mapRepairSQL,[id])).rows
       if(plan.subject==='placeTree'){
         if(v.geometry?.withdraw?.retired){
           const child=v.geometry.withdraw.retired.child.id
@@ -370,6 +370,32 @@ export async function signedCartography(db,store,url,packets){
           console.log('PASS signed map presentation, unchanged originals, saved and live readback')
           continue
         }
+        if(v.artwork||v.initialPurpose){
+          const old=before.find(s=>s.record.id===id)
+          if(v.initialPurpose){
+            assert.deepEqual(stored.record.sources,old.record.sources)
+            assert.deepEqual(stored.record.media.filter(m=>m.source?.mapId!==v.mapId),old.record.media)
+            assert.deepEqual(row.mapViews,v.views.map(({assetId,hash,source})=>({assetId,hash,source})))
+          }else assert.deepEqual(stored.record,{...old.record,revision:revision+1})
+          assert.deepEqual(stored.providerMedia,old.providerMedia)
+          assert.deepEqual(stored.mapPresentations,old.mapPresentations)
+          assert.deepEqual(row.previousArtwork,old.artworkPurposes?.find(a=>a.mapId===v.mapId)??null)
+          assert.deepEqual(stored.artworkPurposes.at(-1),row.artwork)
+          assert.equal(row.artwork.finding,p.edits[0].finding)
+          const fresh=new store.constructor(db)
+          for(const index of [await fresh.explorer(['PUBLIC']),await fresh.explorer(['PUBLIC'],'live')]){
+            for(const item of [index.item(id),index.exportPage({within:id}).items.find(s=>s.id===id)]){
+              const purpose=v.initialPurpose??v.artwork.purpose
+              const actual=(item.details.artworkPurposes??[]).filter(a=>a.mapId===v.mapId)
+              assert.deepEqual(actual,purpose==='UNCLASSIFIED'?[]:row.artwork.references.map(({id,hash})=>
+                ({id,hash,purpose,mapId:v.mapId})))
+            }
+          }
+          assert.deepEqual((await run('publish-machine',preview.after,env)).actions,plan.actions)
+          assert.deepEqual(await snapshot(),after)
+          console.log('PASS signed artwork, preserved record and exact offline references')
+          continue
+        }
         const views=v.webMap?row.mapViews.map(m=>({...m,byteSize:v.webMap.asset.byteSize})):v.views
         if(v.webMap){
           const {asset,subjectId,purpose,order,caption}=v.webMap
@@ -426,7 +452,8 @@ export async function signedCartography(db,store,url,packets){
           assert.deepEqual(stored.contributions,old.contributions)
           assert.deepEqual(row.mapViews,views.map(({assetId,hash,source})=>({assetId,hash,source})))
           const audiences=()=>Promise.all([store.explorer(['PUBLIC']),store.explorer(['PUBLIC'],'live')])
-          const pending=(await audiences()).filter(reader=>reader.item(id)?.revision===old.record.revision)
+          // A preference and its withdrawal can both land between refreshes.
+          const pending=(await audiences()).filter(reader=>reader.item(id)?.revision<=old.record.revision)
           if(pending.length){
             await new Promise(resolve=>setTimeout(resolve,store.constructor.WARM.quietMs+100))
             for(const reader of pending)assert.equal(await store.refreshExplorer(),true)

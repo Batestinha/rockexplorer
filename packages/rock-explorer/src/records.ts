@@ -74,6 +74,7 @@ export type OriginalFrame = {raster:string;title:string}
 export type GuidePlacement=PointOnPhoto & {point?:number;via?:PointOnPhoto[]}
 export type GuideLine={climbId:string; label:string; originalSha256?:string; points:PointOnPhoto[];members?:string[];gaps?:number[];placement?:GuidePlacement}
 type PointOnPhoto={x:number;y:number}
+export type ArtworkPurpose='ROUTE_DIAGRAM'|'OVERVIEW'|'ACCESS_DRAWING'|'HISTORICAL'
 export type SegmentFrame={
   version:string; source:string; origin:string; assetId:string; size:Point; routes:string[]
   sources:Array<{sha256:string;gallery:number;entry:number;variant:'image'|'original'}>
@@ -95,6 +96,7 @@ type Facts = {
   facilityReferences?: Array<{id:string;kind:string;name:string;guide:string;
     history:{text:string;guide?:string};visiting:{status:'UNKNOWN';text:string}}>
   segmentFrames?:SegmentFrame[]
+  artworkPurposes?: Array<{mapId:string;id:string;hash:string;purpose:ArtworkPurpose}>
   arrivalEvidence?: boolean
   administrativeScopes?: import('@topomare/rockexplorer/climbing/explorer-administration').AdministrativeScope[]
   administrative?: { version:1; status:'ASSIGNED'|'MIXED'|'UNKNOWN'; recordId:string; revision:number;

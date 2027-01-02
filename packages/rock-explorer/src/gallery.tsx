@@ -16,12 +16,16 @@ import { climbNotes, legendPath, type Note } from './legend'
 import { linkedTopo, topoKey, type TopoChoice } from './album'
 import { climbPlate, markedView, guideKey, pairedOriginal, fullFrames, originalFallback, printedPhoto, printedMembers, printedNumber, guideAlbum, guidePlace, placeMapViews, photos, photoPanels, splitPhoto, preferPanels, linkedSheet, coversNumbering, sameNumbering, type Slide, type Sheet } from './album'
 
+function needsArtworkLabel(m:Slide){
+  return m.artworkPurpose==='ROUTE_DIAGRAM'||m.artworkPurpose==='HISTORICAL'
+}
+
 function mapPurpose(image: Slide,t: Context['t']) {
-  switch(image.source?.purpose){
+  switch(image.artworkPurpose??image.source?.purpose){
+    case 'ROUTE_DIAGRAM': return t('Route diagram','Esquema de vias')
     case 'HISTORICAL': return t('Historical reference','Referência histórica')
     case 'ACCESS_DRAWING': return t('Access illustration','Ilustração de acesso')
     case 'OVERVIEW': return t('Geographic overview','Enquadramento geográfico')
-    // PDF pages and figures carry a citation, with no separate purpose field.
     default: return undefined
   }
 }
@@ -36,7 +40,8 @@ function webCaption(image:Slide,t:Context['t']){
 }
 
 function mapNotice(image:Slide,t:Context['t']){
-  if(image.source?.role==='WEB')return t('Archive image. Current access and safety are unverified.','Imagem de arquivo. Acesso atual e segurança por verificar.')
+  if(image.artworkPurpose==='ROUTE_DIAGRAM')return t('For identifying climbing lines.','Para identificar as linhas de escalada.')
+  if(image.artworkPurpose==='HISTORICAL'||image.source?.role==='WEB')return t('Archive image. Current access and safety are unverified.','Imagem de arquivo. Acesso atual e segurança por verificar.')
   return t('Guide illustration. Paths shown here may be unverified.','Ilustração do guia. Os caminhos assinalados podem estar por verificar.')
 }
 
@@ -204,9 +209,10 @@ export function PlaceMaps({ctx,item}:{ctx:Context;item:Item}) {
     : null
   const groups=mapGroups(item,views)
   const group=index===undefined?undefined:groups.get(views[index]?.id)
-  const groupName=(n:number)=>t('Map','Mapa')+' '+n
+  const artwork=views.some(needsArtworkLabel)
+  const groupName=(n:number)=>(artwork?t('Artwork','Ilustração'):t('Map','Mapa'))+' '+n
   const figureName=(m:Slide)=>m.source?.joinedPages?t('Joined figure','Figura unida'):t('Figure','Figura')
-  const title=t('Original guide map','Mapa original do guia')
+  const title=artwork?t('Original guide artwork','Ilustrações originais do guia'):t('Original guide map','Mapa original do guia')
   const selected=index===undefined?undefined:views[index]
   const crop=selected?.catalogueCrop
   const alternate=!!crop&&crop.id===cropId
@@ -244,7 +250,7 @@ export function PlaceMaps({ctx,item}:{ctx:Context;item:Item}) {
             onClick={()=>select(i)}>{role} · {mapPagination(m,t)}</Button>
         })}
       </div>}
-      {views.length>1 ? <label className="rx-ink-select rx-map-select">{t('Map view','Vista do mapa')}
+      {views.length>1 ? <label className="rx-ink-select rx-map-select">{artwork?t('Artwork view','Vista da ilustração'):t('Map view','Vista do mapa')}
         <select value={index} onChange={e=>select(Number(e.target.value))}
           onKeyDown={e=>{
             // Cancel the open picker first. The next Escape dismisses the map.
@@ -428,7 +434,7 @@ export function Gallery({ctx,item,rows=[],panels,overview,guide,childrenHere}:Ga
       <p className="rx-dim">{t('No linked topo for this climb','Sem croqui associado a esta escalada')}</p>}
     {tabs && <Segmented<'maps'|'photos'> size="small" aria-label={t('Guide images','Imagens do guia')}
       value={section} options={[
-        {value:'maps',label:t('Maps','Mapas')+' ('+maps.length+')'},
+        {value:'maps',label:(maps.some(needsArtworkLabel)?t('Artwork','Ilustrações'):t('Maps','Mapas'))+' ('+maps.length+')'},
         {value:'photos',label:t('Photos','Fotos')+' ('+frames.length+')'}
       ]} onChange={value=>{setSection(value);setPosition(0)}} />}
     {(failed.size>0 || broken) && <div className="rx-missing">
@@ -508,7 +514,8 @@ function Photo({ctx,item,rows,guide,album,current,index,stack,setPosition,siblin
   const follow=(target:string,segment?:string)=>navigation?.choose({target,key:topoKey(selected),
     ...(segment?{segment}:{}),...(original&&picture.sha256?{original:picture.sha256}:{})})
   const printed=printedPhoto(image)
-  const kind = climbPlate(image) ? t('Marked original · No digital overlay','Original marcado · Sem sobreposição digital') : image.documentaryPhoto ? t('Documentary photo','Fotografia documental') : image.frame || image.beforeCleanup ? t('Guide reference','Referência do guia') : original ? originalLabel : image.id==='guide-plate:'+image.sha256 ? t('Marked illustration','Ilustração marcada') : printed ? t('Guide photo','Foto do guia') : label(t, image.kind)
+  const kind = climbPlate(image) ? t('Marked original · No digital overlay','Original marcado · Sem sobreposição digital') : image.artworkPurpose ? mapPurpose(image,t)??label(t,image.kind)
+    : image.documentaryPhoto ? t('Documentary photo','Fotografia documental') : image.frame || image.beforeCleanup ? t('Guide reference','Referência do guia') : original ? originalLabel : image.id==='guide-plate:'+image.sha256 ? t('Marked illustration','Ilustração marcada') : printed ? t('Guide photo','Foto do guia') : label(t, image.kind)
   const references=guideKey(item,image,rows)
   const mapLinks=image.kind==='SOURCE_MAP' && <>
     <p className="rx-dim">{mapNotice(image,t)}</p>

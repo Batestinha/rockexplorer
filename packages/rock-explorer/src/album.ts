@@ -1,10 +1,11 @@
-import type { Item, MapPresentation, Media, OriginalFrame, GuideLine } from './records'
+import type { Item, ArtworkPurpose, MapPresentation, Media, OriginalFrame, GuideLine } from './records'
 
 type Point = [number, number]
 export interface Panel { x: number; y: number; width: number; height: number }
 export interface Sheet { width: number; height: number; panels: Panel[] }
 type Comparison = NonNullable<NonNullable<Item['details']['ownerTraces']>[number]['equivalents']>[number]
 export type Slide = Media & {
+  artworkPurpose?:ArtworkPurpose
   segmentFrame?:import('./records').SegmentFrame
   mapDisplay?: {finding:string;preferred:boolean;folio?:number;verifiedRendition?:boolean}
   compared?:Comparison[]; sourceRender?:string; originals?:Array<{photo:Media;climbIds:string[];labels:string[]}>; originalPhoto?: Media; background?: Media; layer?: GuideLine[]; reviewed?:boolean; size?: Point; replaces?:string[]; frame?: OriginalFrame; beforeCleanup?: boolean; crop?: Panel; inspect?: boolean; cleaned?: boolean; rock?: string | null; pages?: number[] }
@@ -151,7 +152,8 @@ function groupCatalogueCrops(item: Item, views: Slide[]): MapView[] {
       if(decision.display.preferredFigure!==figure.id||rendition.pageId!==page.id||
         rendition.assetId!==crop.assetId||rendition.hash!==crop.sha256||
         JSON.stringify(rendition.crop)!==JSON.stringify(crop.source?.crop))continue
-      variants.set(figure,{...crop,mapDisplay:{...page.mapDisplay!,verifiedRendition:true}})
+      variants.set(figure,{...crop,...(figure.artworkPurpose?{artworkPurpose:figure.artworkPurpose}:{}),
+        mapDisplay:{...page.mapDisplay!,verifiedRendition:true}})
     }else variants.set(figure,crop)
     grouped.add(crop)
   }
@@ -161,13 +163,33 @@ function groupCatalogueCrops(item: Item, views: Slide[]): MapView[] {
   })
 }
 
+// Join only on the owner's complete key. Never classify another occurrence
+// of the same pixels, a derived crop or an earlier offline reference.
+function mapReferences(item:Item):Slide[]{
+  const refs=item.media.filter(m=>eligible(m)&&!m.documentaryPhoto&&m.kind==='SOURCE_MAP')
+  const decisions=item.details.artworkPurposes
+  if(!Array.isArray(decisions))return refs
+  const current=new Map(refs.map(m=>[m.id,m]))
+  const stale=new Set<string>()
+  const byId=new Map<string,ArtworkPurpose>()
+  for(const a of decisions){
+    const m=current.get(a.id)
+    if(!m||m.source?.mapId!==a.mapId||m.sha256!==a.hash||byId.has(a.id))stale.add(a.mapId)
+    else byId.set(a.id,a.purpose)
+  }
+  return refs.map(m=>{
+    const purpose=byId.get(m.id)
+    return purpose&&m.source?.mapId&&!stale.has(m.source.mapId)?{...m,artworkPurpose:purpose}:m
+  })
+}
+
 // The compact gallery can prefer a crop or a stitched spread. The map
 // reader must also expose every signed view, including the input pages.
 // Keep role and identity even when two references share identical bytes.
 export function placeMapViews(item: Item): MapView[] {
   if (!guidePlace(item)) return []
   const owner=cited(item)
-  const originals=owner.media.filter(m=>eligible(m)&&!m.documentaryPhoto&&m.kind==='SOURCE_MAP')
+  const originals=mapReferences(owner)
   const views=guideAlbum(owner,[]).filter(m=>m.kind==='SOURCE_MAP')
   const shown=new Set(views.map(m=>m.id))
   const rest=originals.filter(m=>!shown.has(m.id)).sort((a,b)=>
@@ -186,7 +208,8 @@ export function guideAlbum(item: Item, rows: Item[], failed = new Set<string>())
   const available = new Map(item.media.filter(m=>eligible(m)&&!m.documentaryPhoto).map(m=>[m.sha256!,m]))
   // The same scan can support an inset and a second signed assembly.
   // Keep reference identities here, even when the image hashes are equal.
-  const references=item.media.filter(m=>eligible(m)&&!m.documentaryPhoto&&m.kind==='SOURCE_MAP')
+  const references=mapReferences(item)
+  const classified=new Set(references.filter(m=>m.artworkPurpose).map(m=>m.source!.mapId))
   const decisions=presentations(item)
   const ownerFigure=(m:Media)=>m.source?.role==='FIGURE'&&
     (decisions.get(m.source.mapId??'')?.display.preferredFigure===m.id||!!m.source.joinedPages||!!item.view?.media?.some(v=>v.id===m.id&&v.sha256===m.sha256))
@@ -195,7 +218,7 @@ export function guideAlbum(item: Item, rows: Item[], failed = new Set<string>())
   for(const leaf of references){
     const link=/^guide-leaf:([^:]+):([^:]+)$/.exec(leaf.id)
     if(!link||leaf.source?.role!=='PAGE'||link[2]!==leaf.source.mapId||!authored.has(link[2]))continue
-    if(references.some(m=>m.source?.mapId===link[1]&&m.source.role==='PAGE'&&
+    if(!classified.has(link[1])&&references.some(m=>m.source?.mapId===link[1]&&m.source.role==='PAGE'&&
       m.source.page===leaf.source?.page&&m.sha256===leaf.sha256))supplements.add(link[1])
   }
   const visuals = item.details.guideVisuals ?? []
@@ -216,9 +239,9 @@ export function guideAlbum(item: Item, rows: Item[], failed = new Set<string>())
       if (!asset || failed.has(v.sha) || source.kind!=='SOURCE_MAP') continue
       // Cached catalogue recipes can still match both scan hashes after
       // an owner has regrouped the pages or selected a joined original.
-      if(v.maps.some(id=>authored.has(id)||supplements.has(id)||
+      if(v.maps.some(id=>classified.has(id)||authored.has(id)||supplements.has(id)||
         !references.some(m=>m.source?.mapId===id&&v.inputs.includes(m.sha256!)))||
-        v.inputs.some(h=>references.some(m=>m.sha256===h&&authored.has(m.source?.mapId))))continue
+        v.inputs.some(h=>references.some(m=>m.sha256===h&&(m.artworkPurpose||authored.has(m.source?.mapId)))))continue
       v.maps.forEach(id=>joined.add(id))
       maps.set(v.sha,{...asset,kind:'SOURCE_MAP',pages:v.pages,
         source:source.source ?? {page:v.pages[0]}})
@@ -245,7 +268,7 @@ export function guideAlbum(item: Item, rows: Item[], failed = new Set<string>())
   for (const m of references) {
     if (failed.has(m.sha256!)) continue
     const id=m.source?.mapId ?? m.id
-    if (joined.has(id)||supplements.has(id)) continue
+    if (joined.has(id)||supplements.has(id)||classified.has(id)&&!m.artworkPurpose) continue
     if (m.source?.role==='FIGURE'&&authored.has(id)&&!ownerFigure(m))continue
     if (m.source?.role==='PAGE' && m.source.mapId) {
       const pages=originals.get(id) ?? []
@@ -258,7 +281,7 @@ export function guideAlbum(item: Item, rows: Item[], failed = new Set<string>())
   const seen=new Set<string>()
   function add(m: Slide) {
     // Several distinct views can belong to the same signed sheet.
-    const key = m.segmentFrame ? JSON.stringify([m.rock,m.sha256,m.segmentFrame.version]) : m.documentaryPhoto ? m.id : m.layer ? JSON.stringify([m.sha256,m.background?.sha256,m.crop]) : m.sha256!
+    const key = m.segmentFrame ? JSON.stringify([m.rock,m.sha256,m.segmentFrame.version]) : m.artworkPurpose || m.documentaryPhoto ? m.id : m.layer ? JSON.stringify([m.sha256,m.background?.sha256,m.crop]) : m.sha256!
     if (!seen.has(key)) { frames.push(m); seen.add(key) }
   }
   const preferred=(m:Slide)=>Number(decisions.get(m.source?.mapId??'')?.display.preferredFigure===m.id)
@@ -903,7 +926,7 @@ export function linkedSheet(item: Item, image?: Slide) {
 // reviewed page citation on a numbered direct child of this sector.
 export function guideKey(sector:Item, image:Slide, rows:Item[]) {
   const page=image.source?.printedPage
-  if (sector.kind!=='SECTOR'||image.kind!=='SOURCE_MAP'||!page||image.pages) return []
+  if (image.artworkPurpose==='ROUTE_DIAGRAM'||sector.kind!=='SECTOR'||image.kind!=='SOURCE_MAP'||!page||image.pages) return []
   if (sector.media.filter(m=>m.kind==='SOURCE_MAP'&&m.source?.printedPage===page).length!==1) return []
   const found=new Map<number,Item[]>()
   for (const row of rows) {

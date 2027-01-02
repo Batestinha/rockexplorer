@@ -103,7 +103,7 @@ export const ClimbingExplorerExportPageSchema=z.object({schemaVersion:z.literal(
 export const ClimbingExplorerResolutionSchema=z.object({revision:z.string(),items:z.array(z.object({
   id:RecordIdSchema,record:ClimbingExplorerItemSchema.nullable()}).strict()).max(40)}).strict();
 import type {RecordState} from './record-state.js';
-export type ClimbingExplorerEntry={regionalParking?:RecordState['regionalParking'];mapPresentations?:RecordState['mapPresentations'];noticeCitations?:NoticeCitation[]|undefined;administrative?:RecordState['administrative'];documentaryPhotos?:ClimbingRecord['media']|undefined;routeHistory?:RecordState['routeHistory'];segments?:SegmentDecision[];topoPanels?:unknown[];ownerTraces?:unknown[];record:ClimbingRecord;updatedAt:string;createdByHuman?:boolean;humanEdited?:boolean;sourceReferences?:ClimbingRecord['sources']};
+export type ClimbingExplorerEntry={artworkPurposes?:RecordState['artworkPurposes'];regionalParking?:RecordState['regionalParking'];mapPresentations?:RecordState['mapPresentations'];noticeCitations?:NoticeCitation[]|undefined;administrative?:RecordState['administrative'];documentaryPhotos?:ClimbingRecord['media']|undefined;routeHistory?:RecordState['routeHistory'];segments?:SegmentDecision[];topoPanels?:unknown[];ownerTraces?:unknown[];record:ClimbingRecord;updatedAt:string;createdByHuman?:boolean;humanEdited?:boolean;sourceReferences?:ClimbingRecord['sources']};
 export class ClimbingExplorerBoundError extends Error{}
 
 /** Saved application projections carried producer-local references. New owner
@@ -597,6 +597,22 @@ export class ClimbingExplorerIndex{
             ref.hash===m.sha256&&canonicalValue(ref.source)===canonicalValue(m.source))))return [];
       return [{recordId,revision,mapId,references,display,finding}];
     });
+    // Project only live, complete public groups. Never export private
+    // assessment hashes or use an equivalent image in another assignment.
+    const artworkPurposes=(holder?.artworkPurposes??[]).flatMap(decision=>{
+      const {purpose,mapId,references}=decision;
+      if(purpose==='UNCLASSIFIED'||decision.recordId!==r.id||decision.revision>r.revision||
+        r.visibility!=='PUBLIC'||r.obsolete||r.stage==='ARCHIVED'||
+        r.container&&(r.container.guideMaps.status!=='PRESENT'||!r.container.guideMaps.mapIds.includes(mapId)))return [];
+      const members=resolvedMedia.filter(m=>m.kind==='SOURCE_MAP'&&m.source?.mapId===mapId);
+      if(members.length!==references.length||!references.every((ref,i)=>{
+        const m=members[i];
+        return m?.id===ref.id&&m.assetId===ref.assetId&&m.revision===ref.revision&&m.sha256===ref.hash&&
+          m.provider==='CATALOG'&&m.status==='READY'&&(!m.visibility||m.visibility==='PUBLIC')&&
+          canonicalValue(m.source)===canonicalValue(ref.source);
+      }))return [];
+      return references.map(({id,hash})=>({mapId,id,hash,purpose}));
+    });
     const noticeCitations=this.entries.get(r.id)?.noticeCitations??[];
     const direct=children.filter(key=>!this.history(key)||history&&r.kind==='ROUTE'),details:Record<string,unknown>={...(r.searchArea?{searchArea:r.searchArea}:{}),
       disciplineMix,...(context?{routeContext:context}:{}),
@@ -619,6 +635,7 @@ export class ClimbingExplorerIndex{
       ...(r.facility?{facility:r.facility}:{}),
       ...(administrative?{administrative}:{}),
       ...(mapPresentations?.length?{mapPresentations}:{}),
+      ...(artworkPurposes.length?{artworkPurposes}:{}),
       ...(noticeCitations.length?{noticeCitations}:{}),
       ...(r.information?{information:r.information}:{}),
       ...(r.climb?{climb:{...r.climb,processing:remainingClimbProcessing(r,resolvedMedia,traces.length>0)},nameKnown:Boolean(r.name)}:{}),

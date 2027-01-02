@@ -86,9 +86,22 @@ export const RouteHistorySchema=z.object({
 }).strict();
 // Private owner decisions are independent of producer contributions. A V2
 // replica retains the original photo identity even on older strict readers.
+const digest=z.string().regex(/^[a-f0-9]{64}$/u);
+// Keep decisions separate from media and provider snapshots. A changed
+// reference invalidates display, without preventing a later provider update.
+export const ArtworkDecisionSchema=z.object({
+  recordId:RecordIdSchema,revision:RevisionSchema,mapId:RecordIdSchema,
+  purpose:z.enum(['ROUTE_DIAGRAM','OVERVIEW','ACCESS_DRAWING','HISTORICAL','UNCLASSIFIED']),
+  original:digest,assessment:digest,finding:digest,sourceId:z.string().uuid(),
+  references:z.array(z.object({id:RecordIdSchema,assetId:RecordIdSchema,revision:RevisionSchema,
+    hash:digest,source:MediaReferenceSchema.shape.source.unwrap()}).strict()).min(1).max(4096)
+}).strict().superRefine(({references,mapId,sourceId},ctx)=>{
+  if(new Set(references.map(m=>m.id)).size!==references.length||
+    references.some(({source:s})=>s.role==='WEB'||s.mapId!==mapId||s.sourceId!==sourceId))
+    ctx.addIssue({code:'custom',message:'Expected distinct PDF references from the assigned group'});
+});
 // A signed administrative finding is independent of every spatial field.
 // Missing means unreviewed. UNKNOWN suppresses inherited and geometric guesses.
-const digest=z.string().regex(/^[a-f0-9]{64}$/u);
 export const AdministrativeDecisionSchema=z.object({
   version:z.literal(1),recordId:RecordIdSchema,revision:RevisionSchema,
   status:z.enum(['ASSIGNED','MIXED','UNKNOWN']),
@@ -133,6 +146,7 @@ const MapPresentationSchema=z.object({
 export type RecordState={mapPresentations?:z.infer<typeof MapPresentationSchema>[]|undefined;
  regionalParking?:z.infer<typeof regionalParkingSchema>|undefined;
  administrative?:z.infer<typeof AdministrativeDecisionSchema>|undefined;documentaryPhotos?:ClimbingRecord['media']|undefined;routeHistory?:z.infer<typeof RouteHistorySchema>|undefined;record:ClimbingRecord;createdByHuman:boolean;generatedByOwner?:boolean|undefined;derivedAccessId?:string|undefined;
+ artworkPurposes?:z.infer<typeof ArtworkDecisionSchema>[]|undefined;
  noticeCitations?:NoticeCitation[]|undefined;
  hierarchyBasis?:string|undefined;
  ratingAuthority?:RatingAuthority|undefined;startingGrade?:StatedGrade|null|undefined;
@@ -157,6 +171,7 @@ export type RecordState={mapPresentations?:z.infer<typeof MapPresentationSchema>
 export const RecordStateSchema:z.ZodType<RecordState,z.ZodTypeDef,unknown>=z.preprocess(publicRecordState,z.object({
   regionalParking:regionalParkingSchema.optional(),
   noticeCitations:z.array(NoticeCitationSchema).max(64).optional(),
+  artworkPurposes:z.array(ArtworkDecisionSchema).max(4096).optional(),
   administrative:AdministrativeDecisionSchema.optional(),
   mapPresentations:z.array(MapPresentationSchema).min(1).max(4096).optional(),
   documentaryPhotos:z.array(MediaReferenceSchema).min(1).max(4096).optional(),
@@ -195,6 +210,10 @@ export const RecordStateSchema:z.ZodType<RecordState,z.ZodTypeDef,unknown>=z.pre
      maps.some(m=>m.recordId!==state.record.id||m.revision>state.record.revision||
        m.references.some(ref=>ref.source.mapId!==m.mapId))))
     ctx.addIssue({code:'custom',message:'Wrong owner, duplicate group or competing preferred map'});
+  if(state.artworkPurposes&&(!['REGION','AREA','SECTOR'].includes(state.record.kind)||
+    state.artworkPurposes.some(a=>a.recordId!==state.record.id||a.revision>state.record.revision)||
+    new Set(state.artworkPurposes.map(a=>a.mapId)).size!==state.artworkPurposes.length))
+    ctx.addIssue({code:'custom',message:'Wrong artwork subject, duplicate group or future revision'});
   if(state.administrative&&(!['REGION','AREA','SECTOR'].includes(state.record.kind)||
     state.record.id!==state.administrative.recordId||state.administrative.revision>state.record.revision))
     ctx.addIssue({code:'custom',message:'Wrong administrative subject or revision'});

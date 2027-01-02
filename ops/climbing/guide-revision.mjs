@@ -5412,6 +5412,50 @@ SELECT t.head::integer,t.revision::integer,t.fields,
    AND m.request->'changes'->t.id->'media'=t.state#>'{record,media}'
    AND t.state#>'{corrections,media}'=t.state#>'{record,media}'
    AND (t.state#>'{record,media}') @> (t.prior#>'{record,media}'),false) reviewed,
+ -- Older approved spreads used the geography subject. Attest the
+ -- individual staged references, never the subject name on its own.
+ CASE WHEN t.previous=t.revision-1 AND t.actor='service:rockingest' AND t.operation='EDIT'
+   AND m.request#>>'{p,contract}'='rockingest.guide-revision.v1'
+   AND m.request#>>'{p,operation}'='AMEND'
+   AND m.request#>>'{p,plan,subject}' IN ('geography','sourceMapSpread')
+   AND m.request#>>'{p,edits,0,field}'='sourceMapSpread'
+   AND m.request#>'{p,edits,1}' IS NULL AND m.request#>'{p,plan,actions,1}' IS NULL
+   AND m.request#>>'{p,plan,actions,0,recordId}'=t.id::text
+   AND m.request#>>'{p,plan,actions,0,revision}'=t.previous::text
+   AND m.request#>>'{p,plan,actions,0,finding}'=m.request#>>'{p,edits,0,finding}'
+   AND m.request#>>'{grant,id}'=t.decision_id AND m.request#>>'{grant,kind}'='SERVICE'
+   AND m.request#>>'{grant,manifest}'=m.request_sha256 AND m.request#>>'{p,request}'=t.mutation_id::text
+   AND m.request#>>'{grant,original}'=m.request#>>'{p,original}'
+   AND (t.fields <@ ARRAY['media','container'] OR
+     (m.request#>>'{p,plan,subject}'='sourceMapSpread' AND
+      t.fields <@ ARRAY['media','container','suppressedMediaIds']))
+ THEN jsonb_build_object('original',m.request#>>'{p,original}','sourceId',m.request#>>'{p,sourceId}',
+   'guide',m.request#>>'{p,guide}','ids',ARRAY(
+     SELECT a->>'id' FROM jsonb_array_elements(t.state#>'{record,media}') a
+     WHERE a->>'kind'='SOURCE_MAP' AND t.state#>'{corrections,media}' @> jsonb_build_array(a) AND (
+       (a->>'id'=a->>'assetId'
+         AND NOT EXISTS(SELECT FROM jsonb_array_elements(t.prior#>'{record,media}') b WHERE b->>'id'=a->>'id')
+         AND EXISTS(SELECT FROM jsonb_array_elements(m.request#>'{p,edits,0,value,views}') v
+           WHERE a->>'assetId'=v->>'assetId' AND a->>'sha256'=v->>'hash'
+             AND a->'source'=v->'source' AND a->'byteSize'=v->'byteSize'))
+       -- Signed shared leaves and reclassified originals keep existing pixels.
+       OR (m.request#>>'{p,plan,subject}'='sourceMapSpread'
+         AND a#>>'{source,mapId}'=m.request#>>'{p,edits,0,value,mapId}'
+         AND EXISTS(SELECT FROM jsonb_array_elements(t.prior#>'{record,media}') b
+           WHERE b#>>'{source,role}'='PAGE' AND b#>>'{source,mapId}'<>a#>>'{source,mapId}'
+             AND (a-'source'-'id')=(b-'source'-'id') AND (
+               ((a->'source')-ARRAY['mapId','order']=(b->'source')-ARRAY['mapId','order'] AND
+                 (m.request#>'{p,edits,0,value,adjoin}' ? (b#>>'{source,mapId}') OR
+                  EXISTS(SELECT FROM jsonb_array_elements(m.request#>'{p,edits,0,value,assembly,leaves}') leaf
+                    WHERE leaf->'page'=jsonb_build_object('id',b->'id','assetId',b->'assetId',
+                      'revision',b->'revision','hash',b->'sha256','source',b->'source')) OR
+                  EXISTS(SELECT FROM jsonb_array_elements(m.request#>'{p,edits,0,value,sharePages}') ref
+                    WHERE ref->>'id'=b->>'id' AND ref->'source'=b->'source' AND ref->>'hash'=b->>'sha256')))
+               OR (m.request#>>'{p,edits,0,value,replacePage,id}'=b->>'id'
+                 AND m.request#>'{p,edits,0,value,retainAsFigure}'=a->'source')))))
+       AND NOT EXISTS(SELECT FROM events e WHERE e.revision>t.revision
+         AND NOT EXISTS(SELECT FROM jsonb_array_elements(e.state#>'{record,media}') live WHERE live=a))
+   )) END publication,
  coalesce(t.previous=t.revision-1 AND (
    (t.actor='service:rockexplorer:guide-map-scope' AND
      (t.operation,m.request->>'operation') IN (('SOURCE_WITHDRAWAL','REPAIR_GUIDE_MAP_SCOPE'),('EDIT','TRANSFER_GUIDE_MAP_SCOPE')))
@@ -5852,6 +5896,59 @@ function presentMap(state,p,core,histories){
   return new Map([[r.id,next]])
 }
 
+// A presentation decision never rewrites a source, a media reference,
+// an association or an earlier decision in the revision log.
+function artworkPurpose(state,p,core,documents,events,attached){
+  const r=state.record,[edit]=p.edits,[action]=p.plan.actions
+  const {areaId,areaRevision,sectorRevision,mapId,artwork}=edit.value
+  const members=(attached?.record??r).media.filter(m=>m.kind==='SOURCE_MAP'&&m.source.mapId===mapId)
+  const prior=state.artworkPurposes??[],old=prior.find(a=>a.mapId===mapId)
+  const references=members.map(({id,assetId,revision,sha256:hash,source})=>({id,assetId,revision,hash,source}))
+  assert(action.decision==='correct'&&members.length&&
+    !state.beforeArchiveStage&&!state.corrections.sources&&!state.corrections.presentation&&
+    !state.confirmations?.some(c=>['sources','media','presentation','container'].includes(c.field))&&
+    (attached||!r.container||r.container.guideMaps.status==='PRESENT'&&r.container.guideMaps.mapIds.includes(mapId)),'Protected or missing artwork group')
+  const purpose=attached?edit.value.initialPurpose:artwork?.purpose
+  assert(['ROUTE_DIAGRAM','OVERVIEW','ACCESS_DRAWING','HISTORICAL','UNCLASSIFIED'].includes(purpose),
+    'Unknown PDF artwork purpose')
+  if(!attached)assert.deepEqual(edit,{field:'sourceMapSpread',assessment:edit.assessment,finding:action.finding,
+    value:{areaId,areaRevision,sectorRevision,mapId,views:[],artwork:{purpose,previous:old?.finding??null,references}}},
+    'Refresh the complete group, previous finding and owner order. Stage no images')
+  assert((old?.purpose??'UNCLASSIFIED')!==purpose||old&&!isDeepStrictEqual(old.references,references),
+    'No artwork change')
+  const doc=members[0].source.sourceDocumentId
+  assert(uuid(doc)&&members.every(m=>m.source.sourceId===p.sourceId&&m.source.sourceDocumentId===doc&&
+    m.status==='READY'&&m.provider==='CATALOG'&&(!m.visibility||m.visibility==='PUBLIC')&&
+    m.mimeType==='image/jpeg'&&hex(m.sha256)&&!m.publication&&!m.preparation&&!m.imageView&&
+    !state.suppressedMediaIds?.includes(m.id)),'Expected public PDF originals from one document')
+  assert(Array.isArray(documents)&&documents.length<=256&&
+    !documents.some(d=>(d.document===doc)!==(d.digest===p.original))&&
+    (!documents.some(d=>d.document===doc)||documents.some(d=>d.document===doc&&d.active===true))&&
+    !r.sourceResolution?.unresolved?.length&&
+    !state.contributions.some(c=>!c.withdrawn&&(c.unverified||c.markedReview)&&
+      c.fields.sources?.some(s=>s.sourceId===p.sourceId)),'Conflicting or unresolved PDF history')
+  // An older signed climb amendment may have supplied the retained
+  // spread. Revalidate all its original views, including the seam evidence.
+  const origin=!attached&&events?.some(e=>!e.automated&&e.spread?.added.some(id=>members.some(m=>m.id===id)))
+    ?signedSpread(events,p,members):null
+  assert(events?.length&&events.at(-1).revision===r.revision&&events.every(e=>e.head===r.revision&&
+    (!e.fields.length||e===origin||e.automated===true||e.imported===true||e.reviewed===true||e.publication?.ids?.length)),
+    'Protected or unresolved artwork history')
+  const provider=[]
+  for(const m of members){
+    const signed=events.some(({publication:v})=>v?.original===p.original&&v.sourceId===p.sourceId&&
+      v.guide===p.guide&&v.ids.includes(m.id))
+    if(!attached&&!signed&&!origin)provider.push(m)
+  }
+  if(provider.length)verifyAssemblyInputs(state,p,documents,doc,provider)
+  const decision={recordId:r.id,mapId,revision:r.revision+1,sourceId:p.sourceId,original:p.original,
+    purpose,references,assessment:edit.assessment,finding:edit.finding}
+  const next={...(attached??state),record:attached?.record??{...r,revision:decision.revision},
+    artworkPurposes:[...prior.filter(a=>a!==old),decision]}
+  assert.deepEqual(core.RecordStateSchema.parse(next),next)
+  return new Map([[r.id,next]])
+}
+
 function originalMaps(graph,p,core,histories){
   const documents=histories.get(p.sourceId),events=histories.get('mapRepair'),namespace=histories.get('mapEdition')
   assert(p.operation==='AMEND'&&p.edits.length===1)
@@ -5872,6 +5969,20 @@ function originalMaps(graph,p,core,histories){
       'Use a separate mixed map assembly')
   }
   if(Object.hasOwn(item.value,'mapPresentation'))return presentMap(state,p,core,histories)
+  if(Object.hasOwn(item.value,'artwork'))return artworkPurpose(state,p,core,documents,events)
+  const initial=Object.hasOwn(item.value,'initialPurpose')
+  if(initial){
+    // A cited PDF may need qualification from its first public revision.
+    // No repair, citation change, reuse or reassignment can ride along.
+    assert.deepEqual(item.value,{areaId,areaRevision,sectorRevision,mapId,views,initialPurpose:item.value.initialPurpose},
+      'Use a separate new cited group for an initial artwork purpose')
+    const inventory=r.media.concat((state.providerMedia??[]).flatMap(s=>s.media))
+    assert(uuid(mapId)&&Array.isArray(views)&&views.some(v=>v.source.role==='PAGE')&&
+      views.every(v=>['PAGE','FIGURE'].includes(v.source.role))&&
+      !state.artworkPurposes?.some(d=>d.mapId===mapId)&&
+      !inventory.some(m=>m.source?.mapId===mapId||views.some(v=>m.assetId===v.assetId||m.sha256===v.hash))&&
+      (!r.container||r.container.guideMaps.status==='PRESENT'&&!r.container.guideMaps.mapIds.includes(mapId)),'Use a fresh PDF group and distinct staged originals')
+  }
   const chapter=Object.hasOwn(item.value,'chapter')?checkChapter(state,p,item.value.chapter,histories):null
   if(chapter){
     assert.deepEqual(item.value,{areaId,areaRevision,sectorRevision,mapId,views,chapter:item.value.chapter},
@@ -5995,7 +6106,7 @@ function originalMaps(graph,p,core,histories){
     patch.container={...r.container,guideMaps:{status:'PRESENT',mapIds}}
   }
   const working=claim?{...state,contributions:[...state.contributions,claim]}:state
-  if((claim||chapter)&&patch.container){
+  if((claim||chapter||initial)&&patch.container){
     assert(!r.container.guideMaps.mapIds.includes(mapId),'Map identity already in use')
     patch.container.guideMaps.mapIds=[...r.container.guideMaps.mapIds,mapId]
   }
@@ -6011,8 +6122,8 @@ function originalMaps(graph,p,core,histories){
     const other=({media,container,...rest})=>rest
     assert.deepEqual(other(next.corrections),other(state.corrections))
   }
-  if(claim||chapter)assert.deepEqual(next.record.media.filter(m=>m.source?.mapId!==mapId),r.media)
-  if(witnessed||claim||chapter){
+  if(claim||chapter||initial)assert.deepEqual(next.record.media.filter(m=>m.source?.mapId!==mapId),r.media)
+  if(witnessed||claim||chapter||initial){
     assert.deepEqual(next.providerMedia,state.providerMedia)
     assert.deepEqual(next.suppressedMediaIds??[],state.suppressedMediaIds??[])
     const added=new Set(members.map(m=>m.id))
@@ -6037,6 +6148,7 @@ function originalMaps(graph,p,core,histories){
     assert.deepEqual(kept(next.record.presentation?.mediaOrder??[]),kept(r.presentation?.mediaOrder??[]))
   }
   if(patch.container)assert.deepEqual(next.record.container,patch.container)
+  if(initial)return artworkPurpose(state,p,core,documents,events,next)
   return new Map([[r.id,next]])
 }
 
@@ -6777,7 +6889,7 @@ async function run(){
     }
     if(p.plan.subject==='sourceMapSpread'&&p.edits[0].value.edition)
       histories.set('mapEdition',(await query(mapEditionSQL,[p.sourceId,p.original])).rows)
-    if(p.plan.subject==='sourceMapSpread'&&['assembly','replacePage','sharePages','webMap','edition','chapter','mapPresentation']
+    if(p.plan.subject==='sourceMapSpread'&&['assembly','replacePage','sharePages','webMap','edition','chapter','mapPresentation','artwork','initialPurpose']
       .some(key=>Object.hasOwn(p.edits[0].value,key)))
       histories.set('mapRepair',(await query(mapRepairSQL,[ids[0]])).rows)
     if(p.plan.subject==='walkingNetwork'&&p.edits[0].value.anchor==='AREA'){
@@ -6894,7 +7006,7 @@ async function run(){
     // additional grouping, adoption or dependent write in the same transaction.
     const aliasOnly=adopted.size===1
     await store.persistGraph(client,{id:actor,decisionId:grant.id},p.request,graph,changes,adopted,reviewing?'ACCEPT_REVIEW':'EDIT',p.request,
-      decline||p.plan.subject==='climbPlate'||independent||segments||spatial||p.plan.subject==='administrative'||(p.plan.subject==='sourceMapSpread'&&!!p.edits[0].value.mapPresentation)||
+      decline||p.plan.subject==='climbPlate'||independent||segments||spatial||p.plan.subject==='administrative'||(p.plan.subject==='sourceMapSpread'&&['mapPresentation','artwork','initialPurpose'].some(key=>Object.hasOwn(p.edits[0].value,key)))||
       (tree&&!aliasOnly)||formation||fixture)
     if(proofs.length){
       const {ApproachEvidenceLedger}=await import('../services/climbing-api/dist/approach-ledger.js')
