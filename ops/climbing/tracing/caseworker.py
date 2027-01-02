@@ -165,7 +165,7 @@ def schedule(db):
              left join priority p using(key) where live and c.due<=unixepoch()
              and not exists(select 1 from topo_run r where r.photo=c.photo and r.finished is null)
              order by p.requested is null,
-                case when j.stage='approved' or phase='recovery' then 0
+                case when j.stage='approved' or phase in ('recovery','audit') then 0
                      when phase='inventory' and j.stage='verified' then 1
                      when phase='draw' and j.stage='review' and
                        (select count(*) from topo_run t where t.key=c.key and
@@ -176,6 +176,10 @@ def schedule(db):
                         t.phase='draw' and t.state='done')%6!=0 then -c.changed
                      else c.changed end,c.key"""):
         lane=LANES.get(row['phase'])
+        # A failed final audit is still verification work. Keep its edits
+        # flowing alongside new drawings, even after the edition is archived.
+        if lane=='visual' and json.loads(row['directive']).get('correction') is True:
+            lane='verification'
         if lane:
             choices.setdefault(lane,[]).append(row)
     for lane in ('publication','browser'):
@@ -193,13 +197,18 @@ def schedule(db):
         # paid turn across the entire catalogue. Six turns yield priority only.
         # New intake and existing investigations each retain a separate seat.
         priority=('verification','recovery','visual','research')
+        # With fewer slots than queues, rotate idle queues by their last
+        # dispatch. A continuous stream of corrections cannot starve intake.
+        last=ledger.get(db,'dispatchOrder',[])
+        rank=[l for l in priority if l not in last]+last
         lane=min(choices,key=lambda l:(bool(active.get(l)),l!='visual' if active.get(l) else False,
-                                       priority.index(l)))
+                                       rank.index(l)))
         row=choices[lane].pop(0)
         if not choices[lane]:
             del choices[lane]
         with db:
             token=ledger.claim(db,row,lane)
+            ledger.put(db,'dispatchOrder',[l for l in last if l!=lane]+[lane])
         active[lane]=active.get(lane,0)+1
         dispatch(token,lane)
 

@@ -72,6 +72,16 @@ class Ledger(unittest.TestCase):
         l.awaken(self.db,'changed')
         self.assertEqual(l.status(self.db)['phases']['held'],2)
 
+    def test_cleared_hold_retires_only_its_request(self):
+        cleared=self.add('cleared','owner-hold')
+        self.add('held','binding-review')
+        l.migrate(self.db)
+        with self.db:
+            self.db.execute("update job set stage='waiting-owner' where key=?",(cleared,))
+            l.enroll(self.db)
+        self.assertEqual(l.status(self.db)['openOrders'],{'binding':1})
+        self.assertEqual(l.status(self.db)['accepted'],0)
+
     def test_reply_race_exact_binding_and_replay(self):
         l.migrate(self.db)
         self.send(self.key)
@@ -186,6 +196,26 @@ class Ledger(unittest.TestCase):
                 self.assertEqual(l.status(self.db)['active'],{})
             finally:
                 c.DBOS.destroy(workflow_completion_timeout_sec=10)
+
+    def test_browser_reservation_without_submission_recovers(self):
+        root=w.STATE/self.key
+        root.mkdir()
+        trace=dict(lines=[dict(climbId='one')],version='v',clean='clean')
+        w.write(root/'edition.json',dict(trace=trace))
+        l.migrate(self.db)
+        row=dict(key=self.key)
+        name='views-'+self.key
+        with patch.object(a,'rock') as rpc,patch.object(a,'verify_owner'):
+            rpc.return_value=dict(holds=[],admission='clear',browserInspections=[],heavySlot='free')
+            a.reserve_screens(self.db,self.key,'rockdb',dict(version='v',visits={}),{},dict(trace=trace))
+            self.assertEqual(a.browser(self.db,row,{},root)[2],10)
+            with patch.object(a.time,'time',return_value=time.time()+91):
+                self.assertIn('expiredReservation',a.browser(self.db,row,{},root)[1])
+            self.assertEqual(l.get(self.db,name)['visits'],{})
+            self.assertEqual(rpc.call_count,1)
+            rpc.side_effect=[rpc.return_value,dict(queued='fresh')]
+            a.browser(self.db,row,{},root)
+            self.assertEqual(l.get(self.db,name)['visits']['rockdb']['ticket'],'fresh')
 
     def test_browser_ticket_survives_lost_ack(self):
         root=w.STATE/self.key
@@ -322,6 +352,31 @@ c.DBOS.destroy()
                 self.db.execute("update topo_run set state='done',finished=unixepoch() where key=?",(underway,))
             c.schedule(self.db)
             self.assertIn(old,{r[0] for r in self.db.execute('select key from topo_run where finished is null')})
+
+    @unittest.skipUnless(c,'install requirements-casework.lock for durable workflow tests')
+    def test_corrections_share_capacity_with_first_drawings(self):
+        old=self.add('old','partial')
+        intake=self.add('new','pending')
+        follow=self.add('investigate','pending')
+        l.migrate(self.db)
+        with self.db:
+            self.db.execute("update topo_case set phase='draw',directive=? where key=?",
+                            (w.encode(dict(correction=True)),self.key))
+            self.db.execute("update topo_case set phase='draw',changed=1 where key=?",(old,))
+            self.db.execute("update topo_case set phase='investigate' where key=?",(follow,))
+        with patch.object(w,'visual_capacity',return_value=2),patch.object(c,'dispatch'):
+            c.schedule(self.db)
+            active=lambda:dict(self.db.execute("select key,lane from topo_run where finished is null"))
+            self.assertEqual(active(),{self.key:'verification',follow:'recovery'})
+            with self.db:
+                self.db.execute("update topo_run set state='done',finished=unixepoch()")
+            c.schedule(self.db)
+            self.assertEqual(active(),{old:'visual',intake:'research'})
+
+    def test_model_director_has_no_artificial_deadline(self):
+        prompt=w.casebook.instructions(20,True,0,dict(assignment=dict(caseOwner={})))
+        self.assertNotIn('decisions left',prompt)
+        self.assertIn('reported defect',prompt)
 
     def test_malformed_mark_can_still_request_research(self):
         request=dict(action='research',marks=[dict(at='left')])

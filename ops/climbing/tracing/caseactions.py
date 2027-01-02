@@ -232,8 +232,17 @@ def browser(db,row,source,root):
         index=w.RESIDENT/'jobs/active'/digest
         if not ticket and not new_request:
             ticket=read(index)
-            if ticket==visit.get('prior'):
-                raise RuntimeError('unconfirmed browser submission, reconcile before new visit')
+            if not ticket or ticket==visit.get('prior'):
+                # The process can die between saving a reservation and sending
+                # it. Allow the resident time to index a lost ACK. A read with
+                # no new ticket can be reserved afresh, never consumed as proof.
+                if time.time()-visit['submitted']<90:
+                    return 'browser',dict(app=app,wait='waiting for browser ticket'),10
+                with db:
+                    state['visits'].pop(app)
+                    state['solo']=True
+                    ledger.put(db,'views-'+key,state)
+                return 'browser',dict(app=app,expiredReservation=digest),0
         try:
             result=rock('browser',dict(ticket=ticket) if ticket else views)
         except RuntimeError:
