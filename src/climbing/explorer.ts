@@ -200,6 +200,7 @@ export class ClimbingExplorerIndex{
   private readonly facilities=new Map<string,NonNullable<RecordState['regionalParking']>[]>();
   private readonly segmentFrames=new Map<string,ReturnType<typeof projectSegments>[]>();
   private readonly arrivals=new Set<string>();
+  private readonly standalonePaths=new Set<string>();
   private accessByPlace:ReadonlyMap<string,ClimbingRecord[]>|undefined;
   constructor(entries:readonly ClimbingExplorerEntry[],private readonly aliases:ReadonlyMap<string,string>,readonly revision:string,private readonly originalPhotos?:ReadonlyMap<string,string>){
     if(entries.length>EXPLORER_RECORD_LIMIT||aliases.size>250000)throw Error('Climbing explorer exceeds its bound');
@@ -236,6 +237,10 @@ export class ClimbingExplorerIndex{
         ids.push(record.id);this.variants.set(base,ids);
       }
       if(record.parentId){if(!this.records.has(record.parentId))throw Error('Explorer graph is not closed');
+        // A structural parent permits scoped export without implying arrival.
+        // Remove referenced legs below once all candidates are known.
+        if(record.kind==='PATH_SEGMENT'&&record.line&&record.stage!=='ARCHIVED'&&this.resolve(record.id)===record.id)
+          this.standalonePaths.add(record.id);
         const children=this.children.get(record.parentId)??[];children.push(record.id);this.children.set(record.parentId,children);}
       for(const host of [record.climb?.rockId,record.climb?.routeId])if(host&&host!==record.parentId){
         const children=this.children.get(host)??[];if(!children.includes(record.id))children.push(record.id);this.children.set(host,children);}
@@ -264,7 +269,11 @@ export class ClimbingExplorerIndex{
       (r.spatial.evidenceIds.includes('origin:UNLINKED')||r.spatial.evidenceIds.some(k=>k.startsWith('previousAnchor:'))))
       this.arrivals.add(r.id);
     for(const {record:r} of entries)if(r.stage!=='ARCHIVED'&&(r.kind==='APPROACH'||r.route))
-      for(const id of r.route?ropedReferences(r):r.segmentIds)this.arrivals.delete(this.resolve(id)??id);
+      for(const raw of r.route?ropedReferences(r):r.segmentIds){
+        const id=this.resolve(raw)??raw;
+        this.arrivals.delete(id);
+        this.standalonePaths.delete(id);
+      }
     for(const {record} of entries){
       if(record.kind!=='PARKING'||record.stage==='ARCHIVED'||!record.spatial.point||this.resolve(record.id)!==record.id)continue;
       const [x,y]=record.spatial.point.coordinates;
@@ -717,7 +726,8 @@ export class ClimbingExplorerIndex{
       hasProblems:direct.some(child=>isClimb(this.records.get(child)?.kind??''))};
     this.items.set(id,item);return item;
   }
-  page(raw:unknown){
+  page(raw:unknown){return this.filteredPage(raw,false);}
+  private filteredPage(raw:unknown,forExport:boolean){
     const q=ClimbingExplorerQuerySchema.parse(raw),parent=q.parent?this.resolve(q.parent):null,
       within=q.within?this.resolve(q.within):null,related=q.related?this.resolve(q.related):null;
     const directPlaces=q.browse===true&&q.mode==='FLAT'&&!q.outline&&!q.related&&!q.group;
@@ -725,7 +735,7 @@ export class ClimbingExplorerIndex{
     const accepts=facetMatcher(q,id=>this.item(id)??undefined);
     const items=(q.parent&&!parent||q.within&&!within||q.related&&!related)?[]:[...this.records.keys()].flatMap(id=>{
       const item=this.item(id)!;if(item.details.routeHistory)return [];
-      if(!includePath(item,!!search,q.kind))return [];
+      if(!includePath(item,!!search,q.kind)&&!(forExport&&within&&this.standalonePaths.has(id)))return [];
       if(q.browse&&item.context&&isMachinePlace(item)||q.placeUnknown&&!placeNotKnown(item))return [];
       if(search){const rank=search(item,`${routeSearchText(item.details.routeContext as RouteContext|undefined)} ${item.description} ${this.records.get(id)!.climb?.locationHint?.description??''} ${facilitySearchText(this.records.get(id)!.facility)}`);
         if(rank===null)return [];ranks.set(id,rank);}
@@ -786,7 +796,7 @@ export class ClimbingExplorerIndex{
       if(district.length>maximum)throw new ClimbingExplorerBoundError('Explorer snapshot exceeds its bound');
       for(const id of district)for(const p of this.item(id)?.path??[])selected.add(p.id);
     }else for(let offset=0;;offset+=5000){
-      const page=this.page({...scope,mode:'FLAT',offset,limit:5000,hideEmptyBoulders:false});
+      const page=this.filteredPage({...scope,mode:'FLAT',offset,limit:5000,hideEmptyBoulders:false},true);
       if(page.total>maximum)throw new ClimbingExplorerBoundError('Explorer snapshot exceeds its bound');
       for(const item of page.items)for(const p of item.path)selected.add(p.id);
       if(offset+page.items.length>=page.total)break;
