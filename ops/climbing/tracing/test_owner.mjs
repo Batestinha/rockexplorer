@@ -226,6 +226,106 @@ try{
       assert.deepEqual(photos(item,new Set([trace.clean])).map(m=>m.sha256),[source.photo])
     }
   }
+  // A committed incremental edition with two source claims but only one
+  // approved line. Model the immutable owner journal left by the signer.
+  await pool.query(`INSERT INTO climbing.changes(record_id,revision,operation,actor,decision_id,mutation_id,state)
+    SELECT id,revision,'CREATE','fixture','fixture',$1,state FROM climbing.records WHERE id=ANY($2)`,[randomUUID(),ids])
+  const amend=async(db,targets,{actor='service:rockingest',modify,invalid}={})=>{
+    const request=randomUUID(),actions=[],edits=[],decision=randomUUID()
+    for(const id of targets){
+      const {state}= (await db.query('SELECT state FROM climbing.records WHERE id=$1',[id])).rows[0]
+      const revision=state.record.revision,value=id+' text '+revision,finding=hash(value)
+      actions.push({recordId:id,revision,finding,decision:'correct'})
+      edits.push({field:'description',value,finding})
+      state.record.description=state.corrections.description=value
+      state.record.revision++
+      modify?.(state)
+      await db.query('UPDATE climbing.records SET revision=revision+1,state=$2 WHERE id=$1',[id,state])
+      await db.query(`INSERT INTO climbing.changes(record_id,revision,operation,actor,decision_id,mutation_id,state)
+        VALUES($1,$2,'EDIT',$3,$4,$5,$6)`,[id,revision+1,actor,decision,request,state])
+    }
+    const p={contract:'rockingest.guide-revision.v1',operation:'AMEND',request,scope:randomUUID(),
+      original:hash('guide'),plan:{subject:'climbing',sectorId:'sector',actions},edits,importer:hash('importer')}
+    const manifest=hash(p)
+    const grant={contract:'platform.guide-revision.v1',id:decision,request,scope:p.scope,original:p.original,kind:'SERVICE',
+      sector:p.plan.sectorId,importer:p.importer,actions:actions.length,destination:'rockdb',operation:'AMEND',manifest}
+    const response={id:request,actions,payloadSha256:manifest,complete:true}
+    invalid?.(p,grant)
+    await db.query('INSERT INTO climbing.mutations(actor,mutation_id,request_sha256,response,request) VALUES($1,$2,$3,$4,$5)',
+      [actor,request,manifest,response,{grant,p}])
+  }
+  const client=await pool.connect()
+  const visible=async()=>{
+    const index=await store.explorerSnapshot(client,['PUBLIC'],false,'fixture')
+    return index.item('one').details.ownerTraces?.[0]?.version
+  }
+  try{
+    await client.query('BEGIN')
+    // A legacy complete publication has lines but no coverage section.
+    await client.query(`INSERT INTO climbing.changes(record_id,revision,operation,actor,decision_id,mutation_id,state)
+      SELECT id,revision,'CREATE','fixture','fixture',$1,state FROM climbing.records WHERE id='q'`,[randomUUID()])
+    await amend(client,['q'])
+    const complete=await store.explorerSnapshot(client,['PUBLIC'],false,'complete')
+    assert.equal(complete.item('q').details.ownerTraces[0].version,b.edition.trace.version)
+    await amend(client,ids)
+    assert.equal(await visible(),trace.version)
+    await client.query('ROLLBACK')
+    assert.equal((await rows("SELECT revision FROM climbing.records WHERE id='one'"))[0].revision,'1')
+    await client.query('BEGIN')
+    await amend(client,ids)
+    await client.query('COMMIT')
+    await client.query('BEGIN')
+    await amend(client,['one'])
+    assert.equal(await visible(),trace.version)
+    await client.query('ROLLBACK')
+    for(const fault of [{actor:randomUUID()},{invalid:p=>p.scope=randomUUID()},{invalid:p=>p.guide='tampered'},
+      {invalid:(_,g)=>g.id=randomUUID()},{modify:s=>s.reviewHold={requestId:randomUUID()}},
+      {modify:s=>s.record.media[0].problemIds.reverse()},{modify:s=>s.record.name='changed'}]){
+      await client.query('BEGIN')
+      await amend(client,['two'],fault)
+      assert.equal(await visible(),undefined)
+      if(fault.modify){
+        await amend(client,['two'],{modify:s=>{
+          delete s.reviewHold
+          s.record.media[0].problemIds=ids
+          s.record.name='two'
+        }})
+        assert.equal(await visible(),undefined,'intermediate drift must not disappear')
+      }
+      await client.query('ROLLBACK')
+    }
+    await client.query('BEGIN')
+    await client.query("UPDATE climbing.records SET revision=3,state=jsonb_set(state,'{record,revision}','3') WHERE id='one'")
+    await amend(client,['one'])
+    assert.equal(await visible(),undefined,'missing journal step')
+    await client.query('ROLLBACK')
+    await client.query('BEGIN')
+    await client.query("UPDATE climbing.records SET state=jsonb_set(state,'{reviewHold}',$1) WHERE id=$2",
+      [{requestId:randomUUID()},source.parent])
+    assert.equal(await visible(),undefined)
+    await client.query('ROLLBACK')
+  }finally{client.release()}
+  const immutable=await snapshot()
+  const verifiedAgain=run('verify',shared)
+  assert.deepEqual(verifiedAgain.pages.filter(p=>ids.includes(p.id)),[
+    {id:'one',revision:2,approvedRevision:1,reviewedLine:true},
+    {id:'two',revision:2,approvedRevision:1,reviewedLine:false}])
+  const rebound=run('view',shared).pages
+  for(const item of rebound){
+    const old=first.find(i=>i.id===item.id)
+    assert.deepEqual(item.details.ownerTraces,old.details.ownerTraces)
+    assert.deepEqual(photos(JSON.parse(JSON.stringify(item))).map(m=>[m.kind,m.background?.sha256,m.revisionId]),
+      photos(old).map(m=>[m.kind,m.background?.sha256,m.revisionId]))
+  }
+  assert.deepEqual(await snapshot(),immutable)
+  run('preview',shared,/stale climb binding/)
+  for(const claim of [...claims,...source.climbs,...trace.lines])claim.revision=2
+  const drop=structuredClone(shared)
+  drop.edition.trace.version=randomUUID()
+  Object.assign(drop.edition.trace.lines[0],{climbId:'two',label:'13'})
+  drop.edition.trace.coverage.missing=['one']
+  run('preview',drop,/would discard a verified line/)
+  console.log('Passed signed text continuity, rollback, protected drift, stale writes and retained partial membership')
   const bad=structuredClone(shared)
   bad.edition.trace.version=randomUUID()
   bad.edition.trace.lines[0].climbId='two'

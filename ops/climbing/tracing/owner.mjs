@@ -150,11 +150,20 @@ async function run({source,edition,expected}){
   const versions=[...new Set(parents.flatMap(id=>states.get(id).record.media.filter(m=>
     m.id==='guide-frame:'+m.sha256&&m.status==='READY'&&m.versionId).map(m=>m.versionId)))]
   if(versions.length){
-    const saved=await c.query('SELECT request FROM climbing.mutations WHERE actor=$1 AND mutation_id=ANY($2::uuid[])',[actor,versions])
-    for(const {request} of saved.rows){
+    const saved=await c.query('SELECT mutation_id,request,request_sha256 FROM climbing.mutations WHERE actor=$1 AND mutation_id=ANY($2::uuid[])',[actor,versions])
+    const priors=saved.rows.flatMap(({request,request_sha256,mutation_id})=>{
       const prior=request.edition?.trace
-      if(prior?.original!==photo||prior.asset!==asset)continue
-      const retained=prior.lines.filter(l=>climbs.some(c=>c.id===l.climbId&&c.revision===l.revision))
+      if(prior?.original!==photo||prior.asset!==asset)return []
+      assert.ok(request.operation==='PUBLISH_OWNER_TRACE'&&prior.version===mutation_id&&hash(request)===request_sha256)
+      return [prior]
+    })
+    const links=await store.traceRevisionLinks(c,climbs,priors)
+    for(const prior of priors){
+      const retained=prior.lines.filter(l=>{
+        const link=links.get(prior.version)?.get(l.climbId)
+        return climbs.some(c=>c.id===l.climbId&&(c.revision===l.revision||
+          (link?.from===l.revision&&link.to===c.revision)))
+      })
       assert.ok(retained.every(l=>covered.includes(l.climbId)),'would discard a verified line')
     }
   }
@@ -228,7 +237,7 @@ function checkPages(index){
       const resolved=item?.details?.ownerTraces?.find(t=>t.version===trace.version&&t.clean===trace.clean&&t.original===trace.original)
       assert.ok(item)
       if(visible){
-        assert.ok(resolved)
+        assert.ok(resolved,'approved trace unavailable at current revision: '+k+' r'+item.revision)
         assert.deepEqual(resolved.lines.map(l=>l.climbId),ids)
         assert.ok([trace.clean,trace.original].every(h=>item.media.some(m=>m.sha256===h&&m.status==='READY')))
         if(trace.coverage){
@@ -239,7 +248,10 @@ function checkPages(index){
         assert.ok(trace.coverage&&!resolved)
         assert.ok(item.media.some(m=>m.sha256===trace.original&&m.status==='READY'))
       }
-      return action==='view'?item:{id:k,revision:item.revision}
+      if(action==='view')return item
+      const approved=trace.coverage?.claims.find(c=>c.id===k)??trace.lines.find(l=>l.climbId===k)
+      return {id:k,revision:item.revision,...(approved&&approved.revision!==item.revision?
+        {approvedRevision:approved.revision,reviewedLine:visible}:{})}
     })
     return {version:edition.trace.version,pages}
   })

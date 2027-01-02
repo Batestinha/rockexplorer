@@ -173,6 +173,9 @@ const panelDecision=z.object({
   lines:z.array(z.object({climbId:z.string(),revision:pixel,label:z.string().min(1),placement:GuidePlacement.optional()})).min(1).max(128)
 });
 const ownerTrace=z.object({
+  // In-process owner proof only. JSON cannot supply a Map. Strip it from
+  // public details and retain the original approved revision on every line.
+  revisionLinks:z.instanceof(Map<string,{from:number;to:number}>).optional(),
   contract:z.literal('rockexplorer.trace.v2'),version:z.string().uuid(),parent:z.string(),
   coverage:z.object({
     contract:z.literal('rockexplorer.coverage.v1'),
@@ -195,7 +198,11 @@ export function ownerTraces(item:ClimbingRecord,media:ClimbingRecord['media'],re
   const valid=decisions.flatMap(raw=>{
     const verdict=ownerTrace.safeParse(raw);
     if(!verdict.success)return [];
-    const t=verdict.data,ids=t.lines.map(l=>l.climbId);
+    const {revisionLinks,...t}=verdict.data,ids=t.lines.map(l=>l.climbId);
+    const bound=(r:ClimbingRecord,revision:number)=>{
+      const link=revisionLinks?.get(r.id);
+      return r.revision===revision||(link?.from===revision&&link.to===r.revision);
+    };
     const parents=new Set(t.lines.map(l=>l.parent??t.parent));
     if(!holder||!parents.has(holder)||t.original===t.clean||new Set(ids).size!==ids.length||
       (item.climb&&!ids.includes(item.id))||!['guide-plate:'+t.original,'guide-photo:'+t.original].includes(t.origin))return [];
@@ -216,14 +223,14 @@ export function ownerTraces(item:ClimbingRecord,media:ClimbingRecord['media'],re
         JSON.stringify(missing)!==JSON.stringify(claims.filter(c=>!ids.includes(c.id)).map(c=>c.id)))return [];
       for(const claim of claims){
         const r=records.get(claim.id),line=t.lines.find(l=>l.climbId===claim.id);
-        if(!r?.climb||r.parentId!==claim.parent||r.stage==='ARCHIVED'||r.revision!==claim.revision||
+        if(!r?.climb||r.parentId!==claim.parent||r.stage==='ARCHIVED'||!bound(r,claim.revision)||
           r.printedLabel!==claim.label||!r.media.some(m=>source(m)&&matches(m,claim.members))||
-          (line&&(line.parent!==claim.parent||JSON.stringify(line.members)!==JSON.stringify(claim.members))))return [];
+          (line&&(line.revision!==claim.revision||line.parent!==claim.parent||JSON.stringify(line.members)!==JSON.stringify(claim.members))))return [];
       }
     }
     for(const l of t.lines){
       const r=records.get(l.climbId);
-      if(!r||!r.climb||r.parentId!==(l.parent??t.parent)||r.stage==='ARCHIVED'||r.revision!==l.revision||r.printedLabel!==l.label||
+      if(!r||!r.climb||r.parentId!==(l.parent??t.parent)||r.stage==='ARCHIVED'||!bound(r,l.revision)||r.printedLabel!==l.label||
         !r.media.some(m=>source(m)&&matches(m,l.members??ids))||fieldVerification(r,'printedLabel')||fieldVerification(r,'climb','drawings')||
         pendingSourceLine(r,{sha256:t.original,imageView:{id:t.origin,role:'ORIGINAL',originalSha256:t.original,processing:'READY'}})||
         (l.gaps?.some(i=>i>=l.points.length-1))||(l.placement.point!==undefined&&l.placement.point>=l.points.length))return [];

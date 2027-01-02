@@ -81,3 +81,20 @@ The older one-shot tools remain for reproducibility. Their drafts are evidence o
 6. In the owner runtime mount attach.mjs under /workspace/ops. Run with the plan digest and preview. Verify the change set, rehearse with rollback, then apply exactly the same hash. This operator appends a first drawing to unchanged boulder-problem bindings. A style correction requires the exact previous publication and unchanged review, labels, background and membership. Other changes, protected records, routes, partial views and existing drawings need separate review. Preserve all receipts and original source numbers. Check the original, render, each child, legend and failure behavior with a member session.
 
 The owner commit and readback establish delivery. Current viewer evidence and the independent audit establish case acceptance. Candidate checks, a stored JPEG, a replayed browser response or a source listing alone are insufficient.
+
+## Description amendments after publication
+
+The public index and private owner verification use the same snapshot proof.
+For an older line or coverage claim, the owner checks each intervening change
+against its predecessor, signed service grant, payload hash, action and receipt.
+Only a description amendment with all other state preserved can bridge the
+revision. A gap, changed membership, protected participant or unproved step
+leaves the trace unavailable. Source and frame checks still apply.
+
+Use the existing read-only owner `verify` operation with the retained source
+and edition. A page crossing revisions reports `approvedRevision` alongside
+the current `revision` and `reviewedLine`. A missing claim stays missing.
+The public line keeps its approved revision. Verification does not publish
+a replacement, clear holds or transfer acceptance to a new case key. The
+dispatcher still keys work by current source revisions. A new publication
+needs a fresh source packet and must retain the previously verified lines.
