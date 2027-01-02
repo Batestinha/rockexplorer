@@ -14,6 +14,28 @@ const importer=sha(read(new URL(import.meta.url)))
 const sorted=v=>Array.isArray(v)?v.map(sorted):v&&typeof v==='object'?
   Object.fromEntries(Object.keys(v).sort().map(k=>[k,sorted(v[k])])):v
 
+// The first member uses the ordinary grant. Every other sector needs
+// its own Platform identity, explicitly supplied in the reviewed plan.
+export function parkingScopes(p){
+  const {plan,edits}=p,ctx=plan.context
+  if(plan.subject!=='placeAccess'||!ctx)return []
+  const {parkingScopes:refs}=ctx
+  assert.deepEqual(ctx,{parkingScopes:refs})
+  const v=edits[0].value
+  assert(p.operation==='AMEND'&&edits.length===1&&edits[0].field==='independentAccess'&&
+    Array.isArray(refs)&&refs.length>=1&&refs.length<=31&&Array.isArray(v.members)&&
+    v.members.length===refs.length+1&&v.members[0].id===plan.sectorId,'Expected a complete shared parking scope')
+  const ids=[p.request,p.scope,plan.sectorId]
+  for(const [i,ref] of refs.entries()){
+    const {sectorId,request,scope}=ref
+    assert.deepEqual(ref,{sectorId,request,scope})
+    assert(sectorId===v.members[i+1].id,'Wrong parking member order')
+    ids.push(request,scope,sectorId)
+  }
+  assert(ids.every(uuid)&&new Set(ids).size===ids.length,'Use distinct parking sectors, requests and scopes')
+  return refs
+}
+
 export function packet(bytes){
   assert(bytes.length<=2**20)
   const p=JSON.parse(bytes)
@@ -21,7 +43,7 @@ export function packet(bytes){
   assert.deepEqual(p,{contract:'rockingest.guide-revision.v1',request,scope,original,operation,plan,review,edits,guide,sourceId,importer})
   const {job,subject,comparison,sectorId,actions}=plan
   const {context}=plan
-  assert.deepEqual(plan,{job,subject,comparison,sectorId,actions,...(['hierarchy','placeTree','physicalParent'].includes(subject)?{context}:{})})
+  assert.deepEqual(plan,{job,subject,comparison,sectorId,actions,...(['hierarchy','placeTree','physicalParent'].includes(subject)||subject==='placeAccess'&&context?{context}:{})})
   if(['hierarchy','placeTree'].includes(subject)){
     assert(operation==='AMEND'&&context,'Missing hierarchy scope')
     const d=context.destination
@@ -44,11 +66,12 @@ export function packet(bytes){
     if(subject==='editorialReview')assert(operation==='AMEND'&&(decision==='accept'||decision==='decline'&&actions.length===1))
     else assert(operation==='SUPERSEDE'?decision==='merge':['correct','enrich'].includes(decision))
   }
+  parkingScopes(p)
   return p
 }
 
 export function authenticate(p,hash,nonce,bytes,signature,pin){
-  assert(pin.length===32&&bytes.length<=4096)
+  assert(pin.length===32&&bytes.length<=32768)
   const key=createPublicKey({format:'jwk',key:{kty:'OKP',crv:'Ed25519',x:pin.toString('base64url')}})
   assert(verify(null,bytes,key,signature))
   const result=JSON.parse(bytes),{id,actor,expires}=result.grant
@@ -61,10 +84,22 @@ export function authenticate(p,hash,nonce,bytes,signature,pin){
       request:d.request,scope:d.scope,sector:d.sectorId},'Wrong destination authority')
   }
   const permission=p.plan.subject==='fixtureRetirement'?{permission:fixturePermission}:p.plan.subject==='editorialReview'?{permission:declining(p)?declinePermission:reviewPermission}:{}
-  assert.deepEqual(result,{nonce,...permission,...(d?{destination:result.destination}:{}),grant:{contract:'platform.guide-revision.v1',destination:'rockdb',kind:'SERVICE',
+  const refs=parkingScopes(p),grants=result.parkingGrants
+  if(refs.length){
+    assert(Array.isArray(grants)&&grants.length===refs.length,'Missing parking grants')
+    const seen=new Set([id])
+    for(const [i,{request,scope,sectorId}] of refs.entries()){
+      const g=grants[i]
+      assert(uuid(g?.id)&&!seen.has(g.id),'Duplicate parking grant')
+      assert.deepEqual(g,{...result.grant,id:g.id,request,scope,sector:sectorId},'Wrong parking grant')
+      seen.add(g.id)
+    }
+  }
+  const parking=refs.length?{parkingGrants:grants}:{}
+  assert.deepEqual(result,{nonce,...permission,...parking,...(d?{destination:result.destination}:{}),grant:{contract:'platform.guide-revision.v1',destination:'rockdb',kind:'SERVICE',
     actor,id,expires,operation:p.operation,request:p.request,sector:p.plan.sectorId,original:p.original,
     scope:p.scope,manifest:hash,importer,actions:p.plan.actions.length}})
-  return d?{...result.grant,destinationGrant:result.destination}:{...result.grant,...permission}
+  return d?{...result.grant,destinationGrant:result.destination}:{...result.grant,...permission,...parking}
 }
 
 async function authorize(p,hash,retain){
@@ -75,7 +110,7 @@ async function authorize(p,hash,retain){
       let size=0
       const chunks=[]
       res.on('error',reject)
-      res.on('data',b=>{if((size+=b.length)>4096)res.destroy(Error('Oversize grant'));else chunks.push(b)})
+      res.on('data',b=>{if((size+=b.length)>32768)res.destroy(Error('Oversize grant'));else chunks.push(b)})
       res.on('end',()=>resolve([Buffer.concat(chunks),res.headers['x-topomare-grant-signature']]))
     })
     req.on('error',reject)
@@ -1599,7 +1634,7 @@ export const accessSQL=`WITH wanted AS (
  SELECT w.id,w.revision AS head,c.revision,c.actor,c.operation,c.decision_id,c.mutation_id,
  c.state->'corrections' AS fields
  FROM wanted w JOIN climbing.changes c ON c.record_id=w.id
- WHERE w.corrections ?| ARRAY['description','information','climb','name'] AND c.revision>w.revision-512
+ WHERE w.corrections ?| ARRAY['description','information','climb','name','spatial'] AND c.revision>w.revision-512
 ), transitions AS (
  SELECT *,lag(fields) OVER (PARTITION BY id ORDER BY revision) AS prior,
  min(revision) OVER (PARTITION BY id) AS first,
@@ -1622,7 +1657,7 @@ SELECT t.id AS record_id,t.head::integer AS head,t.revision,k.field,coalesce((t.
    WHERE action->>'recordId'=t.id AND action->>'revision'=(t.revision-1)::text
    AND m.request#>>ARRAY['p','edits',(n-1)::text,'field']='locationHint'
  ) THEN m.request#>>'{p,sourceId}'||':'||(m.request#>>'{p,original}') END AS binding
-FROM transitions t CROSS JOIN (VALUES ('description'),('information'),('climb'),('name')) k(field)
+FROM transitions t CROSS JOIN (VALUES ('description'),('information'),('climb'),('name'),('spatial')) k(field)
 LEFT JOIN climbing.mutations m ON m.actor=t.actor AND m.mutation_id=t.mutation_id
 WHERE t.total=t.head-t.first+1 AND t.fields ? k.field AND t.fields->k.field IS DISTINCT FROM t.prior->k.field`
 
@@ -1864,6 +1899,8 @@ export const accessScopeSQL=`WITH RECURSIVE target AS (
 ), needed(id) AS (
  SELECT id FROM target UNION SELECT id FROM affected UNION SELECT $2::text UNION SELECT parent FROM target
  UNION SELECT jsonb_array_elements_text(state#>'{record,sectorIds}') FROM target
+ UNION SELECT a.state#>>'{record,parentId}' FROM target t JOIN climbing.records a ON a.id=t.parent
+   WHERE t.kind='PARKING' AND a.state#>>'{record,parentId}' IS NOT NULL
 ), places AS (
  SELECT r.id,r.revision,r.state#>>'{record,kind}' kind,r.state#>>'{record,parentId}' parent,
  r.state#>>'{record,stage}' stage,r.state#>>'{record,visibility}' visibility,
@@ -1880,14 +1917,17 @@ export const accessScopeSQL=`WITH RECURSIVE target AS (
      'directions',EXISTS(SELECT FROM jsonb_array_elements(r.state#>'{record,information,accessRules}') a
        WHERE a->>'id'='rockingest:directions')) END legacy,
  CASE WHEN r.state ?| ARRAY['reviewHold','pendingCompletion'] OR r.state#>>'{record,review}' IN ('PENDING','MARKED_PENDING')
-   THEN 'HOLD' WHEN r.state ? 'pendingCorrections' THEN 'PROTECTED_DRAFT'
+   OR r.state->'record' ? 'obsolete' THEN 'HOLD' WHEN r.state ? 'pendingCorrections' THEN 'PROTECTED_DRAFT'
    WHEN r.state ? 'pendingUpdate' THEN 'PENDING_OVERLAY' ELSE 'UNCHANGED' END status
  FROM needed n JOIN climbing.records r ON r.id=n.id
 ), context AS (
  SELECT * FROM places WHERE id<>$1
 ), origin AS (
  SELECT c.revision,d.payload_sha256 digest,d.source_id source,d.payload->>'sourceSha256' original,
- d.payload#>>'{assembly,id}' assembly
+ d.payload#>>'{assembly,id}' assembly,
+ t.kind='PARKING' AND (NOT (d.payload->'assembly') ? 'humanReview' OR EXISTS (
+   SELECT FROM climbing.changes z WHERE z.record_id=t.id AND z.revision BETWEEN c.revision AND t.revision
+   AND z.operation='MEDIA')) AS "sharedOnly"
  FROM target t JOIN climbing.changes c ON c.record_id=t.id AND c.revision>t.revision-512
  JOIN climbing.climb_deliveries d ON d.idempotency_key=c.mutation_id
  JOIN climbing.climb_heads h ON h.revision_id=d.revision_id AND h.climb_id=d.climb_id
@@ -1905,7 +1945,9 @@ export const accessScopeSQL=`WITH RECURSIVE target AS (
  AND d.proof->>'idempotencyKey'=c.mutation_id::text AND d.proof->>'payloadSha256'=d.payload_sha256
  AND d.proof->>'dependencySha256'=d.payload#>>'{assembly,dependencySha256}'
  AND d.proof->>'evidenceSha256' ~ '^[0-9a-f]{64}$'
- AND d.payload#>>'{assembly,id}'=c.decision_id AND d.payload#>>'{assembly,humanReview}'='REQUIRED'
+ AND d.payload#>>'{assembly,id}'=c.decision_id AND (d.payload#>>'{assembly,humanReview}'='REQUIRED'
+      OR (t.kind='PARKING' AND NOT (d.payload->'assembly') ? 'humanReview'
+          AND f->'revision'=claim->'revision' AND jsonb_array_length(t.state#>'{record,sectorIds}')>1))
  AND d.payload#>>'{assembly,recipe}'='rocksuite-climb-assembly-v5-complete-only'
  AND d.payload#>>'{assembly,rulesVersion}'='6' AND jsonb_array_length(d.payload->'approvals')>0
  AND NOT EXISTS (SELECT FROM jsonb_array_elements(d.payload->'approvals') a WHERE a->>'kind' IS DISTINCT FROM 'SYSTEM')
@@ -1920,7 +1962,19 @@ export const accessScopeSQL=`WITH RECURSIVE target AS (
     AND NOT e.state ?| ARRAY['pendingCorrections','reviewHold','confirmations','pendingCompletion','beforeArchiveStage']
     AND e.state->'pendingUpdate' IS NOT DISTINCT FROM t.state->'pendingUpdate'
     AND (e.revision=c.revision OR
-      (e.actor,e.operation,m.request->>'operation') IN (
+      -- A provider refresh can materialize the identical membership as a
+      -- derivation. Prove the entire transition, including the previous set.
+      (t.kind='PARKING' AND e.actor='service:media:ROCKDEV' AND e.operation='MEDIA'
+       AND e.decision_id ~ '^provider:[0-9a-f]{64}$' AND EXISTS (
+         SELECT FROM climbing.changes prev WHERE prev.record_id=t.id AND prev.revision=e.revision-1
+         AND prev.state#>'{corrections,sectorIds}'=prev.state#>'{record,sectorIds}'
+         AND e.state#>'{derivations,sectorIds}'=e.state#>'{record,sectorIds}'
+         AND NOT (e.state->'corrections') ? 'sectorIds'
+         AND ARRAY(SELECT jsonb_array_elements_text(prev.state#>'{record,sectorIds}') ORDER BY 1)
+            =ARRAY(SELECT jsonb_array_elements_text(e.state#>'{record,sectorIds}') ORDER BY 1)
+         AND (prev.state #- '{record,revision}' #- '{record,sectorIds}' #- '{corrections,sectorIds}')
+            =(e.state #- '{record,revision}' #- '{record,sectorIds}' #- '{derivations,sectorIds}')))
+      OR (e.actor,e.operation,m.request->>'operation') IN (
        ('service:rockexplorer:outline-reconciler','EDIT','RECONCILE_OUTLINES'),
        ('service:rockexplorer:guide-map-scope','SOURCE_WITHDRAWAL','REPAIR_GUIDE_MAP_SCOPE'),
        ('service:rockexplorer:retire-legacy-inputs','SOURCE_WITHDRAWAL','RETIRE_LEGACY_INPUTS'),
@@ -1945,7 +1999,8 @@ export const accessScopeSQL=`WITH RECURSIVE target AS (
 SELECT jsonb_build_object('id',t.id,'revision',t.revision,'kind',t.kind,'parent',t.parent,'anchor',$2::text,
  'legacy',(SELECT legacy FROM places WHERE id=t.id),
  'links',t.state#>'{record,sectorIds}','pending',t.state ? 'pendingUpdate',
- 'origin',(SELECT CASE WHEN count(*)=1 THEN jsonb_agg(o)->0 END FROM origin o),
+ 'origin',(SELECT CASE WHEN count(*)=1 THEN jsonb_agg(CASE WHEN o."sharedOnly" THEN to_jsonb(o)
+    ELSE to_jsonb(o)-'sharedOnly' END)->0 END FROM origin o),
  'dependencies',(SELECT jsonb_agg(to_jsonb(c)-'visibility' ORDER BY id) FROM context c)) scope
  FROM target t WHERE (SELECT count(*) FROM context) BETWEEN 1 AND 2048
  AND NOT EXISTS(SELECT FROM context WHERE visibility IS DISTINCT FROM 'PUBLIC')
@@ -2347,6 +2402,52 @@ function checkWebPassage(scope,p,r,value){
   }
 }
 
+function sharedParking(graph,p,state,refs,assessment){
+  const r=state.record,v=p.edits[0].value
+  const {seal,sectorRevision,subjectId,members,name,description,status}=v
+  assert.deepEqual(v,{seal,sectorRevision,subjectId,members,name,description,status})
+  assert(parkingScopes(p).length&&members.length===r.sectorIds.length&&
+    !r.sourceResolution?.unresolved.length&&!Object.hasOwn(state.corrections,'sources')&&
+    !Object.hasOwn(state.corrections,'parentId')&&
+    !r.access&&!r.parkingEstimate&&r.spatial.point&&!r.spatial.measurement&&!r.computedApproach,
+    'Expected a source-owned shared parking point without separate geometry management')
+  const linked=new Set(r.sectorIds)
+  const parent=available(graph.get(r.parentId)),region=available(graph.get(parent.parentId))
+  assert(parent.kind==='AREA'&&region.kind==='REGION'&&!region.parentId&&region.stage!=='BUSTED'&&
+    refs.get(region.id)?.status==='UNCHANGED'&&region.revision===refs.get(region.id).revision&&
+    refs.get(parent.id)?.status==='UNCHANGED'&&parent.revision===refs.get(parent.id).revision,
+    'Missing, changed or protected parking ancestry')
+  for(const {id,revision} of members){
+    const ref=refs.get(id)
+    const member=available(graph.get(id))
+    assert(member.kind==='SECTOR'&&member.parentId===parent.id&&member.revision===revision&&
+      linked.delete(id)&&ref?.revision===revision&&ref.status==='UNCHANGED',
+      'Missing, stale or protected parking sector '+id)
+  }
+  assert.deepEqual(members,members.map(({id,revision})=>({id,revision})))
+  assert(!linked.size,'Review every linked sector')
+  const active=state.contributions.filter(c=>!c.withdrawn),[claim]=active
+  const source=r.sources[0]
+  assert(uuid(subjectId)&&active.length===1&&claim.key==='rocksuite:'+p.sourceId+':'+r.id&&
+    !claim.markedReview&&!claim.unverified&&!claim.assertedFields&&claim.claimIds.length&&r.sources.length===1&&
+    source.sourceId===p.sourceId&&source.subjectId===subjectId&&(source.kind===undefined||source.kind==='file')&&
+    (source.guide===undefined||source.guide===p.guide)&&claim.fields.kind==='PARKING'&&
+    isDeepStrictEqual(claim.fields.sources,r.sources),'Expected the exact current parking source and subject')
+  const original=claim.fields.spatial,tags=original.evidenceIds
+  assert(tags.length&&!tags.some(t=>t.startsWith('access:')||t.startsWith('rockingest:'))&&
+    isDeepStrictEqual({...r.spatial,evidenceIds:tags},original),'Parking geometry or original evidence drift')
+  const marker='rockingest:parking:v1'
+  if(state.corrections.spatial){
+    const history=r.spatial.evidenceIds.slice(tags.length)
+    assert(isDeepStrictEqual(state.corrections.spatial,r.spatial)&&history.length===4&&
+      isDeepStrictEqual(r.spatial.evidenceIds.slice(0,tags.length),tags)&&history[0]===marker&&
+      history[1]===p.original&&hex(history[2])&&/^access:(OPEN|UNKNOWN|WITHHELD|CLOSED)$/.test(history[3]),
+      'Protected parking evidence')
+  }else assert.deepEqual(r.spatial,original,'Unresolved parking evidence')
+  assert(['OPEN','UNKNOWN','CLOSED','WITHHELD'].includes(status),'Supply explicit parking access status')
+  return {...original,evidenceIds:[...tags,marker,p.original,assessment,'access:'+status]}
+}
+
 function independentAccess(graph,p,core,histories){
   assert(p.operation==='AMEND'&&p.edits.length===1,'One independent access decision required')
   const [a]=p.plan.actions,[e]=p.edits,{assessment,value}=e
@@ -2376,6 +2477,7 @@ function independentAccess(graph,p,core,histories){
   const protectedFields=[]
   let patch
   if(r.kind==='AREA'){
+    assert(!p.plan.context,'Unexpected parking scopes')
     const web=Object.hasOwn(value,'webPassage')
     assert(web===Object.hasOwn(scope,'webPassage')&&sector.parentId===r.id&&parent.kind==='REGION',
       'Independent AREA scope or anchor mismatch')
@@ -2427,11 +2529,20 @@ function independentAccess(graph,p,core,histories){
         !['ARCHIVED','BUSTED'].includes(link.stage),'Unresolved or held parking link')
     }
     const {name,description}=value
-    assert.deepEqual(value,{seal,sectorRevision,name,description})
+    if(!p.plan.context){
+      assert(!scope.origin.sharedOnly&&!r.spatial.evidenceIds.includes('rockingest:parking:v1'),
+        'Explicit parking scopes required for inherited history')
+      assert.deepEqual(value,{seal,sectorRevision,name,description})
+    }
     assert(typeof name==='string'&&name&&name.trim()===name&&typeof description==='string'&&
       description.trim()===description,'Use exact trimmed parking text')
     patch=Object.fromEntries(Object.entries({name,description}).filter(([k,v])=>v!==r[k]))
-    assert(Object.keys(patch).length,'No parking text change')
+    if(p.plan.context){
+      const spatial=sharedParking(graph,p,state,refs,assessment)
+      assert(!isDeepStrictEqual(spatial,r.spatial)||Object.keys(patch).length,'No parking change')
+      patch.spatial=spatial
+    }
+    assert(Object.keys(patch).length,'No parking change')
   }
   for(const field of [...Object.keys(patch),...protectedFields]){
     assert(!r.sourceResolution?.unresolved.includes(field),'Unresolved access source field: '+field)
@@ -6466,6 +6577,15 @@ async function run(){
     const ancestors=async()=> (await query('SELECT id,revision,state FROM climbing.records WHERE id=ANY($1::text[]) ORDER BY id',
       [[...protectedIds]])).rows
     if(independent){
+      // Check the installed reader for a status decision. The list of
+      // authorized sectors alone says nothing about navigation.
+      if(p.plan.context?.parkingScopes&&Object.hasOwn(p.edits[0].value,'status')){
+        const {parkingStartBlocked}=await import('../dist/climbing/walk-state.js')
+        const tags=changes.get(ids[0]).record.spatial.evidenceIds
+        assert(typeof parkingStartBlocked==='function'&&
+          parkingStartBlocked(tags)===(p.edits[0].value.status!=='OPEN'),
+          'Shared parking reader release missing or status projection mismatch')
+      }
       const decision=p.edits[0].value.withholdPassages
       if(decision?.areaId||decision?.sectorId&&p.edits[0].value.passageSource){
         // A newly pinned importer must never write through a pre-AREA owner.

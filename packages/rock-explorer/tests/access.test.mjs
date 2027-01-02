@@ -223,3 +223,22 @@ test('source and observation dates cannot look like the end of a restriction', (
   assert.equal(accessDates(pt, { observedAt: rule.observedAt }), 'Observado em 2025-03-09')
   assert.equal(accessDates(en, {}), '')
 })
+
+test('restricted parking remains linked for inspection and cannot authorize stale cached directions',async()=>{
+  const {parkingRestriction,approachMode}=await import('../src/access.ts')
+  const path=walk('a','s','p',{segmentIds:['leg']})
+  for(const marker of ['rockingest:walk:v1','rockingest:parking:v1']){
+    const lot=(...tags)=>({...parking('p',['s','b']),spatial:{evidenceIds:[marker,...tags]}})
+    assert.equal(parkingRestriction(lot()),'UNKNOWN')
+    assert.equal(approachMode(path,{legs:[{instruction:'FOLLOW'}]},lot()),'unknown')
+    assert.equal(parkingRestriction(lot('access:OPEN')),undefined)
+    assert.equal(parkingRestriction(lot('access:OPEN','access:WITHHELD')),'WITHHELD')
+    for(const status of ['UNKNOWN','WITHHELD','CLOSED']){
+      const record=lot('access:'+status)
+      assert.equal(parkingRestriction(record),status)
+      assert.equal(linkedParking(path,[record]),record)
+      assert.equal(approachMode(path,{legs:[{instruction:'FOLLOW'}]},record),'unknown')
+    }
+  }
+  assert.equal(parkingRestriction(parking('p',['s'])),undefined)
+})

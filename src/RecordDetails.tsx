@@ -2,6 +2,7 @@ import { Alert, Button, Space, Tag } from "@topomare/ui";
 import {locationHintOrigin} from './climbing/climb-details.js';
 import {ApproachDirections} from './ApproachDirections.js';
 import {separateDescription} from './climbing/access-text.js';
+import {parkingStartBlocked} from './climbing/walk-state.js';
 import {RecordDescription} from './RecordDescription.js';
 import type {ReactNode} from 'react';
 
@@ -112,6 +113,7 @@ function onTopo(media:Readonly<RecordViewV2['media']>,id:string){
 
 const held=(record:ClimbingRecord)=>record.information?.accessRules?.some(rule=>
   rule.kind==='CLOSURE'||rule.id==='rockingest:withheld')||
+  (record.kind==='PARKING'&&parkingStartBlocked(record.spatial.evidenceIds))||
   record.spatial.evidenceIds.some(tag=>tag==='access:CLOSED'||tag==='access:WITHHELD');
 
 function Description({record,reference}:{record:ClimbingRecord;reference:boolean}){
@@ -119,7 +121,7 @@ function Description({record,reference}:{record:ClimbingRecord;reference:boolean
   if(!record.description)return null;
   const mark=<UnverifiedTag entry={fieldVerification(record,'description')} subject={t('Description')}/>;
   if(!reference)return <><RecordDescription text={record.description}/>{mark}</>;
-  const separate=separateDescription(record.description);
+  const separate=record.kind==='PARKING'&&held(record)?'':separateDescription(record.description);
   return <>
     {separate?<><RecordDescription text={separate}/>{mark}</>:null}
     <details key={record.id}><summary>{t('Guide text · Reference only · Do not use for navigation')}</summary>
@@ -202,9 +204,10 @@ export function RecordDetails({view,section,imageUrl,onSelect,onRoute,onHighligh
     </>:null}
     {active==='access'?<><SourceAssessmentStatus items={assessments.filter(p=>p.element==='container_maps')} expanded/>{!reference&&view.walks?.[r.id]?<ApproachDirections walk={view.walks[r.id]!}/>:null}<SourceMaps maps={sourceMapViews(r.media,imageUrl)}/>
       {approachesForRock(view.access,r.climb?.rockId??(r.kind==='BOULDER'||r.kind==='CLIFF'?r.id:null)).map(access=>{const shown=approachDisplayCharacteristics(access);
-        const restricted=reference||held(access);
+        const parking=access.kind==='APPROACH'&&access.parkingId?view.access.find(p=>p.id===access.parkingId):undefined;
+        const restricted=reference||held(access)||!!(parking&&held(parking));
         return <AccessCard key={access.id} name={access.name} kind={access.kind==='PARKING'?'parking':'approach'}
-        parkingName={access.kind==='APPROACH'&&access.parkingId?view.access.find(p=>p.id===access.parkingId)?.name:undefined}
+        parkingName={restricted?undefined:parking?.name}
         rocks={access.kind==='APPROACH'&&access.rockIds?.length?access.rockIds.flatMap(id=>{const rock=[...view.ancestors,...view.children,r].find(x=>x.id===id&&(x.kind==='BOULDER'||x.kind==='CLIFF'));return rock?.name?[rock.name]:[];}):undefined}
         id={`access-${access.kind.toLowerCase()}-${access.id}`}
         {...(!restricted&&onRoute&&access.kind==='PARKING'&&access.spatial.point?{onRoute:()=>onRoute(access.spatial.point!.coordinates)}:{})}
@@ -240,6 +243,7 @@ export function RecordDetails({view,section,imageUrl,onSelect,onRoute,onHighligh
       {climb?shownKeys.has('climbing')?null:climbFacts:<Description record={r} reference={reference}/>}
       {!recordHasDetails(view)&&!content?.details?<p>{t('Not recorded')}</p>:null}
       {r.kind==='PARKING'?<>{r.parkingEstimate?<Tag>{t('Estimated parking')}</Tag>:null}
+        {held(r)?<p>{t('Reference only · Do not use for navigation')}</p>:null}
         {!reference&&onRoute&&r.spatial.point?<Button onClick={()=>onRoute(r.spatial.point!.coordinates)}>{t('Route to here')}</Button>:null}</>:null}
       {r.kind==='APPROACH'?<><ApproachPassageBadges passages={r.approachPassages??[]}/>{!reference&&view.walks?.[r.id]?<ApproachDirections walk={view.walks[r.id]!}/>:null}
         {!reference&&<ApproachWalkSummary walk={shown.walk}/>}<ApproachPassageList passages={r.approachPassages??[]}/></>:null}

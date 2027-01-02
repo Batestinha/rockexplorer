@@ -29,6 +29,12 @@ function junction(r:ClimbingRecord,records:ReadonlyMap<string,ClimbingRecord>,si
     ...(current?{name:path!.name}:{})}};
 }
 
+export function parkingStartBlocked(tags:readonly string[]){
+  const statuses=tags.filter(t=>t.startsWith('access:'));
+  if(statuses.length)return statuses.length!==1||statuses[0]!=='access:OPEN';
+  return tags.includes('rockingest:parking:v1')||tags.includes('rockingest:walk:v1');
+}
+
 // Keep the line as evidence. Only a separate, complete decision can supply
 // instructions. A comparison or a terrain model never confirms an arrival.
 export function walkingState(r:ClimbingRecord,records:ReadonlyMap<string,ClimbingRecord>){
@@ -56,6 +62,7 @@ export function walkingState(r:ClimbingRecord,records:ReadonlyMap<string,Climbin
     if(['BOULDER','CLIFF'].includes(part.kind))continue;
     const current=tag(part,'access');
     if(current==='WITHHELD'||current==='CLOSED')blocked=true;
+    if(part.kind==='PARKING'&&parkingStartBlocked(part.spatial.evidenceIds))blocked=true;
     if(current!=='OPEN'||tag(part,'basis')!=='field-verified'||!part.spatial.evidenceIds.includes('rockingest:walk:v1'))verified=false;
     const sector=tag(part,'sector');
     if(sector)check(sector);

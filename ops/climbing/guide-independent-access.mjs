@@ -48,11 +48,12 @@ function sample(id,kind,parentId){
 const graph=new Map([sample(region,'REGION',null),sample(area,'AREA',region),
   ...sectors.map(id=>sample(id,'SECTOR',area)),sample(parking,'PARKING',area)])
 
-function request(id,proof,override={}){
+function request(id,proof,override={},parkingScopes){
   const value={seal:hash(proof),sectorRevision:1,...(override.repairSource||override.withholdPassages?{}:
     id===area?{notice}:{name:'Fixture B',description:'Fixture C'}),...override}
   const finding=hash([assessment,value])
   const plan={subject:'placeAccess',job:assessment,comparison:assessment,sectorId:proof.anchor,
+    ...(parkingScopes?{context:{parkingScopes}}:{}),
     actions:[{recordId:id,revision:override.repairSource?value.sectorRevision:proof.revision,decision:'correct',finding}]}
   return packet(Buffer.from(core.canonicalValue({contract:'rockingest.guide-revision.v1',operation:'AMEND',
     request:uid(),scope:uid(),original,guide:'Fixture',sourceId,importer,plan,review:hash(plan),
@@ -234,6 +235,11 @@ test('web AREA selector is exclusive to its witnessed paragraph and current publ
   bindWebPassage(context,{origin},webEvidence,original)
   const next=apply()
   assert.deepEqual([...next.keys()],[webId])
+  const mixed=webRequest(context)
+  mixed.plan.context={parkingScopes:[{sectorId:uid(),request:uid(),scope:uid()}]}
+  mixed.review=hash(mixed.plan)
+  assert.throws(()=>revise(new Map([[webId,state],[webChild,child]]),mixed,core,
+    new Map([['accessScope',context]])),/Unexpected parking scopes/)
   const result=next.get(webId)
   assert.deepEqual(result.contributions,state.contributions)
   assert.equal(result.record.description,areaText)
@@ -292,7 +298,17 @@ export async function webPacket(db,climbId,parent=region){
 // Add only invented records to the isolated transaction suite.
 export async function independentPackets(db,climbId){
   const mutation=uid(),revisionId=uid(),document=uid()
-  for(const [id,s] of graph){
+  const lot=uid(),parent=uid(),members=[uid(),uid(),uid(),uid()],subjectId=uid()
+  const fixtures=new Map([...graph,sample(parent,'AREA',region),...members.map(id=>sample(id,'SECTOR',parent)),sample(lot,'PARKING',parent)])
+  const shared=fixtures.get(lot)
+  for(const f of [shared.record,shared.contributions[0].fields]){
+    f.sectorIds=members
+    f.sources=[{sourceId,subjectId}]
+    f.spatial.evidenceIds=[assessment]
+  }
+  shared.corrections.sectorIds=members
+  shared.derivations={}
+  for(const [id,s] of fixtures){
     await db.query('INSERT INTO climbing.records(id,revision,state) VALUES($1,1,$2)',[id,s])
     await db.query("INSERT INTO climbing.changes(record_id,revision,state,operation,actor,mutation_id,decision_id) VALUES($1,1,$2,'CLIMB_DELIVERY','service:rockingest',$3,$4)",[id,s,mutation,assembly])
   }
@@ -300,8 +316,8 @@ export async function independentPackets(db,climbId){
   const payload={contract:'rocksuite.source-contribution.v2',schemaVersion:2,operation:'UPSERT',sourceId,
     climbId,revision:1,revisionId,idempotencyKey:mutation,sourceDocumentId:document,sourceSha256:original,
     assembly:{id:assembly,dependencySha256,humanReview:'REQUIRED',rulesVersion:6,recipe:'rocksuite-climb-assembly-v5-complete-only'},
-    approvals:[{kind:'SYSTEM'}],sources:[{sourceDocumentId:document,sha256:original}],records:[area,parking].map(id=>{
-      const s=graph.get(id),c=s.pendingUpdate?.contribution??s.contributions[0]
+    approvals:[{kind:'SYSTEM'}],sources:[{sourceDocumentId:document,sha256:original}],records:[area,parking,lot].map(id=>{
+      const s=fixtures.get(id),c=s.pendingUpdate?.contribution??s.contributions[0]
       return {id,revision:c.revision,fields:c.fields,evidenceIds:c.claimIds,
         ...(c.unverified?{unverified:c.unverified.map(({since,...reading})=>reading)}:{})}
     })}
@@ -342,6 +358,21 @@ export async function independentPackets(db,climbId){
   assert.equal(active.original,secondPayload.sourceSha256)
   assert.equal(active.sourceId,secondSource)
   assert.equal(active.missing,false)
+  // The provider materialized the same links in another order. Neither
+  // the source order nor the reviewed grant order can replace that order.
+  const stored=members.toReversed()
+  const refreshed={...shared,record:{...shared.record,sectorIds:stored,revision:2},
+    corrections:{},derivations:{sectorIds:stored}}
+  await db.query('UPDATE climbing.records SET state=$2,revision=2 WHERE id=$1',[lot,refreshed])
+  await db.query(`INSERT INTO climbing.changes(record_id,revision,state,operation,actor,mutation_id,decision_id)
+    VALUES($1,2,$2,'MEDIA','service:media:ROCKDEV',$3,$4)`,[lot,refreshed,uid(),'provider:'+sha('fixture')])
+  const sharedPacket=status=>async()=>{
+    const result=(await db.query(accessScopeSQL,[lot,members[0]])).rows[0].scope
+    assert.equal(result.origin?.sharedOnly,true)
+    assert.deepEqual(result.links,stored)
+    return request(lot,result,{subjectId,status,members:members.map(id=>({id,revision:1}))},
+      members.slice(1).map(sectorId=>({sectorId,request:uid(),scope:uid()})))
+  }
   const packets=[parking,area,area,area].map((id,i)=>async()=>{
     const result=(await db.query(accessScopeSQL,[id,anchor])).rows[0].scope
     assert.equal(result.origin.original,original)
@@ -387,7 +418,7 @@ export async function independentPackets(db,climbId){
         {withholdPassages:{...selection,sectorId:child,revision:binding.revision}})})
   })
   packets.push(()=>webPacket(db,climbId))
-  return {packets,region}
+  return {packets:[sharedPacket('UNKNOWN'),sharedPacket('WITHHELD'),...packets],region}
 }
 
 async function historicalFixture(db){
@@ -604,4 +635,126 @@ test('child chapter, separate citation repair and AREA disposition keep exact pu
   const delivered={...proof,passageSource:{...binding,missing:false,basis:'CLIMB_DELIVERY'}}
   apply({passageSource:delivered.passageSource},new Map(state).set(anchor,cited),delivered)
   assert.throws(()=>apply({passageSource:delivered.passageSource,repairSource:true},new Map(state).set(anchor,cited),delivered))
+})
+
+test('shared inherited point requires the exact source, every reviewed link and every active grant',async()=>{
+  const {authenticate}=await import('./guide-revision.mjs')
+  const {walkingState}=await import('../../dist/climbing/walk-state.js')
+  const {generateKeyPairSync,sign}=await import('node:crypto')
+  const {publicKey,privateKey}=generateKeyPairSync('ed25519')
+  const pin=Buffer.from(publicKey.export({format:'jwk'}).x,'base64url')
+  const subjectId=uid(),refs=others.map(sectorId=>({sectorId,request:uid(),scope:uid()}))
+  const state=structuredClone(graph.get(parking)),r=state.record
+  r.sources=[{sourceId,subjectId}]
+  r.spatial.evidenceIds=[uid()]
+  const claim=state.contributions[0]
+  claim.fields.sources=r.sources
+  claim.fields.spatial=r.spatial
+  claim.fields.sectorIds=others.slice(1)
+  const proof=scope(parking)
+  proof.origin.sharedOnly=true
+  proof.dependencies.unshift(dependency(region,'REGION',null))
+  for(const d of proof.dependencies)d.status='UNCHANGED'
+  const members=sectors.map(id=>({id,revision:1}))
+  function prepare(v={},evidence=proof,parkingScopes=refs){
+    const value={seal:hash(evidence),sectorRevision:1,name:'Fixture B',description:'Fixture C',
+      status:'UNKNOWN',subjectId,members,...v}
+    const finding=hash([assessment,value])
+    const plan={subject:'placeAccess',job:assessment,comparison:assessment,sectorId:anchor,context:{parkingScopes},
+      actions:[{recordId:parking,revision:evidence.revision,decision:'correct',finding}]}
+    return packet(Buffer.from(core.canonicalValue({contract:'rockingest.guide-revision.v1',operation:'AMEND',
+      request:uid(),scope:uid(),original,guide:'Fixture',sourceId,importer,plan,review:hash(plan),
+      edits:[{field:'independentAccess',assessment,finding,value}]})))
+  }
+  const clean=structuredClone(graph)
+  delete clean.get(area).pendingUpdate
+  delete clean.get(others[0]).pendingUpdate
+  delete clean.get(others[0]).pendingCorrections
+  const p=prepare(),before=structuredClone(state)
+  const apply=(q=p,s=state,current=proof,history=[])=>revise(new Map(clean).set(parking,s),q,core,
+    new Map([['accessScope',current],[parking,history]]))
+  const changes=apply(),next=changes.get(parking)
+  assert.deepEqual([...changes.keys()],[parking])
+  assert.deepEqual(state,before)
+  // Even identical active and displayed citations must belong to this file.
+  for(const delta of [{kind:'web'},{guide:'Another edition'},{subjectId:uid()}]){
+    const changed=structuredClone(state)
+    const sources=[{sourceId,subjectId,...delta}]
+    changed.record.sources=changed.contributions[0].fields.sources=sources
+    assert.throws(()=>apply(p,changed),/exact current parking source/)
+  }
+  const statusOnly=apply(prepare({name:r.name,description:r.description})).get(parking)
+  assert.deepEqual(Object.keys(statusOnly.corrections),['spatial'])
+  assert.deepEqual(statusOnly.record.sectorIds,r.sectorIds)
+  assert.deepEqual(statusOnly.record.spatial.point,r.spatial.point)
+  const patch={name:'Fixture B',description:'Fixture C',spatial:{...r.spatial,
+    evidenceIds:[...r.spatial.evidenceIds,'rockingest:parking:v1',original,assessment,'access:UNKNOWN']}}
+  assert.deepEqual(next,{...state,corrections:patch,record:{...r,...patch,revision:2}})
+  const approach={...graph.get(anchor).record,id:uid(),kind:'APPROACH',sectorId:anchor,parkingId:parking}
+  for(const lot of [r,next.record]){
+    const records=new Map([[approach.id,approach],[parking,lot]])
+    assert.equal(walkingState(approach,records).navigation,lot===r)
+  }
+  const nextScope={...proof,revision:2}
+  const again=prepare({status:'WITHHELD'},nextScope)
+  assert.throws(()=>apply(again,next,nextScope),/Protected spatial/)
+  const repeated=apply(again,next,nextScope,[{field:'spatial',head:2,machine:true}]).get(parking)
+  assert.deepEqual(repeated.record.spatial.evidenceIds,[...patch.spatial.evidenceIds.slice(0,-1),'access:WITHHELD'])
+  assert.deepEqual(repeated.record.sectorIds,sectors)
+  const entries=[...new Map(clean).set(parking,repeated).values()].map(({record})=>({record,updatedAt:'2026-01-01T00:00:00Z'}))
+  entries.push({record:{...approach,name:'Approach'},updatedAt:entries[0].updatedAt})
+  const index=new ClimbingExplorerIndex(entries,new Map(),'fixture')
+  for(const item of [index.item(approach.id),index.snapshot({within:area}).items.find(e=>e.id===approach.id),
+    index.exportPage({within:area}).items.find(e=>e.id===approach.id)]){
+    assert.equal(item.details.parkingId,parking)
+    assert.equal(item.details.parkingStartBlocked,true)
+    assert.equal(item.details.parkingName,undefined)
+    assert.equal(item.details.preferred,false)
+  }
+  for(const item of [index.item(parking),index.snapshot({within:area}).items.find(e=>e.id===parking),
+    index.exportPage({within:area}).items.find(e=>e.id===parking)]){
+    assert.deepEqual(item.view.record.spatial,repeated.record.spatial)
+    assert.deepEqual(item.view.record.sectorIds,sectors)
+    assert(item.details.accessNotices.some(n=>n.text==='Access · WITHHELD'))
+  }
+  for(const v of [{point:r.spatial.point},{sectorIds:[]},{subjectId:uid()},{status:'maybe'},{status:null},{webPassage:webEvidence},
+    {members:members.with(2,{...members[2],revision:2})},{members:members.slice(0,-1)}])
+    assert.throws(()=>apply(prepare(v)))
+  assert.throws(()=>apply(prepare({members:members.slice(0,-1)},proof,refs.slice(0,-1))))
+  const missingStatus=structuredClone(p)
+  const edit=missingStatus.edits[0]
+  delete edit.value.status
+  missingStatus.plan.actions[0].finding=edit.finding=hash([assessment,edit.value])
+  missingStatus.review=hash(missingStatus.plan)
+  assert.throws(()=>apply(missingStatus))
+  assert.throws(()=>apply(prepare({},proof,refs.with(1,refs[0]))))
+  assert.throws(()=>apply(request(parking,proof)),/Explicit parking scopes/)
+  for(const delta of [{createdByHuman:true},{pendingUpdate:{}},{reviewHold:{}},{pendingCorrections:{}},
+    {corrections:{spatial:r.spatial}},{confirmations:[{}]},{contributions:[{...claim,withdrawn:true}]},
+    {record:{...r,spatial:{...r.spatial,point:{type:'Point',coordinates:[3,4]}}}},
+    {record:{...r,sources:[{sourceId,subjectId,guide:'Other'}]}}])
+    assert.throws(()=>apply(p,{...state,...delta}))
+  for(const id of [area,region,others.at(-1)]){
+    clean.get(id).reviewHold={}
+    assert.throws(()=>apply(),/hold/)
+    delete clean.get(id).reviewHold
+  }
+  for(const status of ['HOLD','PROTECTED_DRAFT','PENDING_OVERLAY']){
+    const drift=structuredClone(proof)
+    drift.dependencies.at(-1).status=status
+    assert.throws(()=>apply(p,state,drift),/seal/)
+    assert.throws(()=>apply(prepare({},drift),state,drift))
+  }
+  const manifest=hash(p),nonce=sha('challenge')
+  const grant={contract:'platform.guide-revision.v1',destination:'rockdb',kind:'SERVICE',actor:uid(),id:uid(),
+    expires:Math.floor(Date.now()/1000)+90,operation:'AMEND',request:p.request,sector:anchor,
+    original,scope:p.scope,manifest,importer,actions:1}
+  const grants=refs.map(({sectorId,scope,request})=>({...grant,sector:sectorId,id:uid(),scope,request}))
+  function verify(parkingGrants){
+    const bytes=Buffer.from(JSON.stringify({nonce,grant,parkingGrants}))
+    return authenticate(p,manifest,nonce,bytes,sign(null,bytes,privateKey),pin)
+  }
+  assert.deepEqual(verify(grants),{...grant,parkingGrants:grants})
+  for(const bad of [undefined,grants.slice(1),grants.toReversed(),...['actor','request','sector','scope','manifest','expires','id']
+    .map(k=>grants.with(0,{...grants[0],[k]:k==='id'?grant.id:uid()}))])assert.throws(()=>verify(bad))
 })

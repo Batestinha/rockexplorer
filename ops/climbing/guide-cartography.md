@@ -46,7 +46,7 @@ Inspect projection.comparison including coverage, result, graphSha256 and proofS
 
 For a sector walk, each value includes sectorRevision, kind, basis, precision, horizontalUncertaintyMetres, name, description and stage. Describe the evidence and uncertainty in public language. Choose SCOUTED, DEVELOPMENT_STARTED or DEVELOPMENT_ADVANCED for new records. Retain the current stage for corrections. Add the following fields by kind.
 
-* PARKING takes point as GeoJSON. A new parking serves the anchor sector. Reuse an existing linked parking where appropriate.
+* PARKING takes point as GeoJSON. A new parking serves the anchor sector. Reuse an existing linked parking where appropriate. For an inherited shared parking status or text decision with fixed geometry, see **Shared parking status and source proof** in guide-access.md. Keep its existing identity and links.
 * PATH_SEGMENT takes line as GeoJSON LineString, proofSha256 and graphSha256. Send exactly the compared coordinates in walking order. A supported leg may be stored separately while another is unresolved.
 * APPROACH takes parking as a reference or null and segments as an ordered array of references. Each reference is {"id":"<UUID>","revision":0} using its revision before the transaction. Use 0 for a new identity in this packet. The first coordinate must equal the linked parking point and successive endpoints must agree. Null parking means the documented walk starts elsewhere. Do not represent a fragment as a complete approach. Name and describe the actual destination. The owning sector supplies the destination link.
 

@@ -1,0 +1,121 @@
+--- a/authorize.py
++++ b/authorize.py
+@@ -623,2 +623,7 @@
+     ids={p['plan']['sectorId']} | {a['recordId'] for a in p['plan']['actions']}
++    if p['plan']['subject']=='placeAccess' and p['plan'].get('context'):
++        scopes=p['plan']['context']['parkingScopes']
++        check(isinstance(scopes,list) and 1<=len(scopes)<=31,'Expected explicit parking sectors')
++        ids.update(str(uuid.UUID(ref['sectorId'])) for ref in scopes)
++        return public_graph(ids)
+     if p['edits'][0].get('field')=='independentAccess' and (b:=p['edits'][0]['value'].get('passageSource')):
+@@ -843,2 +848,14 @@
+     destination=packet['plan'].get('context',{}).get('destination')
++    parking=packet['plan'].get('context',{}).get('parkingScopes')
++    if parking is not None:
++        check(not destination and packet['operation']=='AMEND' and packet['plan']['subject']=='placeAccess'
++              and len(packet['edits'])==1 and packet['edits'][0]['field']=='independentAccess'
++              and 1<=len(parking)<=31,'Invalid shared parking authority')
++        members=packet['edits'][0]['value']['members']
++        owner=chart[packet['plan']['actions'][0]['recordId']]['state']['record']
++        sectors=[sid]+[ref['sectorId'] for ref in parking]
++        check(owner['kind']=='PARKING' and sorted(sectors)==sorted(owner['sectorIds'])
++              and members==[dict(id=k,revision=chart[k]['state']['record']['revision']) for k in sectors],
++              'Shared parking membership changed before signing')
++        attestation['parkingScopes']=parking
+     if destination:
+@@ -985,2 +1002,11 @@
+                 dependencies=len(projected[rid]['access']['scope']['dependencies']),pendingPreserved='pendingUpdate' in new[rid])
++            if packet['plan'].get('context',{}).get('parkingScopes'):
++                v=e['value']
++                check(before[rid]['sectorIds']==after[rid]['sectorIds']
++                      and before[rid]['spatial']['point']==after[rid]['spatial']['point']
++                      and after[rid]['spatial']==projected[rid]['access']['spatial']
++                      and after[rid]['spatial']['evidenceIds'][-1]=='access:'+v['status'],
++                      'Shared parking readback drift')
++                done[-1]['independentAccess'].update(members=v['members'],status=v['status'],
++                    sourceId=packet['sourceId'],subjectId=v['subjectId'],assessment=e['assessment'])
+             if web:=e['value'].get('webPassage'):
+--- a/ops/guide-revision-authority.mjs
++++ b/ops/guide-revision-authority.mjs
+@@ -55,3 +55,3 @@
+ export function review(bytes,signature,pin,payload,now=Math.floor(Date.now()/1000)){
+-  assert(pin.length===32&&signature.length===64&&bytes.length<=4096&&payload.length<=2**20)
++  assert(pin.length===32&&signature.length===64&&bytes.length<=16384&&payload.length<=2**20)
+   const key=createPublicKey({format:'jwk',key:{kty:'OKP',crv:'Ed25519',x:pin.toString('base64url')}})
+@@ -68,3 +68,18 @@
+     d.sectorId!==sector&&new Set([request,scope,d.request,d.scope]).size===4)
+-  assert.deepEqual(attestation,{...reviewScope(JSON.parse(payload)),...(d?{destinationScope:{scope:d.scope,request:d.request,sectorId:d.sectorId}}:{}),contract:'rockingest.independent-review.v1',destination:'rockdb',
++  const refs=plan.context?.parkingScopes
++  if(refs!==undefined){
++    const {edits}=JSON.parse(payload)
++    assert(!d&&operation==='AMEND'&&plan.subject==='placeAccess'&&actions===1&&edits.length===1&&
++      edits[0].field==='independentAccess'&&Array.isArray(refs)&&refs.length>=1&&refs.length<=31)
++    const members=edits[0].value.members
++    assert.deepEqual(members.map(m=>m.id),[sector,...refs.map(r=>r.sectorId)])
++    const ids=[scope,request,sector]
++    for(const ref of refs){
++      const {scope,request,sectorId}=ref
++      assert.deepEqual(ref,{scope,request,sectorId})
++      ids.push(scope,request,sectorId)
++    }
++    assert(ids.every(uuid)&&new Set(ids).size===ids.length)
++  }
++  assert.deepEqual(attestation,{...reviewScope(JSON.parse(payload)),...(refs?{parkingScopes:refs}:{}),...(d?{destinationScope:{scope:d.scope,request:d.request,sectorId:d.sectorId}}:{}),contract:'rockingest.independent-review.v1',destination:'rockdb',
+     request,scope,original,importer,operation,sector,actions,manifest,issued,expires,identity:'resolved',findings:[]})
+@@ -96,2 +111,7 @@
+   const second=secondary?await check(null,secondary):null
++  const parking=[]
++  for(const ref of JSON.parse(payload).plan.context?.parkingScopes??[]){
++    const params=[ref.scope,ref.request,ref.sectorId,...args.slice(3)]
++    parking.push({params,issued:await check(null,params)})
++  }
+   const socket='/channel/verify.sock'
+@@ -108,3 +128,9 @@
+       assert.deepEqual(destination,second)
+-      const body=JSON.stringify({nonce,grant,...permission,...(destination?{destination}:{})})
++      const parkingGrants=[]
++      for(const {params,issued} of parking){
++        const live=await check(issued.id,params)
++        assert.deepEqual(live,issued)
++        parkingGrants.push(live)
++      }
++      const body=JSON.stringify({nonce,grant,...permission,...(parking.length?{parkingGrants}:{}),...(destination?{destination}:{})})
+       res.writeHead(200,{'content-type':'application/json','x-topomare-grant-signature':sign(null,Buffer.from(body),key).toString('base64')})
+--- a/ops/transport
++++ b/ops/transport
+@@ -163,5 +163,10 @@
+  for k in ['scope','sectorId']:print(uuid.UUID(a['destinationScope'][k]))
++for ref in a.get('parkingScopes',[]):
++ for k in ['scope','sectorId']:print(uuid.UUID(ref[k]))
++print('complete')
+ PY
+ )
+-[[ ${#pin[@]} -eq 6 || ${#pin[@]} -eq 8 ]]
++[[ ${pin[-1]} == complete ]]
++unset 'pin[-1]'
++(( ${#pin[@]} >= 6 && ${#pin[@]} <= 68 && ${#pin[@]} % 2 == 0 ))
+ scope=${pin[0]};sid=${pin[1]};book=${pin[2]};op=${pin[3]};manifest=${pin[4]};pub=${pin[5]}
+@@ -173,7 +178,7 @@
+ extra=""
+-if [[ ${#pin[@]} -eq 8 ]]; then
+- [[ ${pin[6]} =~ ^[a-f0-9-]{36}$ && ${pin[7]} =~ ^[a-f0-9-]{36}$ ]]
+- scope_list+=",'${pin[6]}'"
+- extra=",('${pin[6]}',rockingest_authority.principal(),'$book','${pin[7]}','$op','$pub','$manifest','Source-bound destination membership',clock_timestamp()+interval '14 minutes')"
+-fi
++for ((i=6;i<${#pin[@]};i+=2));do
++ [[ ${pin[i]} =~ ^[a-f0-9-]{36}$ && ${pin[i+1]} =~ ^[a-f0-9-]{36}$ ]]
++ scope_list+=",'${pin[i]}'"
++ extra+=",('${pin[i]}',rockingest_authority.principal(),'$book','${pin[i+1]}','$op','$pub','$manifest','Source-bound destination membership',clock_timestamp()+interval '14 minutes')"
++done
+ test "$(sha256sum ops/guide-revision.mjs|cut -d' ' -f1)" = "$op"
+@@ -193,3 +198,3 @@
+ grep -Fxq "$scope" "$d/granted"
+-if [[ -n $extra ]];then grep -Fxq "${pin[6]}" "$d/granted";fi
++for ((i=6;i<${#pin[@]};i+=2));do grep -Fxq "${pin[i]}" "$d/granted";done
+  docker exec "$(cat "$session/authority.id")" sh -ec 'echo $$ >/channel/pid; exec node guide-revision-authority.mjs' >>"$d/authority.log" 2>&1 &
+--- a/ops/project.mjs
++++ b/ops/project.mjs
+@@ -109,2 +109,3 @@
+         ...(p.edits[i].field==='independentAccess'?{name:next.record.name,sectorIds:next.record.sectorIds,
++          ...(p.plan.context?.parkingScopes?{spatial:next.record.spatial,members:p.edits[i].value.members}:{}),
+           ...(p.edits[i].value.passageSource?{sources:next.record.sources,

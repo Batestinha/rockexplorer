@@ -26,6 +26,14 @@ describe('unnamed approaches (2.8.2)',()=>{
     expect(recordDisplayName({record:{kind:'SECTOR',name:'Purgatório'}},t)).toBe('Purgatório');
     expect(recordDisplayName({record:{kind:'BOULDER',name:'',printedLabel:'3'}},t)).toBe('Bloco sem nome · 3');
   });
+  it('keeps a restricted arrival out of inferred titles, including saved views',()=>{
+    const record={kind:'APPROACH',name:'Approach',parkingId:'p'};
+    for(const status of ['UNKNOWN','WITHHELD','CLOSED']){
+      const access=[{id:'p',name:'Arrival',spatial:{evidenceIds:['rockingest:parking:v1','access:'+status]}}];
+      expect(recordDisplayName({record,access},t)).toBe(t('Approach'));
+      expect(recordDisplayName({record:{...record,name:'Trail'},access},t)).toBe('Trail');
+    }
+  });
   it('the access card and the map line show the same name',()=>{
     const html=renderToStaticMarkup(<ExplorerProvider t={k=>k} locale="pt-PT"><AccessCard kind="approach" name="Approach" parkingName="P2"/></ExplorerProvider>);
     expect(html).toContain('Aproximação desde P2');expect(html).not.toContain('>Approach<');

@@ -39,6 +39,13 @@ describe('reviewed walking sections',()=>{
  const coordinates:[number,number][]=[[1,2],[3,4],[5,6]];
  const journey={reviewed:true,scope:'PARTIAL',start:'GAP',end:'GAP',status:'WITHHELD',blocked:true,navigation:false};
  const trace={id:'a',name:'Recorded line',coordinates,properties:{journey},preferred:true};
+ it('keeps a legacy walk from a restricted arrival as a reference without inferring a start',()=>{
+   const line={...trace,name:'Approach',parkingName:'Lot',arrival:coordinates[1],properties:{parkingStartBlocked:true}};
+   const [feature]=accessLineFeatures(line);
+   expect(feature!.geometry).toEqual({type:'LineString',coordinates});
+   expect(feature!.properties).toMatchObject({referenceTrace:true,preferred:false,label:'Approach'});
+   expect(gapFeatures(line)).toEqual([]);
+ });
  it('keeps the complete recorded geometry and both gaps, independent of clipping hints',()=>{
    const [feature]=accessLineFeatures({...trace,arrival:coordinates[1]});
    expect(feature!.geometry).toEqual({type:'LineString',coordinates});
