@@ -3883,30 +3883,73 @@ function independentGeography(graph,p,core,histories){
   return geographyAmendment(graph,p,core,histories,area)
 }
 
+// The signer verifies the indexed page bytes and excerpt paths. The locked
+// owner independently checks the exact subject the resident attributed them to.
+// A publisher root alone supplies no page or place identity.
+function arrivalWebSource(state,p,witness){
+  const r=state.record,{webCapture:c}=witness
+  assert(r.id===witness.id&&r.revision===witness.revision,'Stale web walking witness')
+  assert(!state.createdByHuman&&!state.beforeArchiveStage&&!state.confirmations?.some(x=>x.field==='sources')&&
+    !r.verification?.unverified?.some(x=>['sources','parentId'].includes(x.field)),'Protected web walking witness')
+  assert(c&&uuid(c.subjectId)&&c.document===p.original&&hex(c.document),'Pin the web document and source subject')
+  const {subjectId,document,url,citationUrl,binding,excerpts}=c
+  assert.deepEqual(c,{subjectId,document,url,citationUrl,binding,excerpts})
+  assert(Array.isArray(excerpts)&&excerpts.length>0&&excerpts.length<=65&&excerpts.every(e=>
+    hex(e.sha256)&&Array.isArray(e.path)&&e.path.length>=2&&e.path.length<=8&&
+    isDeepStrictEqual(e,{path:e.path,sha256:e.sha256})),'Missing checked walking excerpts')
+  const matches=s=>s.sourceId===p.sourceId&&s.subjectId===subjectId
+  const refs=r.sources.filter(matches),ref=refs[0]
+  assert(refs.length===1&&ref.kind==='web'&&ref.url===citationUrl&&(ref.guide??ref.title)===p.guide,
+    'Expected one current web walking citation for this exact subject')
+  const claims=state.contributions.filter(x=>!x.withdrawn&&x.fields.sources?.some(matches)),claim=claims[0]
+  assert(claims.length===1&&!claim.unverified&&!claim.markedReview&&claim.claimIds.length&&
+    (!claim.key.startsWith('rocksuite:')||claim.key==='rocksuite:'+p.sourceId+':'+r.id)&&
+    (!claim.assertedFields||claim.assertedFields.includes('sources'))&&
+    isDeepStrictEqual(claim.fields.sources.filter(matches),refs),'Missing or conflicting active web walking contribution')
+  const [site,page]=[citationUrl,url].map(value=>{
+    assert(typeof value==='string'&&URL.canParse(value),'Missing walking capture URL')
+    const u=new URL(value)
+    assert(u.href===value&&u.protocol==='https:'&&!u.username&&!u.password&&!u.hash,'Invalid walking capture URL')
+    return u
+  })
+  if(citationUrl===url)assert.equal(binding,'EXACT_PAGE','Confirm the exact cited walking page')
+  else assert(binding==='REVIEWED_ROOT'&&site.pathname==='/'&&!site.search&&page.pathname!=='/'&&
+    site.host.replace(/^www[.]/,'')===page.host.replace(/^www[.]/,''),
+    'A different page cannot replace a citation. Explicitly assess a publisher root against the checked page')
+  return {...ref,url}
+}
+
 function geographyAmendment(graph,p,core,histories,independent){
   const {subject,actions,sectorId}=p.plan,walk=subject==='walkingNetwork'
   const arrival=walk&&p.edits[0].value.anchor==='AREA'
   const anchorRecord=available(graph.get(sectorId))
   const ancestor=independent??(anchorRecord.parentId&&available(graph.get(anchorRecord.parentId)))
   const parent=arrival?anchorRecord:ancestor
-  let scope
+  let scope,webSource
   if(arrival){
     assert(anchorRecord.kind==='AREA'&&ancestor?.kind==='REGION'&&!ancestor.parentId,'Expected AREA in a root REGION')
     const {witness}=p.edits[0].value
     assert(uuid(witness?.id),'Use a pinned source witness')
     const state=graph.get(witness.id),r=available(state)
     assert((r.id===sectorId||r.parentId===sectorId&&r.kind==='SECTOR')&&!state.corrections.sources&&
-      !r.sourceResolution?.unresolved?.length&&r.sources.some(s=>s.sourceId===p.sourceId&&s.guide===p.guide),
+      !r.sourceResolution?.unresolved?.length,
       'Use an active area or direct sector citation')
-    if(Object.hasOwn(witness,'chapter')){
-      assert(witness.revision===r.revision&&actions.length===1&&p.edits[0].value.kind==='PARKING'&&
-        p.edits[0].value.association==='UNLINKED'&&!p.edits[0].value.previousAnchor,
-        'Use one unlinked area parking with its exact chapter')
-      checkChapter(state,p,witness.chapter,histories,true)
-    }else mapDocument(state,witness.revision,p.sourceId,p.guide,p.original,histories.get('arrivalDocuments'))
+    if(Object.hasOwn(witness,'webCapture')){
+      assert(!Object.hasOwn(witness,'chapter'),'Choose either a chapter or a web walking witness')
+      webSource=arrivalWebSource(state,p,witness)
+    }else{
+      assert(r.sources.some(s=>s.sourceId===p.sourceId&&s.guide===p.guide),'Use an active area or direct sector citation')
+      if(Object.hasOwn(witness,'chapter')){
+        assert(witness.revision===r.revision&&actions.length===1&&p.edits[0].value.kind==='PARKING'&&
+          p.edits[0].value.association==='UNLINKED'&&!p.edits[0].value.previousAnchor,
+          'Use one unlinked area parking with its exact chapter')
+        checkChapter(state,p,witness.chapter,histories,true)
+      }else mapDocument(state,witness.revision,p.sourceId,p.guide,p.original,histories.get('arrivalDocuments'))
+    }
     assert(histories.get('arrivalInUse')===false,'Record already referenced by a walk or route, or missing dependency check')
     scope={anchor:'AREA',areaRevision:anchorRecord.revision,region:{id:ancestor.id,revision:ancestor.revision},
-      witness:{id:r.id,revision:r.revision,...(witness.chapter?{chapter:witness.chapter}:{})},association:'UNLINKED'}
+      witness:{id:r.id,revision:r.revision,...(witness.chapter?{chapter:witness.chapter}:{}),
+        ...(webSource?{webCapture:witness.webCapture}:{})},association:'UNLINKED'}
   }
   // The v1 grant binds one anchor UUID and the complete manifest. A place
   // without a sector must never borrow a neighbouring sector's grant.
@@ -3935,6 +3978,13 @@ function geographyAmendment(graph,p,core,histories,independent){
     const {sectorRevision,kind,basis,precision,horizontalUncertaintyMetres,point,footprint}=value
     if(!self&&!arrival)assert(anchorRecord.revision===sectorRevision,'Stale sector')
     if(arrival){
+      if(webSource){
+        assert(kind==='PATH_SEGMENT'&&value.association==='UNLINKED'&&!value.previousAnchor&&
+          isDeepStrictEqual(value.witness,scope.witness),'Use one web witness for standalone unlinked lines only')
+        // A web citation keeps the holder's subject. It cannot certify a
+        // description role whose readers require the line as source subject.
+        assert(value.descriptionRole===undefined,'Omit descriptionRole for a web walking witness')
+      }
       assert(kind==='PARKING'||kind==='PATH_SEGMENT','An area arrival has no approach')
       assert(value.areaRevision===scope.areaRevision&&isDeepStrictEqual(value.region,scope.region),'Stale arrival ancestry')
       if(value.association==='LINK'){
@@ -4043,9 +4093,15 @@ function geographyAmendment(graph,p,core,histories,independent){
         evidenceIds.push('access:'+status)
       }else assert(!r?.spatial.evidenceIds.some(k=>k.startsWith('access:')),'Retain explicit walking status')
       if(r){
+        const matches=s=>webSource?isDeepStrictEqual(s,webSource):s.sourceId===p.sourceId&&s.guide===p.guide
+        if(webSource){
+          const claim=state.contributions.find(c=>c.key==='rockingest:walk:'+id)
+          assert(r.spatial.evidenceIds.includes('webWitness:'+scope.witness.id)&&
+            isDeepStrictEqual(r.sources,[webSource])&&claim&&!claim.withdrawn&&!claim.unverified&&!claim.markedReview&&
+            claim.claimIds[1]===p.original&&isDeepStrictEqual(claim.fields.sources,r.sources),'Keep the original web walking witness')
+        }
         assert(!state.createdByHuman&&!r.generated&&!state.beforeArchiveStage&&!state.corrections.sources,
           'Protected walking record')
-        const matches=s=>s.sourceId===p.sourceId&&s.guide===p.guide
         assert(r.sources.some(matches)&&state.contributions.some(c=>!c.withdrawn&&!c.unverified&&!c.markedReview&&
           c.fields.sources.some(matches))&&(!r.spatial.evidenceIds.includes('rockingest:walk:v1')||
           r.spatial.evidenceIds.includes(p.original)),'Missing active walking source')
@@ -4059,6 +4115,7 @@ function geographyAmendment(graph,p,core,histories,independent){
           r.spatial.evidenceIds.includes('arrival:'+sectorId)&&r.spatial.evidenceIds.includes('origin:UNLINKED')&&
           r.spatial.evidenceIds.includes('rockingest:walk:v1'),
           'Only unlinked area evidence may be revised here')
+        if(webSource)evidenceIds.push('webWitness:'+scope.witness.id)
         evidenceIds.push('origin:UNLINKED')
       }
       if(kind==='PARKING'){
@@ -4164,7 +4221,7 @@ function geographyAmendment(graph,p,core,histories,independent){
     let next
     if(!r){
       const fields={kind,name:value.name,description:value.description,parentId:parent.id,stage:value.stage,visibility:'PUBLIC',
-        generated:false,sources:[{sourceId:p.sourceId,subjectId:id,guide:p.guide}],characteristics:[],media:[],establishment:[],
+        generated:false,sources:[webSource??{sourceId:p.sourceId,subjectId:id,guide:p.guide}],characteristics:[],media:[],establishment:[],
         grade:null,sectorIds:kind==='PARKING'&&!arrival?[sectorId]:[],sectorId:kind==='APPROACH'?sectorId:null,
         parkingId:null,segmentIds:[],line:null,...patch}
       next=core.RecordStateSchema.parse({record:{id,revision:1,...fields},createdByHuman:false,corrections:{},
@@ -5947,7 +6004,8 @@ async function run(){
       .some(key=>Object.hasOwn(p.edits[0].value,key)))
       histories.set('mapRepair',(await query(mapRepairSQL,[ids[0]])).rows)
     if(p.plan.subject==='walkingNetwork'&&p.edits[0].value.anchor==='AREA'){
-      histories.set('arrivalDocuments',(await query(mapDocumentSQL,[p.sourceId])).rows)
+      if(!p.edits[0].value.witness?.webCapture)
+        histories.set('arrivalDocuments',(await query(mapDocumentSQL,[p.sourceId])).rows)
       histories.set('arrivalInUse',(await query(arrivalUseSQL,[ids])).rows[0].exists)
     }
     if(p.plan.subject==='sourceMapSpread')

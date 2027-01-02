@@ -60,11 +60,39 @@ Use a single walkingNetwork AMEND packet without media. Set plan.sectorId to the
 {"anchor":"AREA","areaRevision":3,"region":{"id":"<parent REGION UUID>","revision":5},"witness":{"id":"<citation holder UUID>","revision":3},"association":"UNLINKED"}
 ```
 
-The witness is this AREA or a direct child SECTOR with one active citation for the authenticated original PDF, guide and sourceId. The witness establishes provenance only. Check it with the map source inspection in guide-map-document.md. Use the same witness across the packet. Pending reviews, protected sources, inactive claims and stale ancestry fail closed in scope.
+The witness is this AREA or a direct child SECTOR. It establishes provenance only. Use the same witness across the packet. Pending reviews, protected sources, inactive claims and stale ancestry fail closed in scope. For a PDF use one active citation for the authenticated original, guide and sourceId. Check it with the map source inspection in guide-map-document.md. For a web page use the standalone line protocol below.
 
 Include the ordinary name, description, stage, basis, precision and horizontalUncertaintyMetres. For PARKING supply point. For PATH_SEGMENT supply line, proofSha256 and graphSha256 from compareWalk. Publish either or both. Each segment stands alone. Vertices, including shared endpoints, stay exactly as compared. No snapping, joins, permission, direction or recommendation are inferred. Omit status, direction, splitFrom, journeys, destinations and all links. Use enrich with revision 0 for each new UUID, or correct for existing unlinked AREA evidence. Existing sector records retain their own scope.
 
 Check projection.rows[].arrival, geography and the walkingNetwork.arrival receipt. The record has an AREA parent, null sectorId and parkingId, empty sectorIds and segmentIds and no approach. origin:UNLINKED records the original decision. Inspect current links separately. In the viewer, unlinked lines appear dashed at local zoom and are selectable. Compare detail, map and a fresh area download. Inherited notices are retained.
+
+#### Standalone AREA lines from an authorized web page
+
+1. Use `rock record AREA REGION HOLDER` with the actual UUIDs. Check the current parent chain, revisions and the holder's exact web source. Select the specific sourceId and subjectId from the same citation. Use its guide, falling back to its title only for a null or absent guide. Several subjects can share that title and URL. Leave the association unresolved if you cannot substantiate the specific subject.
+2. Review one authorized archived page JSON. Use its byte SHA256 for both packet.original and webCapture.document. Copy its exact URL into url and the owner's stored URL into citationUrl. Use EXACT_PAGE for identical URLs. Only for a legacy publisher root, explicitly assess whether the archived page documents that subject and use REVIEWED_ROOT. This is your signed attribution. Neither a shared domain nor the record hierarchy establishes it. A different page-specific citation cannot be replaced. Retain supporting comparisons and separate sources in your assessment.
+3. Supply 1–65 excerpts. Each path is a sequence of 2–8 JSON keys or zero-based array indices starting at headings, prose, tables or galleries. Hash the exact nonblank string at that location as UTF-8 bytes without JSON quoting or trimming. The signer checks the authorization, holds, page bytes, archive index, URL, file identity and excerpts. The current record and one active verified contribution must agree on the subject and citation.
+4. Use the AREA walkingNetwork AMEND envelope above with one or more UNLINKED PATH_SEGMENT edits only. Include the same witness on every value. Omit descriptionRole. Web sources retain the holder's subjectId, while the separate description review needs a citation scoped to the line itself. The following illustrates the witness field.
+
+```json
+{
+  "id":"<holder UUID>",
+  "revision":3,
+  "webCapture":{
+    "document":"<page SHA256>",
+    "subjectId":"<owner source subject UUID>",
+    "citationUrl":"https://example.org/",
+    "url":"https://www.example.org/archive/a",
+    "binding":"REVIEWED_ROOT",
+    "excerpts":[{"path":["prose",0],"sha256":"<exact string SHA256>"}]
+  }
+}
+```
+
+Set plan.sectorId to the AREA, field to walkingNetwork and decision to enrich with revision 0 for each new line. For a correction retain the same holder, subject and page, use correct and pin the current line revision. Include areaRevision, region, anchor, association, witness, kind, name, description, stage, basis, precision, horizontalUncertaintyMetres, line, proofSha256 and graphSha256. Check the exact ordered vertices against compareWalk under the same sourceId. Recompute the finding over [assessment,value] and review over plan. Keep parking, re-anchoring, destination links, other travel claims and access guidance separate.
+
+Use `rock preview @packet.json` with one packet in the packets array and no assets. Inspect projection.rows[].arrival including witness.webCapture and navigation=false. Compare geography.line and geography.spatial.evidenceIds with the assessment, original, graph, proof and webWitness holder. If approved by your review, use `rock publish @packet.json` with the identical body. Retrieve queued work with `rock jobs` and reconcile `rock receipt DELIVERY_SHA256` before any further attempt. Check finished, records[].walkingNetwork.arrival, then `rock record LINE` for the exact page URL, subjectId, line and unlinked fields. Check ordinary map discovery, selection and a fresh disconnected AREA save for the same line, uncertainty and absence of onward navigation. A stale comparison needs a fresh comparison and review. A missing, conflicting or held source must remain unresolved.
+
+#### Reassessing a sector comparison or linking parking
 
 For an existing, unused sector comparison that the resident has independently reviewed as standalone, use one correct action. Supply only the UNLINKED scope above, kind PATH_SEGMENT, previousRevision, previousAnchor as the original child sector id and revision, the exact unchanged line and its proofSha256 and graphSha256. No access status beyond UNKNOWN, split or active route or walk reference is eligible. This preserves the identity, prior evidence, roles and geometry. Inspect arrival.previousAnchor. This operation is separate from changing geometry or notices.
 

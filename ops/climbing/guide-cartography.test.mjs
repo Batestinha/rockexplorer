@@ -108,6 +108,91 @@ const network=(p=parking,s=path,w=route)=>make('walkingNetwork',[[walk,w,0],[edg
 function areaEvidence({sectorRevision,...v},id=area,regionRevision=1){
   return {...v,anchor:'AREA',areaRevision:1,witness:{id,revision:1},region:{id:region,revision:regionRevision},association:'UNLINKED'}
 }
+function citeWeb(holder,exact=false){
+  const url='https://www.example.org/archive/a',subjectId=uid()
+  const citationUrl=exact?url:'https://example.org/'
+  const ref={kind:'web',sourceId,subjectId,url:citationUrl,title:'Example',guide:null,edition:null}
+  const c=holder.contributions[0]
+  c.key='rocksuite:'+sourceId+':'+holder.record.id
+  c.fields.sources=[ref,{...ref,subjectId:uid()}]
+  c.claimIds=[uid()]
+  holder.record={...core.resolveRecordState(holder),revision:1}
+  return {id:holder.record.id,revision:1,webCapture:{document:sha('guide'),url,citationUrl,subjectId,
+    binding:exact?'EXACT_PAGE':'REVIEWED_ROOT',excerpts:[{path:['prose',0],sha256:sha('Excerpt')}]}}
+}
+test('checked publisher-root subject and exact page survive AREA browse, map and offline export without a journey',()=>{
+  for(const holder of [area,sectorId]){
+    const g=structuredClone(graph),witness=citeWeb(g.get(holder),holder===area)
+    const proof=new Map([...histories,['arrivalInUse',false]])
+    const p=make('walkingNetwork',[[edge,{...areaEvidence(path),witness},0]],area)
+    const before=structuredClone(g),changes=revise(g,p,core,proof)
+    assert.deepEqual(g,before)
+    assert.deepEqual([...changes.keys()],[edge])
+    const r=changes.get(edge).record,all=new Map([...g,...changes]),index=viewer(all)
+    assert.deepEqual(r.sources,[{...g.get(holder).record.sources.find(s=>s.subjectId===witness.webCapture.subjectId),
+      url:witness.webCapture.url}])
+    assert.deepEqual([r.parentId,r.sectorId,r.parkingId,r.sectorIds,r.segmentIds],[area,null,null,[],[]])
+    assert(r.spatial.evidenceIds.includes('webWitness:'+holder))
+    assert(!r.spatial.evidenceIds.some(id=>/^(access|direction|scope|sector|start|end):/.test(id)))
+    for(const item of [index.item(edge),index.page({bounds:'9.9,20.9,10.1,21.1',mode:'FLAT'}).items.find(x=>x.id===edge),
+        index.snapshot({within:area}).items.find(x=>x.id===edge),index.exportPage({within:area}).items.find(x=>x.id===edge)]){
+      assert.deepEqual(item.geometry,line)
+      assert.equal(item.details.arrivalEvidence,true)
+      assert.equal(item.details.journey,undefined)
+      assert.equal(item.details.accessPlaces,undefined)
+    }
+    assert(!index.snapshot({within:sectorId}).items.some(x=>x.id===edge))
+    assert(!index.item(sectorId).view.access.length)
+    const correction=make('walkingNetwork',[[edge,{...areaEvidence(path),witness,description:'Revised extent'}]],area)
+    assert.equal(revise(all,correction,core,proof).get(edge).record.revision,2)
+    const drift=structuredClone(all)
+    drift.get(edge).contributions[0].claimIds[1]=sha('other page')
+    assert.throws(()=>revise(drift,correction,core,proof),/original web walking witness/)
+    const switched=structuredClone(witness)
+    switched.webCapture.subjectId=g.get(holder).record.sources.find(s=>s.subjectId!==witness.webCapture.subjectId).subjectId
+    assert.throws(()=>revise(all,make('walkingNetwork',[[edge,{...areaEvidence(path),witness:switched}]],area),core,proof),
+      /original web walking witness/)
+  }
+})
+test('web walks reject stale, substituted, ambiguous and missing evidence before changing any line',()=>{
+  const g=structuredClone(graph),witness=citeWeb(g.get(sectorId)),c=witness.webCapture
+  const proof=new Map([...histories,['arrivalInUse',false]])
+  const packet=(patch={})=>make('walkingNetwork',[[edge,{...areaEvidence(path),witness,...patch},0]],area)
+  assert.throws(()=>revise(g,packet({witness:{...witness,chapter:{}}}),core,proof),/either a chapter/)
+  assert.throws(()=>revise(g,packet({descriptionRole:'GEOMETRY_CONTEXT'}),core,proof),/descriptionRole/)
+  const mixed=make('walkingNetwork',[[edge,{...areaEvidence(path),witness},0],
+    [uid(),{...areaEvidence(path),witness:{...witness,webCapture:{...c,subjectId:uid()}}},0]],area)
+  assert.throws(()=>revise(g,mixed,core,proof),/one web witness/)
+  for(const bad of [{revision:2},{id:area},{id:region},{webCapture:undefined},{webCapture:null}])
+    assert.throws(()=>revise(g,packet({witness:{...witness,...bad}}),core,proof))
+  for(const patch of [{subjectId:uid()},{subjectId:undefined},{excerpts:[]},{document:sha('other')},
+      {citationUrl:c.url},{binding:'EXACT_PAGE'},{url:'https://elsewhere.example/archive/a'}])
+    assert.throws(()=>revise(g,packet({witness:{...witness,webCapture:{...c,...patch}}}),core,proof))
+  const exact=structuredClone(g),page=citeWeb(exact.get(sectorId),true)
+  page.webCapture.url+='-sibling'
+  page.webCapture.binding='REVIEWED_ROOT'
+  assert.throws(()=>revise(exact,packet({witness:page}),core,proof),/cannot replace/)
+  for(const patch of [{region:{id:region,revision:2}},{areaRevision:2},{kind:'PARKING'},{status:'OPEN'},
+      {association:'LINK'},{previousAnchor:{id:sectorId,revision:1}},{destinations:[]},{journey:{}},
+      {line:{...line,coordinates:line.coordinates.slice(1)}},{graphSha256:sha('stale')}])
+    assert.throws(()=>revise(g,packet(patch),core,proof))
+  for(const mutate of [s=>s.reviewHold={},s=>s.pendingCorrections={},s=>s.corrections.sources=[],
+      s=>s.record.parentId=other,s=>s.record.sourceResolution={unresolved:['sources']},
+      s=>s.record.sources.push({...s.record.sources.find(x=>x.subjectId===c.subjectId)}),
+      s=>s.contributions.push(structuredClone(s.contributions[0])),s=>s.contributions[0].fields.sources=[],
+      s=>s.contributions[0].key='rocksuite:'+uid()+':'+s.record.id,
+      s=>s.contributions[0].assertedFields=['name'],s=>s.contributions[0].claimIds=[],
+      s=>s.contributions[0].withdrawn=true,s=>s.contributions[0].markedReview=true,s=>s.contributions[0].unverified=true]){
+    const copy=structuredClone(g)
+    mutate(copy.get(sectorId))
+    assert.throws(()=>revise(copy,packet(),core,proof))
+  }
+  const changed=packet()
+  changed.edits[0].value.line.coordinates[0][0]+=0.01
+  assert.throws(()=>revise(g,changed,core,proof),/finding/)
+  assert.throws(()=>revise(g,packet(),core,new Map([['arrivalInUse',false]])),/trace proof/)
+  assert.throws(()=>revise(g,packet(),core,histories),/dependency check/)
+})
 function reappraise(id,child,revision=1){
   return {...areaEvidence({kind:'PATH_SEGMENT'},id,revision),previousAnchor:{id:child,revision:1},
     previousRevision:1,line,proofSha256,graphSha256}
@@ -707,10 +792,13 @@ test('the owner persists, reconciles and reads back the precise decision and wal
       assert(index)
       if(process.env.CHECK_SIGNED_CARTOGRAPHY){
         const {signedCartography}=await import('./guide-cartography-signed.mjs')
-        const plain=uid(),child=uid(),destination=uid()
+        const plain=uid(),child=uid(),destination=uid(),webHolder=uid()
+        let webWitness
         for(const [key,s] of [state(isolated,'AREA',region,'Island'),state(plain,'AREA',region,'Plateau'),
+            state(webHolder,'SECTOR',plain,'Web fixture'),
             state(child,'SECTOR',plain,'Headland'),state(destination,'SECTOR',plain,'Approach fixture')]){
           if(key===plain)citeMap(s)
+          if(key===webHolder)webWitness=citeWeb(s)
           await db.query('INSERT INTO climbing.records(id,revision,state) VALUES($1,1,$2)',[key,s])
           await db.query("INSERT INTO climbing.changes(record_id,revision,state,operation,actor,mutation_id,decision_id) VALUES($1,1,$2,'CREATE','service:rockingest',$3,$4)",[key,s,uid(),uid()])
         }
@@ -746,6 +834,7 @@ test('the owner persists, reconciles and reads back the precise decision and wal
         const oldLine=uid()
         packets.unshift(make('walkingNetwork',[[oldLine,{...path,status:'UNKNOWN',direction:'BOTH'},0]],child),
           make('walkingNetwork',[[oldLine,reappraise(plain,child,parent.revision)]],plain))
+        packets.unshift(make('walkingNetwork',[[uid(),{...areaEvidence(path,plain,parent.revision),witness:webWitness},0]],plain))
         const arrivalLot=uid(),arrivalLine=uid()
         packets.unshift(make('walkingNetwork',[[arrivalLine,areaEvidence(path,plain,parent.revision),0],
           [arrivalLot,areaEvidence(parking,plain,parent.revision),0]],plain),
